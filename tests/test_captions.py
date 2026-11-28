@@ -1,0 +1,43 @@
+import io
+
+from PIL import Image
+
+from plugins.media import captions as C
+
+
+def _img(w, h):
+    b = io.BytesIO()
+    Image.new("RGB", (w, h), (90, 90, 90)).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_layer_any_size_and_fields():
+    cfg = {"head": "Канадець знайшов\nгавкаючого котика", "loc": "Ванкувер", "who": "Sean Butler"}
+    for w, h in ((1080, 1920), (1170, 1540), (1920, 1080), (800, 800)):
+        lay = C.layer(w, h, cfg)
+        assert lay.size == (w, h)
+        assert lay.getbbox()  # щось намальовано
+        out = Image.open(io.BytesIO(C.on_image(_img(w, h), cfg)))
+        assert out.size == (w, h)
+
+
+def test_headline_position_like_samples():
+    lay = C.layer(1080, 1920, {"head": "Канадець знайшов гавкаючого котика", "logo": False})
+    box = lay.getbbox()
+    cy = (box[1] + box[3]) / 2
+    assert abs(cy - 1920 * 0.73) < 60 and abs((box[0] + box[2]) / 2 - 540) < 30
+
+
+def test_positions_sizes_colors():
+    base = C.layer(1080, 1920, {"loc": "Київ", "logo": False}).getbbox()
+    top = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "pos": {"loc": "tr"}}).getbbox()
+    assert top[0] > base[0] and top[1] < base[1]
+    big = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "size": {"loc": "xl"}}).getbbox()
+    assert (big[2] - big[0]) > (base[2] - base[0])
+    navy = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "color": {"loc": "navy"}})
+    assert navy.getpixel((base[0] + 5, (base[1] + base[3]) // 2))[:3] == C.COLORS["navy"][1]
+
+
+def test_video_filter_duration():
+    assert "lte(t,3)" in C.video_filter("3")
+    assert "enable" not in C.video_filter("all")
