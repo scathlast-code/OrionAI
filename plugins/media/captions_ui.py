@@ -580,8 +580,8 @@ class CaptionUI(T.TextRemover):
 
     async def _cap_prepare(self, chat, d, work, status, title, first_only=False, tps=()):
         """Файли для накладання -> [(шлях, вид, cfg)].
-        🧽 чужі тексти прибрано (якщо ввімкнено); якщо шаблони ставлять лого, а в джерелі вже є наше — старе прибираємо,
-        щоб не було двох (ШІ лише знаходить, прибирає звичайний ffmpeg)."""
+        🧽 чужі тексти прибрано (якщо ввімкнено). Якщо в джерелі вже є наше лого GreenPost — його не чіпаємо (не прибираємо,
+        не переносимо, не змінюємо) і другого не ставимо: шаблон накладає решту елементів. ШІ лише знаходить лого."""
         srcs = await self._cap_sources(chat, d, work, first_only=first_only)
         adds_logo = any(e.get("t") == "logo" for t in tps for e in (t.get("els") or []))
         out_list = []
@@ -602,11 +602,13 @@ class CaptionUI(T.TextRemover):
                     box = await self.find_ourlogo(path, kind)
                     d[key] = box
                 if box:
-                    groups = groups + [{"box": tuple(box), "text": "GreenPost", "kind": "watermark", "a": 0.0, "b": 99999.0}]
+                    cfg = {**cfg, "has_logo": True}
             if groups:
                 out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
                 path = await self.remove_texts(path, kind, groups, out)
             out_list.append((path, kind, cfg))
+        if any(c.get("has_logo") for _p, _k, c in out_list):
+            await self._status(chat, status, f"{title}: 🏷 у файлі вже є лого GreenPost — лишаю як є, друге не ставлю…", [[("⏹ Зупинити", self.cb("stop"))]])
         return out_list
 
     async def tpl_go(self, chat, preview=False, only=None):

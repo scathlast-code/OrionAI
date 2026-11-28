@@ -383,7 +383,10 @@ def fit_image(img, tpl):
 
 def tpl_cfg(cfg, tpl):
     """Тексти й кольори старих написів — з редактора; елементи й тривалість — з шаблону."""
-    return {**cfg, "els": tpl.get("els") or [], "dur": tpl.get("dur", cfg.get("dur", "3"))}
+    els = tpl.get("els") or []
+    if cfg.get("has_logo"):  # у джерелі вже є наше лого — друге не ставимо, старе лишається як є
+        els = [e for e in els if e.get("t") != "logo"]
+    return {**cfg, "els": els, "dur": tpl.get("dur", cfg.get("dur", "3"))}
 
 
 def tpl_image(data, cfg, tpl):
