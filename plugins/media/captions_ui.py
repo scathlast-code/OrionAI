@@ -578,23 +578,36 @@ class CaptionUI(T.TextRemover):
             log.info("captions: пошук написів", exc_info=True)
             await self._status(chat, status, f"🔎 Не вдалося знайти написи ({self._esc(type(exc).__name__)})", [[("✍️ До написів", self.cb("cap"))]])
 
-    async def _cap_prepare(self, chat, d, work, status, title, first_only=False):
-        """Файли для накладання (+ 🧽 чужі тексти прибрано, якщо треба) -> [(шлях, вид, cfg)]."""
+    async def _cap_prepare(self, chat, d, work, status, title, first_only=False, tps=()):
+        """Файли для накладання -> [(шлях, вид, cfg)].
+        🧽 чужі тексти прибрано (якщо ввімкнено); якщо шаблони ставлять лого, а в джерелі вже є наше — старе прибираємо,
+        щоб не було двох (ШІ лише знаходить, прибирає звичайний ffmpeg)."""
         srcs = await self._cap_sources(chat, d, work, first_only=first_only)
-        if not d.get("clean"):  # 🧽 ШІ лише знаходить написи, прибирає звичайний ffmpeg
-            return [(p, k, d) for p, k in srcs]
-        cleaned = []
+        adds_logo = any(e.get("t") == "logo" for t in tps for e in (t.get("els") or []))
+        out_list = []
         for n, (path, kind) in enumerate(srcs, 1):
-            await self._status(chat, status, f"{title}: прибираю чужі тексти {n}/{len(srcs)}…", [[("⏹ Зупинити", self.cb("stop"))]])
-            if n == 1 and d.get("found") is not None:
-                groups, cfg = d["found"], d
-            else:
-                groups, boxes, orig = await self._cap_analyse(path, kind, work)
-                obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
-                cfg = {**d, "orig": {**(d.get("orig") or {}), **orig}, "orig_bg": {**(d.get("orig_bg") or {}), **obg}, "boxes_n": boxes}
-            out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
-            cleaned.append((await self.remove_texts(path, kind, groups, out), kind, cfg))
-        return cleaned
+            groups, cfg = [], d
+            if d.get("clean"):
+                await self._status(chat, status, f"{title}: прибираю чужі тексти {n}/{len(srcs)}…", [[("⏹ Зупинити", self.cb("stop"))]])
+                if n == 1 and d.get("found") is not None:
+                    groups = list(d["found"])
+                else:
+                    groups, boxes, orig = await self._cap_analyse(path, kind, work)
+                    obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
+                    cfg = {**d, "orig": {**(d.get("orig") or {}), **orig}, "orig_bg": {**(d.get("orig_bg") or {}), **obg}, "boxes_n": boxes}
+            if adds_logo:
+                key = f"ourlogo{n}"
+                box = d.get(key, "?")
+                if box == "?":
+                    box = await self.find_ourlogo(path, kind)
+                    d[key] = box
+                if box:
+                    groups = groups + [{"box": tuple(box), "text": "GreenPost", "kind": "watermark", "a": 0.0, "b": 99999.0}]
+            if groups:
+                out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
+                path = await self.remove_texts(path, kind, groups, out)
+            out_list.append((path, kind, cfg))
+        return out_list
 
     async def tpl_go(self, chat, preview=False, only=None):
         """📐 Той самий файл з тими самими текстами — в усіх обраних шаблонах; кілька — одним архівом. 👁 — кадр на шаблон."""
@@ -612,7 +625,7 @@ class CaptionUI(T.TextRemover):
         try:
             with tempfile.TemporaryDirectory(prefix="orion-tpl-") as work:
                 work = Path(work)
-                srcs = await self._cap_prepare(chat, d, work, status, title, first_only=preview)
+                srcs = await self._cap_prepare(chat, d, work, status, title, first_only=preview, tps=tps)
                 files = []
                 for ti, t in enumerate(tps, 1):
                     for n, (path, kind, cfg) in enumerate(srcs, 1):

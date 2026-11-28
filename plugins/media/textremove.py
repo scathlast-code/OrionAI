@@ -133,8 +133,41 @@ def found_hints(groups):
     return {k: v for k, v in h.items() if v}
 
 
+LOGO_SYSTEM = ("Ти бачиш кадр. Чи є на ньому логотип GreenPost (листок і напис «GreenPost» зеленим і білим)? Відповідай лише JSON: "
+               '{"box":[x,y,w,h]} — частки ширини й висоти кадру, рамка щільно навколо лого разом із листком; немає — {"box":null}.')
+
+
+def parse_logo(answer):
+    m = re.search(r"\{.*\}", answer or "", re.S)
+    if not m:
+        return None
+    try:
+        b = json.loads(m.group(0)).get("box")
+        x, y, w, h = (max(0.0, min(1.0, float(v))) for v in b)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return (x, y, w, h) if 0.03 < w < 0.6 and 0.008 < h < 0.25 else None
+
+
 class TextRemover:
     """Міксин: знайти й прибрати написи з файлу."""
+
+    async def find_ourlogo(self, path, kind):
+        """Старе лого GreenPost у джерелі (щоб шаблон не поставив друге) -> рамка або None. ШІ лише знаходить."""
+        from .common import run
+        from . import media as M
+        f = Path(path).parent / f"_lg_{Path(path).stem[:20]}.jpg"
+        try:
+            if kind == "video":
+                await run(*M.FF, "-ss", "0.5", "-i", str(path), "-frames:v", "1", "-vf", "scale=768:-2", str(f), timeout=60)
+            else:
+                await run(*M.FF, "-i", str(path), "-vf", "scale=768:-2", str(f), timeout=60)
+            ans, _m = await asyncio.wait_for(self.host.ask_ai("Чи є на кадрі лого GreenPost?", system=LOGO_SYSTEM, label="🏷 Старе лого",
+                                                              image=base64.b64encode(f.read_bytes()).decode()), 60)
+            return parse_logo(ans)
+        except Exception:  # noqa: BLE001
+            log.info("textremove: лого не перевірено", exc_info=True)
+            return None
 
     async def find_texts(self, path, kind):
         """-> (написи, тривалість) — ШІ дивиться на кілька кадрів."""
@@ -164,11 +197,52 @@ class TextRemover:
         return merge_hits(res, times, dur), dur
 
     async def remove_texts(self, path, kind, groups, out):
-        """Прибирає вибрані написи звичайним ffmpeg delogo -> шлях до чистого файлу."""
+        """Прибирає вибрані написи звичайним ffmpeg -> шлях до чистого файлу.
+        Чужі написи — delogo в їхні секунди; старе лого GreenPost — removelogo за маскою лише з пікселів лого
+        (фон довкола не розмазується)."""
+        from PIL import Image
         from .common import run
         from . import media as M
         w, h = await self._probe_wh(path)
-        vf = delogo_chain(groups, w or 1080, h or 1920, video=(kind == "video"))
+        w, h = w or 1080, h or 1920
+        logo = [g for g in groups if g.get("text") == "GreenPost"]
+        rest = [g for g in groups if g.get("text") != "GreenPost"]
+        parts = [delogo_chain(rest, w, h, video=(kind == "video"))] if rest else []
+        if logo:
+            frame = Path(out).with_name(Path(out).stem + "_f.png")
+            try:
+                if kind == "video":
+                    await run(*M.FF, "-ss", "0.5", "-i", str(path), "-frames:v", "1", str(frame), timeout=60)
+                else:
+                    await run(*M.FF, "-i", str(path), str(frame), timeout=60)
+                mask = Path(out).with_name(Path(out).stem + "_m.png")
+                img = Image.open(frame).convert("RGB")
+                if img.size != (w, h):
+                    img = img.resize((w, h))
+                await asyncio.to_thread(logo_mask(img, logo[0]["box"]).save, mask)
+                parts.append(f"removelogo=f='{mask}'")
+            except Exception:  # noqa: BLE001
+                log.info("textremove: маска лого не вдалася — прибираю рамкою", exc_info=True)
+                parts.append(delogo_chain(logo, w, h, video=False))
+        if logo and kind != "video" and parts and parts[-1].startswith("removelogo"):
+            try:  # фото: справжнє домальовування OpenCV (Telea) лише по пікселях лого — чистіше за removelogo
+                import cv2
+                src = path
+                if rest:
+                    tmp = Path(out).with_name(Path(out).stem + "_t.png")
+                    await run(*M.FF, "-i", str(path), "-vf", parts[0], str(tmp), timeout=120)
+                    src = tmp
+                im = cv2.imread(str(src))
+                mk = cv2.imread(str(mask), 0)
+                if im is not None and mk is not None and mk.shape[:2] == im.shape[:2]:
+                    res = await asyncio.to_thread(cv2.inpaint, im, (mk > 0).astype("uint8") * 255, 9, cv2.INPAINT_TELEA)
+                    cv2.imwrite(str(out), res, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                    return Path(out)
+            except ImportError:
+                pass
+            except Exception:  # noqa: BLE001
+                log.info("textremove: OpenCV не спрацював — ffmpeg", exc_info=True)
+        vf = ",".join(p for p in parts if p)
         if not vf:
             return Path(path)
         if kind == "video":
@@ -178,6 +252,26 @@ class TextRemover:
             await run(*M.FF, "-i", str(path), "-vf", vf, "-q:v", "2", str(out), timeout=120)
         return Path(out)
 
+
+def logo_mask(img, box):
+    """Маска лого GreenPost: лише пікселі зеленого «Green», листка й білого «Post» у рамці (+ 3 px запасу)."""
+    from PIL import Image, ImageFilter
+    W, H = img.size
+    x, y, bw, bh = box
+    x0, y0 = max(0, int(x * W) - 4), max(0, int(y * H) - 4)
+    x1, y1 = min(W, int((x + bw) * W) + 4), min(H, int((y + bh) * H) + 4)
+    crop = img.crop((x0, y0, x1, y1))
+    m = Image.new("L", crop.size, 0)
+    px, mp = crop.load(), m.load()
+    for j in range(crop.height):
+        for i in range(crop.width):
+            r, g, b = px[i, j]
+            if (g - r > 14 and g >= b - 10) or min(r, g, b) > 205:  # зелене «Green», світлий листок, біле «Post»
+                mp[i, j] = 255
+    m = m.filter(ImageFilter.MaxFilter(9))
+    full = Image.new("L", (W, H), 0)
+    full.paste(m, (x0, y0))
+    return full.convert("RGB")
 
 def field_boxes(groups):
     """Рамки старих написів для полів редактора: 📰 заголовок, 📍 місце, 🎥 автор."""
