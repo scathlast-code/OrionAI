@@ -213,7 +213,7 @@ class StudioUI:
         from . import media as M
         w, h = await self._probe_wh(src)
         await run(*M.FF, "-i", src, "-i", str(LOGO), "-filter_complex", logo_filter(w or 1080, h, start_only), "-c:v", "libx264", "-preset", "veryfast",
-                  "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out, timeout=1800)
+                  "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out, timeout=1800)
         return out
 
     async def _maybe_brand(self, chat, path):
