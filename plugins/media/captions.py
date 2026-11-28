@@ -207,3 +207,79 @@ def layer_png(W, H, cfg, path):
 def video_filter(dur="3"):
     when = f":enable='lte(t,{int(dur)})'" if str(dur).isdigit() else ""
     return f"[0:v][1:v]overlay=0:0{when}"
+
+
+# ================================================================ 📐 шаблони під соцмережі
+FORMATS = {  # розмір полотна; None — як у джерела
+    "story": ("📱 9:16 · 1080×1920", "Reels, TikTok, Shorts, сторіс", (1080, 1920)),
+    "post": ("🖼 1170×1540", "Instagram, TikTok (пост)", (1170, 1540)),
+    "square": ("⬛ 1080×1080", "Telegram, Facebook, Threads, Tumblr, YouTube, X", (1080, 1080)),
+    "orig": ("🎞 як у джерела", "без зміни розміру", None),
+}
+FITS = {"blur": "розмите тло з того ж кадру", "crop": "обрізати до розміру", "pad": "темні поля"}
+DEFAULT_TEMPLATES = [
+    {"id": "t1", "name": "Reels · TikTok · сторіс", "fmt": "story", "fit": "blur"},
+    {"id": "t2", "name": "Instagram · TikTok пост", "fmt": "post", "fit": "blur"},
+    {"id": "t3", "name": "Квадрат: Telegram · Facebook · Threads · X", "fmt": "square", "fit": "blur"},
+]
+
+
+def tpl_size(tpl, w, h):
+    f = FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2]
+    return f if f else (w - w % 2, h - h % 2)
+
+
+def fit_filter(tpl, w, h):
+    """ffmpeg: джерело -> полотно шаблону ([v]); звичайне масштабування, без ШІ."""
+    W, H = tpl_size(tpl, w, h)
+    fit = tpl.get("fit", "blur")
+    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
+        return f"[0:v]scale={W}:{H},setsar=1[v]", (W, H)
+    if fit == "crop":
+        return f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[v]", (W, H)
+    if fit == "pad":
+        return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1[v]",
+                (W, H))
+    return (f"[0:v]split[s1][s2];[s1]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
+            f"[s2]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]", (W, H))
+
+
+def tpl_video_filter(tpl, w, h, dur="3"):
+    base, size = fit_filter(tpl, w, h)
+    when = f":enable='lte(t,{int(dur)})'" if str(dur).isdigit() else ""
+    return base + f";[v][1:v]overlay=0:0{when}", size
+
+
+def fit_image(img, tpl):
+    """Pillow: фото -> полотно шаблону (те саме, що fit_filter для відео)."""
+    W, H = tpl_size(tpl, *img.size)
+    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
+        return img
+    fit = tpl.get("fit", "blur")
+    if fit == "crop":
+        return ImageOps.fit(img, (W, H), Image.LANCZOS)
+    fg = img.copy()
+    fg.thumbnail((W, H), Image.LANCZOS)
+    if fit == "pad":
+        canvas = Image.new("RGBA", (W, H), (16, 16, 16, 255))
+    else:
+        canvas = ImageOps.fit(img, (W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(28)).convert("RGBA")
+    canvas.alpha_composite(fg.convert("RGBA"), ((W - fg.width) // 2, (H - fg.height) // 2))
+    return canvas
+
+
+def tpl_image(data, cfg, tpl):
+    """Фото -> JPEG у шаблоні: полотно + написи зі стилем шаблону + лого."""
+    img = fit_image(ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA"), tpl)
+    img.alpha_composite(layer(img.width, img.height, tpl_cfg(cfg, tpl)))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=94)
+    return buf.getvalue()
+
+
+def tpl_cfg(cfg, tpl):
+    """Тексти — з редактора, вигляд (місце, розмір, кольори, лого, тривалість) — з шаблону."""
+    out = {**cfg, "st": tpl.get("st") or cfg.get("st"), "logo": tpl.get("logo", cfg.get("logo", True)), "dur": tpl.get("dur", cfg.get("dur", "3"))}
+    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is not None:  # інше полотно — «на місці старого» не має сенсу
+        out["st"] = {f: ({**v, "pos": DEFAULT[f]["pos"]} if v.get("pos") == "old" else v) for f, v in (out["st"] or {}).items()}
+    return out
