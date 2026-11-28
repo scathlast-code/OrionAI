@@ -1318,7 +1318,10 @@ class Plugin(StudioUI, Base):
         if a == "stulogo":  # 🏷 лого GreenPost на всіх результатах студії
             self.set_pref(chat, "studio_logo", not self.pref(chat, "studio_logo", False))
             return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), None
-        if a == "stu" and y in ("safe", "subs", "clips", "logo", "photo"):  # 🎬 студія для скачаного відео
+        if a == "stulogot":  # ⏱ лого на відео: увесь час / лише перші 3 секунди
+            self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", False))
+            return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", False) else "увесь час")), None
+        if a == "stu" and y in ("safe", "subs", "clips", "logo", "photo", "plogo"):  # 🎬 студія для скачаного відео
             job = self.job_by(chat, x)
             if not job:
                 return self.revive(chat, x)

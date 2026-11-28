@@ -87,16 +87,39 @@ def shift_segs(segs, start, end):
     return [(max(0.0, a - start), min(end, b) - start, t) for a, b, t in segs if b > start and a < end]
 
 
-LOGO = Path(__file__).resolve().parents[1] / "newsroom" / "brand" / "logo_white.png"
+LOGO = Path(__file__).resolve().parents[1] / "newsroom" / "brand" / "logo_center.png"
+# Як на зразках GreenPost: кольорове «Green» + біле «Post», по центру кадру, трохи вище середини.
+LOGO_W = 0.175   # ширина лого від меншої сторони кадру (1170 → ≈205 px)
+LOGO_Y = 0.484   # центр лого по вертикалі (1540 → ≈745 px)
+LOGO_START = 3   # «лише на початку» — стільки секунд
 
 
-def logo_filter(width):
-    """Лого GreenPost у правому нижньому куті: ~22 % ширини кадру, відступ 4 %, легка тінь — читається на будь-якому тлі."""
-    lw = max(120, int(width * 0.22))
-    pad = max(16, int(width * 0.04))
-    return (f"[1:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.92[lg];"
-            f"[lg]split[l1][l2];[l2]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.45,boxblur=3[sh];"
-            f"[0:v][sh]overlay=W-w-{pad - 2}:H-h-{pad - 2}[v1];[v1][l1]overlay=W-w-{pad}:H-h-{pad}")
+def logo_box(width, height):
+    """-> (ширина лого, x, y лівого верхнього кута) для кадру W×H."""
+    lw = max(80, int(min(width, height) * LOGO_W))
+    lh = int(lw * 291 / 1200)
+    return lw, (width - lw) // 2, max(0, int(height * LOGO_Y - lh / 2))
+
+
+def logo_filter(width, height=0, start_only=False):
+    """Лого GreenPost по центру кадру — як на фото й відео GreenPost; за бажанням лише перші 3 секунди."""
+    lw, x, y = logo_box(width, height or int(width * 1540 / 1170))
+    when = f":enable='lte(t,{LOGO_START})'" if start_only else ""
+    return f"[1:v]scale={lw}:-1,format=rgba[lg];[0:v][lg]overlay={x}:{y}{when}"
+
+
+def logo_on_image(data):
+    """Лого по центру на фото -> JPEG-байти."""
+    import io
+    from PIL import Image, ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    lw, x, y = logo_box(*img.size)
+    lg = Image.open(LOGO).convert("RGBA")
+    lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
+    img.paste(lg, (x, y), lg)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=94)
+    return out.getvalue()
 
 
 class StudioUI:
@@ -105,7 +128,7 @@ class StudioUI:
     def studio_rows(self, job, risks=()):
         vis, aud, imgs = self.parts(job)
         tok = job.token
-        photo = [[("🕵️ Перевірити фото", self.cb("stu", tok, "photo"))]] if imgs else []
+        photo = [[("🕵️ Перевірити фото", self.cb("stu", tok, "photo")), ("🏷 Лого на фото", self.cb("stu", tok, "plogo"))]] if imgs else []
         if len(vis) - len(imgs) <= 0:
             return photo
         row = [("🔤 Субтитри", self.cb("stu", tok, "subs")), ("✂️ Короткі ролики", self.cb("stu", tok, "clips"))]
@@ -116,6 +139,14 @@ class StudioUI:
 
     def brand_on(self, chat):
         return bool(self.pref(chat, "studio_logo", False))
+
+    def brand_start(self, chat):
+        """Лого на відео лише перші 3 секунди (як на заставці), а не весь час."""
+        return bool(self.pref(chat, "studio_logo_start", False))
+
+    def brand_rows(self, chat):
+        return [[(("🏷 Лого на всіх результатах: так" if self.brand_on(chat) else "🏷 Лого на всіх результатах: ні"), self.cb("stulogo"))],
+                [(("⏱ Лого на відео: перші 3 с" if self.brand_start(chat) else "⏱ Лого на відео: увесь час"), self.cb("stulogot"))]]
 
     async def _studio_src(self, job, work):
         from dataclasses import replace
@@ -154,11 +185,33 @@ class StudioUI:
             log.info("studio photo", exc_info=True)
             await self._status(chat, status, f"🕵️ Не вдалося перевірити фото ({self._esc(type(exc).__name__)})", [[("« Медіа", self.cb())]])
 
-    async def _brand(self, src, out):
+    async def studio_photo_logo(self, chat, job):
+        """🏷 Лого GreenPost по центру на всіх фото з допису — альбомом."""
+        import asyncio
+        from dataclasses import replace
+        from . import media as M
+        _vis, _aud, imgs = self.parts(job)
+        title = "🏷 Лого на фото"
+        status = await self._status(chat, None, f"{title}: завантажую фото…", [[("⏹ Зупинити", self.cb("stop"))]])
+        try:
+            with tempfile.TemporaryDirectory(prefix="orion-plogo-") as work:
+                work, album = Path(work), []
+                for n, k in enumerate(imgs, 1):
+                    path, _t, _i = await M.fetch(job.items[k - 1], job.url, replace(job.options, cuts=()), work)
+                    out = work / f"фото {n} · GreenPost.jpg"
+                    out.write_bytes(await asyncio.to_thread(logo_on_image, Path(path).read_bytes()))
+                    album.append({"out": out, "cap": self._esc(f"🏷 Фото з лого GreenPost · {len(imgs)}") if n == 1 else ""})
+                await self.send_album(chat, album)
+            await self._status(chat, status, f"{title}: ✅ готово", [[("« Медіа", self.cb())]])
+        except Exception as exc:  # noqa: BLE001
+            log.info("studio photo logo", exc_info=True)
+            await self._status(chat, status, f"{title}: ⚠️ не вдалося ({self._esc(type(exc).__name__)})", [[("« Медіа", self.cb())]])
+
+    async def _brand(self, src, out, start_only=False):
         from .common import run
         from . import media as M
-        w, _h = await self._probe_wh(src)
-        await run(*M.FF, "-i", src, "-i", str(LOGO), "-filter_complex", logo_filter(w or 1080), "-c:v", "libx264", "-preset", "veryfast",
+        w, h = await self._probe_wh(src)
+        await run(*M.FF, "-i", src, "-i", str(LOGO), "-filter_complex", logo_filter(w or 1080, h, start_only), "-c:v", "libx264", "-preset", "veryfast",
                   "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out, timeout=1800)
         return out
 
@@ -168,7 +221,7 @@ class StudioUI:
             return path
         out = path.with_name(path.stem + " · GreenPost" + path.suffix)
         try:
-            return await self._brand(path, out)
+            return await self._brand(path, out, self.brand_start(chat))
         except Exception:  # noqa: BLE001
             log.info("studio: лого не накладено", exc_info=True)
             return path
@@ -193,6 +246,8 @@ class StudioUI:
         stop = [[("⏹ Зупинити", self.cb("stop"))]]
         if what == "photo":  # 🕵️ фактчек фото з допису — той самий, що в «🧰 Інструменти редакції»
             return await self.studio_photo(chat, job)
+        if what == "plogo":
+            return await self.studio_photo_logo(chat, job)
         title = {"safe": "🛡 Безпечна версія", "subs": "🔤 Субтитри", "clips": "✂️ Короткі ролики", "logo": "🏷 Лого GreenPost"}[what]
         status = await self._status(chat, None, f"{title}: завантажую відео…", stop)
 
@@ -206,8 +261,8 @@ class StudioUI:
                 if what == "logo":
                     await say("накладаю лого…")
                     out = work / f"{stem} · GreenPost.mp4"
-                    await self._brand(src, out)
-                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost"))
+                    await self._brand(src, out, self.brand_start(chat))
+                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost" + (" (перші 3 с)" if self.brand_start(chat) else "")))
                 elif what == "safe":
                     done = []
                     cur = src
@@ -287,9 +342,7 @@ class StudioUI:
                         out = await self._maybe_brand(chat, out)
                         await self.send_media(chat, out, esc(f"✂️ {i}/{len(clips)} · {int(a // 60)}:{int(a % 60):02d}–{int(b // 60)}:{int(b % 60):02d}"
                                                              + (f" · {t}" if t else "") + " · 1080×1920"))
-            await self._status(chat, status, f"{title}: ✅ готово",
-                               [[(("🏷 Лого на всіх результатах: так" if self.brand_on(chat) else "🏷 Лого на всіх результатах: ні"),
-                                  self.cb("stulogo"))], [("« Медіа", self.cb())]])
+            await self._status(chat, status, f"{title}: ✅ готово", self.brand_rows(chat) + [[("« Медіа", self.cb())]])
         except JobError as exc:
             await self._status(chat, status, f"{title}: ⚠️ {esc(str(exc)[:300])}", [[("« Медіа", self.cb())]])
         except Exception as exc:  # noqa: BLE001
