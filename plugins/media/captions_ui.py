@@ -602,7 +602,7 @@ class CaptionUI(T.TextRemover):
                     box = await self.find_ourlogo(path, kind)
                     d[key] = box
                 if box:
-                    cfg = {**cfg, "has_logo": True}
+                    cfg = {**cfg, "has_logo": True, "logo_box": list(box)}
             if groups:
                 out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
                 path = await self.remove_texts(path, kind, groups, out)
@@ -610,6 +610,29 @@ class CaptionUI(T.TextRemover):
         if any(c.get("has_logo") for _p, _k, c in out_list):
             await self._status(chat, status, f"{title}: 🏷 у файлі вже є лого GreenPost — лишаю як є, друге не ставлю…", [[("⏹ Зупинити", self.cb("stop"))]])
         return out_list
+
+    async def _logo_variant(self, path, kind, cfg, tpl, work, n):
+        """Наше лого вже є у файлі. Шаблон не змінює масштаб кадру — лишаємо лого як є, друге не ставимо.
+        Масштаб змінюється (лого збільшилось би) — старе домальовуємо фоном і ставимо лого розміру з шаблонів редакції."""
+        from PIL import Image
+        orig = cfg.get("src_path") or path
+        if kind == "video":
+            w, h = await self._probe_wh(orig)
+        else:
+            with Image.open(orig) as im:
+                w, h = im.size
+        W, H = C.tpl_size(tpl, w or 1080, h or 1920)
+        k = 1.0 if C.FORMATS.get(tpl.get("fmt"), C.FORMATS["orig"])[2] is None else max(W / max(1, w), H / max(1, h))
+        if abs(k - 1) <= 0.06:
+            return orig, {**cfg, "has_logo": True, "src_path": orig}
+        cache = self.__dict__.setdefault("_nologo", {})
+        clean = cache.get(str(orig))
+        if not clean or not Path(clean).exists():
+            out = work / (f"nologo{n}" + (".mp4" if kind == "video" else ".jpg"))
+            grp = [{"box": tuple(cfg["logo_box"]), "text": "GreenPost", "kind": "watermark", "a": 0.0, "b": 99999.0}]
+            clean = str(await self.remove_texts(orig, kind, grp, out))
+            cache[str(orig)] = clean
+        return Path(clean), {**cfg, "has_logo": False, "src_path": orig}
 
     async def tpl_go(self, chat, preview=False, only=None):
         """📐 Той самий файл з тими самими текстами — в усіх обраних шаблонах; кілька — одним архівом. 👁 — кадр на шаблон."""
@@ -635,6 +658,8 @@ class CaptionUI(T.TextRemover):
                         tt = t
                         if t["id"] == "rep" and cfg.get("boxes_n"):  # інший файл допису — свої рамки старих написів
                             tt = C.replace_template(cfg["boxes_n"], cfg.get("orig") or {}, cfg.get("orig_bg") or {})
+                        if cfg.get("has_logo"):
+                            path, cfg = await self._logo_variant(path, kind, cfg, tt, work, n)
                         cfg2 = C.tpl_cfg(cfg, tt)
                         safe = "".join(ch if ch.isalnum() or ch in " -·+" else "_" for ch in t["name"])[:40].strip() or "шаблон"
                         suffix = f" · {n}" if len(srcs) > 1 else ""
