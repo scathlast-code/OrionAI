@@ -1129,9 +1129,9 @@ class Plugin(CaptionUI, StudioUI, Base):
         y = args[2] if len(args) > 2 else ""
         if a == "":
             return None, self.home(chat)
-        if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpe", "cpl", "cpd", "cpx", "cpv", "cpg",
-                 "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv"):  # ✍️ редактор написів і 📐 шаблони
-            return await self.cap_route(chat, a, x, ":".join([y] + list(args[3:])) if a == "cpe" else y, ":".join([y] + list(args[3:])).strip(":"))
+        if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx",
+                 "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv", "tel", "tea", "teo", "ee"):  # ✍️ написи й 📐 шаблони
+            return await self.cap_route(chat, a, x, y, ":".join([y] + list(args[3:])).strip(":"))
         if a == "url":
             self.ask(chat, "url")
             return None, ("🔗 <b>Надішліть посилання</b> на відео, допис, альбом, плейлист, ефір чи файл.", [[("✖️ Скасувати", "m:cancel")]])
@@ -1556,6 +1556,8 @@ class Plugin(CaptionUI, StudioUI, Base):
             return await self.cap_text(chat, str(data), text)
         if key == "tpn":  # 📐 назва шаблону
             return await self.tpl_name(chat, str(data), text)
+        if key == "eet":  # 🧩 свій текст чи емодзі елемента
+            return await self.el_text(chat, str(data), text)
         if key == "tadd":
             toast = await self.ted_apply(chat, int(data), text)
             return toast, self.ted_screen(chat, int(data))

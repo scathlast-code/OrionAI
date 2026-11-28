@@ -1,74 +1,182 @@
-"""✍️ Написи GreenPost на фото й відео — у стилі дописів GreenPost.
+"""✍️ Написи й шаблони GreenPost на фото й відео.
 
-Один прозорий шар W×H: лого по центру + 📰 заголовок, 📍 місце, 🎥 автор відео.
-Кожен напис людина налаштовує сама: місце (12 позицій + точний зсув), розмір, колір (фірмові), підкладка (так/ні, колір), курсив.
+Шаблон = розмір кадру (фото й відео обрізаються під нього, як на зразках редакції) + список ЕЛЕМЕНТІВ, які
+накладаються по черзі (перший — на задньому плані, останній — на передньому):
+  • text   — 📰 заголовок / 📍 місце / 🎥 автор із редактора або свій текст; колір, підкладка (форма й колір), великі літери,
+             курсив, значок 📍 чи 📹, ширина рядка; емодзі в тексті малюються кольоровими;
+  • box    — рамка-плашка (заокруглена чи пряма) будь-якого фірмового кольору й розміру;
+  • logo   — лого GreenPost (фірмове · кольорове · біле);
+  • arrows — стрілки «>>>» (гортати далі);
+  • emoji  — емодзі, напр. 😠.
+У кожного елемента: місце (x, y, прив'язка ліворуч / по центру / праворуч), розмір, колір, порядок шарів.
 Шрифт — завжди Lora жирний (курсив — Lora жирний курсив).
-На фото шар накладається одразу, на відео — через ffmpeg overlay (за замовчуванням лише перші 3 с).
-ПРАВИЛО: тут жодного ШІ — лише звичайне накладання елементів (Pillow + ffmpeg overlay), сам кадр не змінюється,
-щоб соцмережі не знижували охоплення. ШІ — тільки там, де треба щось ПРИБРАТИ з відео чи фото.
-Типові розміри зміряні зі зразків GreenPost 1080×1920 і 1170×1540 і масштабуються від меншої сторони кадру.
+ПРАВИЛО: тут жодного ШІ — лише звичайне накладання (Pillow + ffmpeg), кадр не змінюється, щоб соцмережі не знижували охоплення.
 """
 from __future__ import annotations
 
+import copy
 import io
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 BRAND = Path(__file__).resolve().parents[1] / "newsroom" / "brand"
 LOGO = BRAND / "logo_center.png"
+LOGOS = {"brand": ("фірмове (біле Post)", "logo_center.png"), "color": ("кольорове (синє Post)", "logo_color.png"),
+         "white": ("біле", "logo_white.png")}
+EMOJI_FONT = BRAND / "NotoColorEmoji.ttf"
 WHITE = (255, 255, 255)
 
-# фірмові кольори GreenPost (брендбук 2020) + білий, яким написані зразки
-COLORS = {"white": ("білий", WHITE), "light": ("світло-зелений", (140, 195, 148)),
+# фірмові кольори GreenPost (брендбук 2020) + білий, як на зразках
+COLORS = {"white": ("білий", WHITE), "light": ("світло-зелений", (140, 197, 148)),
           "green": ("темно-зелений", (37, 107, 74)), "navy": ("темно-синій", (16, 42, 49))}
 COLOR_BTN = {"white": "⚪ білий", "light": "🟩 світло-зел.", "green": "🟢 темно-зел.", "navy": "🔵 темно-син."}
-
-# рядки (центр по вертикалі, частка висоти) × колонки
-ROWS = {"t": (0.12, "угорі"), "u": (0.30, "вище центру"), "l": (0.73, "нижче центру"), "b": (0.86, "унизу")}
-COLS = {"l": "ліворуч", "c": "по центру", "r": "праворуч"}
+SHAPES = {"pill": "заокруглена", "soft": "м'які кути", "rect": "прямокутна"}
+ICONS = {"": "без значка", "pin": "📍", "cam": "📹"}
 FIELDS = {"head": "📰 Заголовок", "loc": "📍 Місце", "who": "🎥 Автор відео"}
-BASE = {"head": 53, "loc": 33, "who": 31}  # кегль на 1080 px меншої сторони, як на зразках
-DEFAULT = {  # як на зразках GreenPost
-    "head": {"pos": "lc", "off": [0, 0], "scale": 1.0, "color": "white", "bg": "", "italic": False},
-    "loc": {"pos": "ul", "off": [0, 0], "scale": 1.0, "color": "white", "bg": "light", "italic": False},
-    "who": {"pos": "tr", "off": [0, 0], "scale": 1.0, "color": "white", "bg": "", "italic": False},
-}
+TYPES = {"text": "✏️ Текст", "box": "▭ Плашка", "logo": "🏷 Лого", "arrows": "⋙ Стрілки", "emoji": "😀 Емодзі"}
 DURATIONS = {"3": "перші 3 с", "5": "перші 5 с", "10": "перші 10 с", "all": "увесь час"}
-SCALE_MIN, SCALE_MAX = 0.4, 3.0
+FORMATS = {  # розмір полотна; None — як у джерела
+    "story": ("📱 1080×1920", "Reels, TikTok, Shorts, сторіс", (1080, 1920)),
+    "post": ("🖼 1170×1540", "Instagram, TikTok (пост)", (1170, 1540)),
+    "square": ("⬛ 1080×1080", "Telegram, Facebook, Threads, Tumblr, YouTube, X", (1080, 1080)),
+    "wide": ("🌄 1170×824", "горизонтальне: сайт, Facebook", (1170, 824)),
+    "orig": ("🎞 як у джерела", "без зміни розміру", None),
+}
+FITS = {"crop": "обрізати під розмір (як у редакції)", "blur": "вписати на розмите тло", "pad": "вписати з темними полями"}
+SCALE_MIN, SCALE_MAX = 0.3, 4.0
 
 
-def style(cfg, f):
-    st = {**DEFAULT[f], **((cfg.get("st") or {}).get(f) or {})}
-    st["off"] = list(st.get("off") or [0, 0])
-    return st
+# ================================================================ елементи
+def T(src="", txt="", x=0.5, y=0.8, ax="c", scale=1.0, w=0.82, color="white", bg="", shape="pill", upper=True, italic=False,
+      icon="", name=""):
+    return {"t": "text", "src": src, "txt": txt, "x": x, "y": y, "ax": ax, "scale": scale, "w": w, "color": color, "bg": bg,
+            "shape": shape, "upper": upper, "italic": italic, "icon": icon, "name": name}
 
 
-def pos_label(code):
-    if code == "old":
-        return "на місці старого напису"
-    r, c = (code or "lc")[:1], (code or "lc")[1:2]
-    return f"{ROWS.get(r, ROWS['l'])[1]}, {COLS.get(c, COLS['c'])}"
+def LG(x=0.5, y=0.5, scale=1.0, kind="brand"):
+    return {"t": "logo", "x": x, "y": y, "ax": "c", "scale": scale, "logo": kind}
+
+
+def BX(x=0.5, y=0.85, w=0.77, h=0.13, color="light", shape="soft"):
+    return {"t": "box", "x": x, "y": y, "ax": "c", "w": w, "h": h, "color": color, "shape": shape, "scale": 1.0}
+
+
+def AR(x=0.933, y=0.874, scale=1.0, color="white"):
+    return {"t": "arrows", "x": x, "y": y, "ax": "c", "scale": scale, "color": color}
+
+
+def EM(ch="😠", x=0.5, y=0.5, scale=1.0):
+    return {"t": "emoji", "txt": ch, "x": x, "y": y, "ax": "c", "scale": scale}
+
+
+# стандартні шаблони — зміряні зі зразків редакції GreenPost (28.11)
+PRESETS = [
+    {"id": "p1", "name": "Лише лого · горизонтальне", "fmt": "wide", "els": [LG()]},
+    {"id": "p2", "name": "Пост: заголовок унизу", "fmt": "post", "els": [T("head", y=0.803, scale=0.86), LG()]},
+    {"id": "p3", "name": "Сторіс: автор + заголовок", "fmt": "story",
+     "els": [T("who", x=0.92, y=0.125, ax="r", scale=0.62, icon="cam", w=0.6), T("head", y=0.73, scale=1.0), LG()]},
+    {"id": "p4", "name": "Пост: картка-плашка + стрілки", "fmt": "post",
+     "els": [BX(0.505, 0.873, 0.774, 0.134, "light", "soft"), T("head", y=0.853, scale=0.66, w=0.74),
+             LG(0.5, 0.915, 0.92, "color"), AR(0.933, 0.874)]},
+    {"id": "p5", "name": "Пост: заголовок на плашці + місце", "fmt": "post",
+     "els": [BX(0.497, 0.893, 0.68, 0.058, "light", "pill"), T("head", y=0.836, scale=0.78, bg="green", upper=False, w=0.9),
+             T("loc", x=0.5, y=0.893, scale=0.78, color="green", bg="white", upper=False, icon="pin"),
+             EM("😠", 0.245, 0.893, 1.25), EM("😠", 0.765, 0.893, 1.25), AR(0.938, 0.887)]},
+    {"id": "p6", "name": "Пост: місце + автор + заголовок + стрілки", "fmt": "post",
+     "els": [T("loc", x=0.139, y=0.33, ax="l", scale=0.62, bg="light", icon="pin", w=0.3, shape="soft"),
+             T("who", x=0.91, y=0.13, ax="r", scale=0.5, icon="cam", w=0.27), T("head", y=0.746, scale=1.12), LG(), AR(0.933, 0.874)]},
+    {"id": "p7", "name": "Сторіс: місце + автор + заголовок", "fmt": "story",
+     "els": [T("loc", x=0.186, y=0.271, ax="l", scale=0.58, bg="light", icon="pin", w=0.4, shape="soft"),
+             T("who", x=0.89, y=0.12, ax="r", scale=0.45, icon="cam", w=0.27), T("head", y=0.736, scale=0.82), LG()]},
+]
+
+
+def presets():
+    return [{**copy.deepcopy(p), "fit": "crop", "dur": "3"} for p in PRESETS]
+
+
+def el_label(e):
+    if e["t"] == "text":
+        return FIELDS.get(e.get("src"), "✏️ «" + (e.get("txt") or "")[:14] + "»")
+    if e["t"] == "emoji":
+        return "😀 " + (e.get("txt") or "")
+    return TYPES[e["t"]]
 
 
 def color_name(key):
     return "як був" if key in ("orig", "orig_bg") else COLORS.get(key, COLORS["white"])[0]
 
 
+# ================================================================ малювання
 def font(size, italic=False):
     p = BRAND / ("Lora-BoldItalic.ttf" if italic else "Lora-Bold.ttf")
     if not p.exists():
         p = BRAND / "Lora-Bold.ttf"
-    if p.exists():
-        return ImageFont.truetype(str(p), size)
-    return ImageFont.load_default(size)
+    return ImageFont.truetype(str(p), max(6, int(size))) if p.exists() else ImageFont.load_default(max(6, int(size)))
 
 
-def wrap(draw, text, fnt, width):
+EMOJI_RE = re.compile("([\U0001F300-\U0001FAFF☀-➿⭐⭕⌚-⏿Ⓜ〰〽\U0001F000-\U0001F2FF]"
+                      "[️‍\U0001F3FB-\U0001F3FF]*)")
+_EMOJI_CACHE = {}
+
+
+def _emoji_img(ch, size):
+    key = (ch, int(size))
+    if key not in _EMOJI_CACHE:
+        if not EMOJI_FONT.is_file():
+            return None
+        f = ImageFont.truetype(str(EMOJI_FONT), 109)
+        im = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text((0, 0), ch, font=f, embedded_color=True)
+        bb = im.getbbox()
+        if not bb:
+            return None
+        im = im.crop(bb)
+        k = size / max(1, im.height)
+        _EMOJI_CACHE[key] = im.resize((max(1, int(im.width * k)), max(1, int(size))), Image.LANCZOS)
+    return _EMOJI_CACHE[key]
+
+
+def _runs(text):
+    return [p for p in EMOJI_RE.split(text) if p]
+
+
+def rich_len(d, text, fnt, size):
+    w = 0
+    for p in _runs(text):
+        if EMOJI_RE.fullmatch(p):
+            im = _emoji_img(p, size * 0.95)
+            w += (im.width if im else 0) + int(size * 0.08)
+        else:
+            w += d.textlength(p, font=fnt)
+    return int(w)
+
+
+def rich_draw(img, xy, text, fnt, size, fill):
+    """Текст з кольоровими емодзі; xy — лівий верх рядка заввишки size."""
+    d = ImageDraw.Draw(img)
+    x, y = xy
+    bb = d.textbbox((0, 0), "Н", font=fnt)
+    ty = y - bb[1] + (size - (bb[3] - bb[1])) // 2
+    for p in _runs(text):
+        if EMOJI_RE.fullmatch(p):
+            im = _emoji_img(p, size * 0.95)
+            if im:
+                if fill[3] == 255:  # у тіні емодзі не малюємо
+                    img.alpha_composite(im, (int(x), int(y + (size - im.height) / 2)))
+                x += im.width + int(size * 0.08)
+        else:
+            d.text((x, ty), p, font=fnt, fill=fill)
+            x += d.textlength(p, font=fnt)
+
+
+def wrap(d, text, fnt, size, width):
     lines, cur = [], ""
-    for word in text.split():
+    for word in [w for w in text.split(" ") if w]:  # нерозривний пробіл (після 📹:) не ділимо
         test = (cur + " " + word).strip()
-        if draw.textlength(test, font=fnt) <= width or not cur:
+        if rich_len(d, test, fnt, size) <= width or not cur:
             cur = test
         else:
             lines.append(cur)
@@ -78,125 +186,139 @@ def wrap(draw, text, fnt, width):
     return lines
 
 
-def _rgb(cfg, f, key):
+def _rgb(cfg, key, field=""):
     if key == "orig":
-        v = (cfg.get("orig") or {}).get(f)
+        v = (cfg.get("orig") or {}).get(field)
         return tuple(v) if v else WHITE
     if key == "orig_bg":
-        v = (cfg.get("orig_bg") or {}).get(f)
+        v = (cfg.get("orig_bg") or {}).get(field)
         return tuple(v) if v else COLORS["light"][1]
     return COLORS.get(key, COLORS["white"])[1]
 
 
-def _shadow(layer, draw_fn, s):
-    """Легка тінь під текстом без підкладки — читається на будь-якому тлі, як на зразках."""
-    sh = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-    draw_fn(ImageDraw.Draw(sh), (0, 0, 0, 120))
+def _radius(shape, h):
+    return {"pill": h // 2, "soft": int(h * 0.28), "rect": 0}.get(shape, h // 2)
+
+
+def _anchor_x(e, W, w):
+    x = e.get("x", 0.5) * W
+    return int(x if e.get("ax") == "l" else x - w if e.get("ax") == "r" else x - w / 2)
+
+
+def _shadow(img, fn, s):
+    sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    fn(sh, (0, 0, 0, 120))
     sh = sh.filter(ImageFilter.GaussianBlur(max(2, int(4 * s))))
-    layer.alpha_composite(sh, (0, max(1, int(2 * s))))
+    img.alpha_composite(sh, (0, max(1, int(2 * s))))
 
 
-def _icon(d, f, x, yc, size):
-    """📍 шпилька для місця, 🎥 камера для автора — малюємо самі (шрифту емодзі на сервері може не бути)."""
-    if f == "loc":
-        rr = max(3, int(size * 0.27))
-        cx, cy = x + rr + 1, yc - int(size * 0.12)
-        d.line((cx, cy, cx, yc + int(size * 0.42)), fill=(70, 120, 150, 255), width=max(2, int(size * 0.09)))
-        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(225, 45, 45, 255))
-        d.ellipse((cx - rr // 2 - 1, cy - rr // 2 - 1, cx - rr // 6, cy - rr // 6), fill=(255, 170, 170, 255))
-    elif f == "who":
-        cw, ch = int(size * 1.1), int(size * 0.78)
-        by = yc - ch // 2
-        d.rounded_rectangle((x, by, x + int(cw * 0.72), by + ch), max(2, int(size * 0.13)), fill=(175, 185, 195, 255))
-        d.polygon([(x + int(cw * 0.74), yc), (x + cw, by + 2), (x + cw, by + ch - 2)], fill=(175, 185, 195, 255))
-        d.ellipse((x + int(size * 0.2), by + int(size * 0.2), x + int(size * 0.58), by + int(size * 0.58)), fill=(90, 100, 110, 255))
-
-
-def _item(out, f, text, cfg, W, H):
-    st = style(cfg, f)
+def _text_el(out, e, cfg, W, H):
     s = min(W, H) / 1080
-    box = (cfg.get("boxes") or {}).get(f) if st["pos"] == "old" else None
+    src = e.get("src") or ""
+    text = ((cfg.get(src) if src else e.get("txt")) or "").strip()
+    if not text:
+        return
+    if e.get("upper", True):
+        text = text.upper()
+    if e.get("icon") == "cam":
+        text = "📹:\u00a0" + text
+    elif e.get("icon") == "pin":
+        text = "📍" + text
     d = ImageDraw.Draw(out)
-    bg = st.get("bg") or ""
-    prefix = ": " if f == "who" else ""
-    parts = [(prefix + p) if i == 0 else p for i, p in enumerate(text.splitlines() or [text])]
-    if box:  # 📌 на місці старого: розмір — від висоти старого напису
+    box = e.get("fit")  # 📌 на місці старого напису: рамка [x, y, w, h]
+    bg = e.get("bg") or ""
+    if box:
         bw, bh = box[2] * W, box[3] * H
-        if f == "head":
-            size = int(bh * 1.1)
+        size = int(bh / 1.64) if bg else int(bh * (1.1 if src == "head" else 0.95))
+        if src == "head":
             while size > 10:
-                fnt = font(size, st["italic"])
-                lines = [ln for p in parts for ln in (wrap(d, p, fnt, int(bw * 1.08)) or [""])]
-                if len(lines) * size * 1.25 <= bh * 1.15 + 4 and max(d.textlength(ln, font=fnt) for ln in lines) <= bw * 1.12:
+                fnt = font(size, e.get("italic"))
+                ls = [ln for p in text.splitlines() for ln in (wrap(d, p, fnt, size, int(bw * 1.08)) or [""])]
+                if len(ls) * size * 1.3 <= bh * 1.15 + 4 and max(rich_len(d, ln, fnt, size) for ln in ls) <= bw * 1.12:
                     break
                 size -= 2
-        else:
-            size = int(bh / 1.76) if bg else int(bh * 0.95)
-        size = max(10, int(size * st["scale"]))
+        size = max(8, int(size * e.get("scale", 1.0)))
+        maxw = int(bw * 1.12) if src == "head" else W
     else:
-        size = max(10, int(BASE[f] * s * st["scale"]))
-    fnt = font(size, st["italic"])
-    lines = [ln for p in parts for ln in (wrap(d, p, fnt, int(W * 0.8)) or [""])][:8]
-    lh = int(size * (1.32 if f == "head" else 1.25))
-    icon_w = int(size * 1.3) if f in ("loc", "who") else 0
-    widths = [int(d.textlength(ln, font=fnt)) for ln in lines]
-    padx, pady = (int(size * 0.45), int(size * 0.38)) if bg else (0, 0)
-    block_w = max(widths) + icon_w + 2 * padx
-    block_h = len(lines) * lh - (lh - size) + 2 * pady
+        size = max(8, int(50 * s * e.get("scale", 1.0)))
+        maxw = int(W * e.get("w", 0.82))
+    fnt = font(size, e.get("italic"))
+    lines = [ln for p in text.splitlines() for ln in (wrap(d, p, fnt, size, maxw) or [""])][:10]
+    lh = int(size * 1.3)
+    widths = [rich_len(d, ln, fnt, size) for ln in lines]
+    padx, pady = (int(size * 0.5), int(size * 0.32)) if bg else (0, 0)
+    bw_ = max(widths) + 2 * padx
+    bh_ = len(lines) * lh - (lh - size) + 2 * pady
     if box:
-        bx, by, bw_, bh_ = box[0] * W, box[1] * H, box[2] * W, box[3] * H
-        align = {"head": "c", "loc": "l", "who": "r"}[f]
-        x0 = int(bx if align == "l" else bx + bw_ - block_w if align == "r" else bx + (bw_ - block_w) / 2)
-        y0 = int(by + (bh_ - block_h) / 2)
+        align = {"head": "c", "loc": "l", "who": "r"}.get(src, "c")
+        x0 = int(box[0] * W if align == "l" else (box[0] + box[2]) * W - bw_ if align == "r" else (box[0] + box[2] / 2) * W - bw_ / 2)
+        y0 = int((box[1] + box[3] / 2) * H - bh_ / 2)
+        x0 += int(e.get("dx", 0) * W)
+        y0 += int(e.get("dy", 0) * H)
     else:
-        r, align = (st["pos"] + "lc")[0], (st["pos"] + "lc")[1]
-        x0 = int(W * 0.115) if align == "l" else int(W * 0.885) - block_w if align == "r" else (W - block_w) // 2
-        y0 = int(H * ROWS.get(r, ROWS["l"])[0] - block_h / 2)
-    x0 += int(st["off"][0] * W)
-    y0 += int(st["off"][1] * H)
-    ink = _rgb(cfg, f, st["color"])
-    if bg:  # підкладка
-        d.rounded_rectangle((x0, y0, x0 + block_w, y0 + block_h), int(size * 0.42), fill=tuple(_rgb(cfg, f, bg)) + (255,))
-    bb = d.textbbox((0, 0), "Н", font=fnt)
-    items = []
-    inner = block_w - 2 * padx - icon_w
-    for i, (ln, w) in enumerate(zip(lines, widths)):
-        lx = x0 + padx + icon_w + (0 if align == "l" else inner - w if align == "r" else (inner - w) // 2)
-        items.append((lx, y0 + pady + i * lh - bb[1] + (size - (bb[3] - bb[1])) // 2, ln))
+        align = e.get("ax", "c")
+        x0 = _anchor_x(e, W, bw_)
+        y0 = int(e.get("y", 0.8) * H - bh_ / 2)
+    ink = _rgb(cfg, e.get("color", "white"), src)
+    if bg:
+        bgc = _rgb(cfg, bg, src)
+        ImageDraw.Draw(out).rounded_rectangle((x0, y0, x0 + bw_, y0 + bh_), _radius(e.get("shape", "pill"), min(bh_, int(size * 1.9))),
+                                              fill=tuple(bgc) + (255,))
+    inner = bw_ - 2 * padx
+    pos = [(x0 + padx + (0 if align == "l" else inner - w if align == "r" else (inner - w) // 2), y0 + pady + i * lh, ln)
+           for i, (ln, w) in enumerate(zip(lines, widths))]
 
-    def draw(dr, fill):
-        for x, y, ln in items:
-            dr.text((x, y), ln, font=fnt, fill=fill)
-    if not bg and sum(ink) / 3 > 120:  # світлий текст без підкладки — з легкою тінню
+    def draw(img, fill):
+        for x, y, ln in pos:
+            rich_draw(img, (x, y), ln, fnt, size, fill)
+    if not bg and sum(ink) / 3 > 120:  # світлий текст без підкладки — з легкою тінню, як на зразках
         _shadow(out, draw, s)
-    d = ImageDraw.Draw(out)
-    if icon_w:
-        _icon(d, f, x0 + padx, y0 + pady + size // 2, size)
-    draw(d, tuple(ink) + (255,))
+    draw(out, tuple(ink) + (255,))
+
+
+def _el(out, e, cfg, W, H):
+    s = min(W, H) / 1080
+    t = e.get("t")
+    if t == "text":
+        return _text_el(out, e, cfg, W, H)
+    if t == "logo":
+        p = BRAND / LOGOS.get(e.get("logo", "brand"), LOGOS["brand"])[1]
+        if not p.is_file():
+            return
+        lw = max(40, int(min(W, H) * 0.175 * e.get("scale", 1.0)))
+        lg = Image.open(p).convert("RGBA")
+        lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
+        out.alpha_composite(lg, (_anchor_x(e, W, lw), int(e.get("y", 0.5) * H - lg.height / 2)))
+    elif t == "box":
+        bw, bh = int(e.get("w", 0.7) * W * e.get("scale", 1.0)), int(e.get("h", 0.1) * H * e.get("scale", 1.0))
+        x0, y0 = _anchor_x(e, W, bw), int(e.get("y", 0.85) * H - bh / 2)
+        ImageDraw.Draw(out).rounded_rectangle((x0, y0, x0 + bw, y0 + bh), _radius(e.get("shape", "soft"), min(bh, int(110 * s))),
+                                              fill=tuple(_rgb(cfg, e.get("color", "light"))) + (255,))
+    elif t == "arrows":
+        size = int(40 * s * e.get("scale", 1.0))
+        x0, yc = _anchor_x(e, W, int(size * 1.96)), int(e.get("y", 0.87) * H)
+        d = ImageDraw.Draw(out)
+        ink = tuple(_rgb(cfg, e.get("color", "white"))) + (255,)
+        for i in range(3):
+            x = x0 + i * int(size * 0.62)
+            d.polygon([(x, yc - size // 2), (x + int(size * 0.32), yc - size // 2), (x + int(size * 0.72), yc),
+                       (x + int(size * 0.32), yc + size // 2), (x, yc + size // 2), (x + int(size * 0.4), yc)], fill=ink)
+    elif t == "emoji":
+        im = _emoji_img(e.get("txt") or "😀", int(64 * s * e.get("scale", 1.0)))
+        if im:
+            out.alpha_composite(im, (_anchor_x(e, W, im.width), int(e.get("y", 0.5) * H - im.height / 2)))
 
 
 def layer(W, H, cfg):
-    """-> RGBA-шар W×H: написи head / loc / who зі стилями cfg["st"] і лого по центру (поверх усього)."""
+    """-> RGBA-шар W×H: елементи cfg["els"] по черзі (перший — найглибше, останній — спереду)."""
+    import logging
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    for f in ("head", "loc", "who"):
-        text = (cfg.get(f) or "").strip()
-        if text and not (style(cfg, f)["pos"] == "old" and not (cfg.get("boxes") or {}).get(f)):
-            _item(out, f, text.upper(), cfg, W, H)
-    if cfg.get("logo", True) and LOGO.is_file():  # лого — останнім, щоб ніщо його не перекривало
-        lw = max(80, int(min(W, H) * 0.175))
-        lg = Image.open(LOGO).convert("RGBA")
-        lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
-        out.alpha_composite(lg, ((W - lw) // 2, (H - lg.height) // 2))
+    for e in cfg.get("els") or []:
+        try:
+            _el(out, e, cfg, W, H)
+        except Exception:  # noqa: BLE001 — один зіпсований елемент не ламає решту
+            logging.getLogger(__name__).info("element failed", exc_info=True)
     return out
-
-
-def on_image(data, cfg):
-    """Фото (байти) -> JPEG із написами й лого."""
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
-    img.alpha_composite(layer(img.width, img.height, cfg))
-    buf = io.BytesIO()
-    img.convert("RGB").save(buf, "JPEG", quality=94)
-    return buf.getvalue()
 
 
 def layer_png(W, H, cfg, path):
@@ -204,44 +326,38 @@ def layer_png(W, H, cfg, path):
     return path
 
 
+def on_image(data, cfg):
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+    img.alpha_composite(layer(img.width, img.height, cfg))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=94)
+    return buf.getvalue()
+
+
 def video_filter(dur="3"):
     when = f":enable='lte(t,{int(dur)})'" if str(dur).isdigit() else ""
     return f"[0:v][1:v]overlay=0:0{when}"
 
 
-# ================================================================ 📐 шаблони під соцмережі
-FORMATS = {  # розмір полотна; None — як у джерела
-    "story": ("📱 9:16 · 1080×1920", "Reels, TikTok, Shorts, сторіс", (1080, 1920)),
-    "post": ("🖼 1170×1540", "Instagram, TikTok (пост)", (1170, 1540)),
-    "square": ("⬛ 1080×1080", "Telegram, Facebook, Threads, Tumblr, YouTube, X", (1080, 1080)),
-    "orig": ("🎞 як у джерела", "без зміни розміру", None),
-}
-FITS = {"blur": "розмите тло з того ж кадру", "crop": "обрізати до розміру", "pad": "темні поля"}
-DEFAULT_TEMPLATES = [
-    {"id": "t1", "name": "Reels · TikTok · сторіс", "fmt": "story", "fit": "blur"},
-    {"id": "t2", "name": "Instagram · TikTok пост", "fmt": "post", "fit": "blur"},
-    {"id": "t3", "name": "Квадрат: Telegram · Facebook · Threads · X", "fmt": "square", "fit": "blur"},
-]
-
-
+# ================================================================ шаблони: розмір кадру
 def tpl_size(tpl, w, h):
     f = FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2]
     return f if f else (w - w % 2, h - h % 2)
 
 
 def fit_filter(tpl, w, h):
-    """ffmpeg: джерело -> полотно шаблону ([v]); звичайне масштабування, без ШІ."""
+    """ffmpeg: джерело -> полотно шаблону ([v]); звичайне масштабування й обрізання, без ШІ."""
     W, H = tpl_size(tpl, w, h)
-    fit = tpl.get("fit", "blur")
+    fit = tpl.get("fit", "crop")
     if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
         return f"[0:v]scale={W}:{H},setsar=1[v]", (W, H)
-    if fit == "crop":
-        return f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[v]", (W, H)
+    if fit == "blur":
+        return (f"[0:v]split[s1][s2];[s1]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
+                f"[s2]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]", (W, H))
     if fit == "pad":
         return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1[v]",
                 (W, H))
-    return (f"[0:v]split[s1][s2];[s1]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
-            f"[s2]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]", (W, H))
+    return f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[v]", (W, H)
 
 
 def tpl_video_filter(tpl, w, h, dur="3"):
@@ -251,25 +367,26 @@ def tpl_video_filter(tpl, w, h, dur="3"):
 
 
 def fit_image(img, tpl):
-    """Pillow: фото -> полотно шаблону (те саме, що fit_filter для відео)."""
     W, H = tpl_size(tpl, *img.size)
     if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
         return img
-    fit = tpl.get("fit", "blur")
+    fit = tpl.get("fit", "crop")
     if fit == "crop":
         return ImageOps.fit(img, (W, H), Image.LANCZOS)
     fg = img.copy()
     fg.thumbnail((W, H), Image.LANCZOS)
-    if fit == "pad":
-        canvas = Image.new("RGBA", (W, H), (16, 16, 16, 255))
-    else:
-        canvas = ImageOps.fit(img, (W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(28)).convert("RGBA")
+    canvas = (Image.new("RGBA", (W, H), (16, 16, 16, 255)) if fit == "pad"
+              else ImageOps.fit(img, (W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(28)).convert("RGBA"))
     canvas.alpha_composite(fg.convert("RGBA"), ((W - fg.width) // 2, (H - fg.height) // 2))
     return canvas
 
 
+def tpl_cfg(cfg, tpl):
+    """Тексти й кольори старих написів — з редактора; елементи й тривалість — з шаблону."""
+    return {**cfg, "els": tpl.get("els") or [], "dur": tpl.get("dur", cfg.get("dur", "3"))}
+
+
 def tpl_image(data, cfg, tpl):
-    """Фото -> JPEG у шаблоні: полотно + написи зі стилем шаблону + лого."""
     img = fit_image(ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA"), tpl)
     img.alpha_composite(layer(img.width, img.height, tpl_cfg(cfg, tpl)))
     buf = io.BytesIO()
@@ -277,9 +394,11 @@ def tpl_image(data, cfg, tpl):
     return buf.getvalue()
 
 
-def tpl_cfg(cfg, tpl):
-    """Тексти — з редактора, вигляд (місце, розмір, кольори, лого, тривалість) — з шаблону."""
-    out = {**cfg, "st": tpl.get("st") or cfg.get("st"), "logo": tpl.get("logo", cfg.get("logo", True)), "dur": tpl.get("dur", cfg.get("dur", "3"))}
-    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is not None:  # інше полотно — «на місці старого» не має сенсу
-        out["st"] = {f: ({**v, "pos": DEFAULT[f]["pos"]} if v.get("pos") == "old" else v) for f, v in (out["st"] or {}).items()}
-    return out
+def replace_template(boxes, orig, orig_bg, logo=False):
+    """«📌 Заміна на місці старого»: та сама рамка, розмір, форма й колір, що були в старих написів (полотно — як у джерела)."""
+    els = []
+    for f in ("loc", "who", "head"):
+        if boxes.get(f):
+            els.append({**T(f, color="orig" if orig.get(f) else "white", bg="orig_bg" if (orig_bg or {}).get(f) else "",
+                            shape="soft", icon={"loc": "pin", "who": "cam"}.get(f, "")), "fit": list(boxes[f])})
+    return {"id": "rep", "name": "📌 Заміна на місці старого", "fmt": "orig", "fit": "crop", "dur": "3", "els": els + ([LG()] if logo else [])}
