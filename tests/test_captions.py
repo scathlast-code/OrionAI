@@ -92,3 +92,15 @@ def test_overlay_uses_no_ai():
     import plugins.media.captions_ui as ui
     assert "ask_ai" not in Path(cap.__file__).read_text("utf-8")
     assert "ask_ai" not in Path(ui.__file__).read_text("utf-8")
+
+
+def test_ourlogo_parse_and_mask():
+    from plugins.media import textremove as T
+    assert T.parse_logo('{"box":[0.405,0.46,0.19,0.08]}') == (0.405, 0.46, 0.19, 0.08)
+    assert T.parse_logo('{"box":null}') is None and T.parse_logo("немає") is None
+    img = Image.new("RGB", (1170, 824), (120, 80, 60))
+    lg = Image.open(C.BRAND / "logo_center.png").convert("RGBA").resize((205, 50))
+    img.paste(lg, (482, 387), lg)
+    m = T.logo_mask(img, (0.405, 0.46, 0.19, 0.08)).convert("L")
+    bb = m.getbbox()
+    assert bb and 470 <= bb[0] <= 500 and bb[2] <= 700  # маска — лише на лого, не на всьому кадрі
