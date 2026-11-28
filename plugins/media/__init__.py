@@ -1122,7 +1122,7 @@ class Plugin(CaptionUI, StudioUI, Base):
         y = args[2] if len(args) > 2 else ""
         if a == "":
             return None, self.home(chat)
-        if a in ("capf", "capj", "cap", "cpt", "cps", "cph", "cpp", "cpz", "cpc", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
+        if a in ("capf", "capj", "capt", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpp", "cpz", "cpc", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
             return await self.cap_route(chat, a, x, y)
         if a == "url":
             self.ask(chat, "url")

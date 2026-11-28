@@ -36,6 +36,8 @@ DURATIONS = {"3": "перші 3 с", "5": "перші 5 с", "10": "перші 1
 
 
 def _rgb(cfg, field):
+    if (cfg.get("color") or {}).get(field) == "orig" and (cfg.get("orig") or {}).get(field):
+        return tuple(cfg["orig"][field])
     return COLORS.get((cfg.get("color") or {}).get(field) or DEFAULT_COLOR[field], COLORS[DEFAULT_COLOR[field]])[1]
 
 
@@ -48,6 +50,8 @@ def _light(rgb):
 
 
 def pos_label(code):
+    if code == "old":
+        return "на місці старого напису"
     r, c = (code or "lc")[:1], (code or "lc")[1:2]
     return f"{ROWS.get(r, ROWS['l'])[1]}, {COLS.get(c, COLS['c'])}"
 
@@ -92,6 +96,34 @@ def _shadow(layer, draw_fn, s):
     layer.alpha_composite(sh, (0, max(1, int(2 * s))))
 
 
+def _in_box(out, text, box, ink, k, W, H):
+    """Новий текст на місці старого: та сама рамка (розмір підбираємо, щоб влазив), колір — як вибрано чи як був."""
+    x0, y0, bw, bh = int(box[0] * W), int(box[1] * H), max(10, int(box[2] * W)), max(8, int(box[3] * H))
+    d = ImageDraw.Draw(out)
+    parts = text.splitlines() or [text]
+    best = None
+    for size in range(max(12, int(bh * 1.1 * k)), 9, -2):
+        fnt = font(size)
+        lines = [ln for part in parts for ln in (wrap(d, part, fnt, int(bw * 1.08)) or [""])]
+        lh = int(size * 1.25)
+        if len(lines) * lh <= bh * 1.15 * k + 4 and max(d.textlength(ln, font=fnt) for ln in lines) <= bw * 1.12 * max(1.0, k):
+            best = (fnt, lines, lh)
+            break
+    if not best:
+        fnt = font(10)
+        best = (fnt, wrap(d, text, fnt, bw), 12)
+    fnt, lines, lh = best
+    top = y0 + (bh - len(lines) * lh) // 2
+    items = [(x0 + (bw - int(d.textlength(ln, font=fnt))) // 2, top + i * lh, ln) for i, ln in enumerate(lines)]
+
+    def draw(dr, fill):
+        for x, y, ln in items:
+            dr.text((x, y), ln, font=fnt, fill=fill)
+    if ink == WHITE or not _light(ink):
+        _shadow(out, draw, min(W, H) / 1080) if ink == WHITE else None
+    draw(ImageDraw.Draw(out), tuple(ink) + (255,))
+
+
 def layer(W, H, cfg):
     """-> RGBA-шар W×H з лого й написами з cfg: head / loc / who (тексти), pos {поле: 'lc'…}, logo (bool)."""
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -103,9 +135,13 @@ def layer(W, H, cfg):
         lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
         out.alpha_composite(lg, ((W - lw) // 2, (H - lg.height) // 2))
 
-    head = (cfg.get("head") or "").strip().upper()
+    boxes = cfg.get("boxes") or {}
+    for f in ("head",):  # 📌 на місці старого напису (місце й автор — нижче, тієї ж форми)
+        if pos.get(f) == "old" and boxes.get(f) and (cfg.get(f) or "").strip():
+            _in_box(out, cfg[f].strip().upper(), boxes[f], _rgb(cfg, f), _k(cfg, f), W, H)
+    head = (cfg.get("head") or "").strip().upper() if pos.get("head") != "old" else ""
     if head:
-        r, c = pos["head"][0], pos["head"][1]
+        r, c = (pos["head"] + "c")[0], (pos["head"] + "c")[1]
         fnt = font(max(16, int(53 * s * _k(cfg, "head"))))
         d = ImageDraw.Draw(out)
         lines = [ln for part in head.splitlines() for ln in (wrap(d, part, fnt, int(W * 0.8)) or [""])][:8]  # свої розриви рядків — як написано
@@ -125,20 +161,25 @@ def layer(W, H, cfg):
         draw_head(ImageDraw.Draw(out), ink + (255,))
 
     loc = (cfg.get("loc") or "").strip().upper()
-    if loc:
-        r, c = pos["loc"][0], pos["loc"][1]
+    lbox = boxes.get("loc") if pos.get("loc") == "old" else None
+    if loc and (lbox or pos.get("loc") != "old"):
+        r, c = (pos["loc"] + "l")[0], (pos["loc"] + "l")[1]
         k = _k(cfg, "loc")
-        s2 = s * k
+        s2 = (lbox[3] * H / 58 * k) if lbox else s * k
         fnt = font(max(12, int(33 * s2)))
         d = ImageDraw.Draw(out)
-        bg = _rgb(cfg, "loc")
+        bg = tuple((cfg.get("orig_bg") or {}).get("loc") or ()) if (lbox and (cfg.get("color") or {}).get("loc") == "orig") else ()
+        bg = bg or (_rgb(cfg, "loc") if (cfg.get("color") or {}).get("loc") != "orig" else PILL)
         txt_ink = (22, 46, 74) if _light(bg) and bg != PILL else WHITE
         ph, icon = int(58 * s2), int(44 * s2)
         tw = int(d.textlength(loc, font=fnt))
         pw = icon + tw + int(30 * s2)
-        x = _x(c, W, pw)
-        y = int(H * ROWS.get(r, ROWS["u"])[0] - ph / 2)
-        d.rounded_rectangle((x, y, x + pw, y + ph), int(14 * s2), fill=bg + (255,))
+        if lbox:
+            x, y = int(lbox[0] * W), int(lbox[1] * H)
+        else:
+            x = _x(c, W, pw)
+            y = int(H * ROWS.get(r, ROWS["u"])[0] - ph / 2)
+        d.rounded_rectangle((x, y, x + pw, y + ph), int(14 * s2), fill=tuple(bg) + (255,))
         cx, cy, rr = x + int(26 * s2), y + int(ph * 0.4), max(3, int(9 * s2))  # 📍 шпилька
         d.line((cx, cy, cx, y + int(ph * 0.82)), fill=(70, 120, 150, 255), width=max(2, int(3 * s2)))
         d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(225, 45, 45, 255))
@@ -147,18 +188,23 @@ def layer(W, H, cfg):
         d.text((x + icon, y + (ph - (bb[3] - bb[1])) // 2 - bb[1]), loc, font=fnt, fill=txt_ink + (255,))
 
     who = (cfg.get("who") or "").strip().upper()
+    wbox = boxes.get("who") if pos.get("who") == "old" else None
     s = min(W, H) / 1080
-    if who:
-        r, c = pos["who"][0], pos["who"][1]
-        s = s * _k(cfg, "who")
+    if who and (wbox or pos.get("who") != "old"):
+        r, c = (pos["who"] + "r")[0], (pos["who"] + "r")[1]
+        s = (wbox[3] * H / 30 if wbox else s) * _k(cfg, "who")
         fnt = font(max(12, int(31 * s)))
         d = ImageDraw.Draw(out)
         txt = ": " + who
         ink = _rgb(cfg, "who")
         cam_w, cam_h = int(34 * s), int(24 * s)
         tw = int(d.textlength(txt, font=fnt))
-        x = _x(c, W, cam_w + int(4 * s) + tw)
-        yc = int(H * ROWS.get(r, ROWS["t"])[0])
+        if wbox:  # той самий правий край і висота, що в старого напису
+            x = int((wbox[0] + wbox[2]) * W) - (cam_w + int(4 * s) + tw)
+            yc = int((wbox[1] + wbox[3] / 2) * H)
+        else:
+            x = _x(c, W, cam_w + int(4 * s) + tw)
+            yc = int(H * ROWS.get(r, ROWS["t"])[0])
         bb = d.textbbox((0, 0), txt, font=fnt)
         ty = yc - (bb[3] - bb[1]) // 2 - bb[1]
 

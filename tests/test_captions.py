@@ -49,3 +49,26 @@ def test_overlay_uses_no_ai():
     import plugins.media.captions as cap, plugins.media.captions_ui as ui
     for m in (cap, ui):
         assert "ask_ai" not in Path(m.__file__).read_text("utf-8")
+
+
+def test_textremove_parse_merge_delogo():
+    from plugins.media import textremove as T
+    ans = '{"texts":[{"box":[0.22,0.70,0.55,0.06],"text":"КАНАДЕЦЬ","kind":"title"},{"box":[0.18,0.28,0.24,0.03],"text":"📍 ВАНКУВЕР","kind":"location"}]}'
+    hits = T.parse_texts(ans)
+    assert len(hits) == 2
+    times = T.sample_times(10)
+    g = T.merge_hits({times[0]: hits, times[1]: hits, times[2]: hits}, times, 10)
+    assert len(g) == 2 and g[0]["a"] == 0.0 and 2.5 <= g[0]["b"] <= 4
+    vf = T.delogo_chain(g, 1080, 1920)
+    assert vf.count("delogo=") == 2 and "between(t," in vf
+    assert T.found_hints(g) == {"head": "КАНАДЕЦЬ", "loc": "ВАНКУВЕР"}
+    assert set(T.field_boxes(g)) == {"head", "loc"}
+
+
+def test_replace_in_old_place():
+    box = (0.22, 0.70, 0.55, 0.06)
+    lay = C.layer(1080, 1920, {"head": "Новий заголовок", "logo": False, "pos": {"head": "old"}, "boxes": {"head": box}})
+    bb = lay.getbbox()
+    assert bb and abs((bb[1] + bb[3]) / 2 - (box[1] + box[3] / 2) * 1920) < 40
+    loc = C.layer(1080, 1920, {"loc": "Канада", "logo": False, "pos": {"loc": "old"}, "boxes": {"loc": (0.18, 0.28, 0.24, 0.03)}}).getbbox()
+    assert abs(loc[0] - 0.18 * 1080) < 3 and abs(loc[1] - 0.28 * 1920) < 3
