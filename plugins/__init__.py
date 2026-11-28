@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import importlib
 import json
 import logging
 import os
 from dataclasses import dataclass, field
+
+NAV_REPLAY = contextvars.ContextVar("orion_nav_replay", default=False)  # кнопку відкрито повторно через «◀️ Назад / Вперед ▶️»
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -129,6 +132,10 @@ class Plugin:
     def is_view(self, args: list) -> bool:
         return not args or args[0] in self.VIEWS
 
+    def replay_safe(self, args: list) -> bool:
+        """Чи можна безпечно відкрити цю кнопку повторно через «◀️ Назад» (екран, а не дія: завантаження, видалення…)."""
+        return True
+
     VIEWS: set = set()
 
     async def route(self, update, ctx, chat: int, args: list):
@@ -223,6 +230,10 @@ class Registry:
             return True
         p = self.plugins.get(args[0])
         return bool(p) and p.is_view(args[1:])
+
+    def replay_safe(self, args: list) -> bool:
+        p = self.plugins.get(args[0]) if args else None
+        return not p or p.replay_safe(args[1:])
 
     def banner(self, chat):
         """Закріплені плагінами рядки над головним меню Оріона (напр. 📌 «де просідаємо» зі звіту новинарні)."""

@@ -3265,6 +3265,8 @@ async def show(update: Update, text, rows, edit=True, nav=True):
         if is_view(scr):
             L.view_title[(chat, uilayout_scope())] = tk
             L.shown(chat, scr)
+        elif scr.startswith("m:pl:") and not PLUGINS.replay_safe(scr.split(":")[2:]):
+            L.shown(chat, L.current(chat) or "m:home")  # дія (завантаження, пошук за посиланням…) — «Назад» її не повторює
         else:
             same = tk and tk == L.view_title.get((chat, uilayout_scope()))
             L.shown(chat, (L.current(chat) or scr) if same else scr)
@@ -8771,6 +8773,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             target = L.back(chat_id) if arg == "back" else L.fwd(chat_id)
         if q:
             await q.answer()
+        orion_plugins.NAV_REPLAY.set(True)  # повтор кнопки через навігацію: плагіни не запускають дій заново
         return await open_data(update, ctx, target, edit=edit, record=False)
     if record and is_view(data):
         L.visit(chat_id, data)

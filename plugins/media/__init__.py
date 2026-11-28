@@ -140,6 +140,15 @@ class Plugin(CaptionUI, StudioUI, Base):
                "Threads, X, Telegram, Reddit, Vimeo та сотень інших сайтів: якість, MP3, GIF, без звуку, озвучка, субтитри, "
                "таймкоди, запис ефіру, ZIP. А також звіт і очищення метаданих власних файлів.")
     VIEWS = {"ck", "tools", "help", "arc", "arcl", "rls", "utg", "gra", "grl", "pend", "bad", "ted", "fnd"}
+    # екрани, які «◀️ Назад» може відкрити знову; решта кнопок — дії (завантаження, пошук за посиланням, накладання…)
+    REPLAY = VIEWS | {"dq", "cap", "tpl", "tpm", "tpe", "tel", "tea", "cookies"}
+
+    def replay_safe(self, args):
+        if not args:
+            return True
+        if args[0] == "ee":
+            return len(args) > 3 and args[3] == "open"
+        return args[0] in self.REPLAY
 
     def __init__(self, host):
         super().__init__(host)
@@ -1128,6 +1137,9 @@ class Plugin(CaptionUI, StudioUI, Base):
         x = args[1] if len(args) > 1 else ""
         y = args[2] if len(args) > 2 else ""
         if a == "":
+            return None, self.home(chat)
+        import plugins as _pl
+        if _pl.NAV_REPLAY.get() and not self.replay_safe(args):  # стара дія в історії «Назад» — не повторюємо її
             return None, self.home(chat)
         if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx",
                  "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv", "tel", "tea", "teo", "ee"):  # ✍️ написи й 📐 шаблони
@@ -2876,6 +2888,7 @@ class Plugin(CaptionUI, StudioUI, Base):
             rows.append([("🔢 Окремо для кожного файлу" + (f" · налаштовано {n_per}" if n_per else ""), self.cb("pil", tok))])
         lines += ["", "<i>☑️ — додати до завантаження. «🎵 Музика окремо» — доріжка саме з цього допису; "
                   "«🎶 Повна пісня» — повна версія з YouTube/SoundCloud.</i>", self.limits_line()]
+        rows.append([("« Медіа", self.cb()), ("🏠 Додому", "m:home")])
         return "\n".join(lines)[:4000], rows
 
     def file_formats(self, job, vids=0, imgs=()):
@@ -3159,6 +3172,9 @@ class Plugin(CaptionUI, StudioUI, Base):
             url = None
         if not url:
             return "Посилання застаріло — надішліть його ще раз", None
+        import plugins as _pl
+        if _pl.NAV_REPLAY.get():  # «◀️ Назад» на стару кнопку — не шукаємо допис заново, просто в Медіа
+            return None, self.home(chat)
         res = self.start_quick(chat, url, force=True)
         return (res or "🔄 Бот оновлювався — відкриваю це посилання заново"), (self.live_screen(chat) if self.in_app() else None)
 
