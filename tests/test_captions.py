@@ -41,3 +41,11 @@ def test_positions_sizes_colors():
 def test_video_filter_duration():
     assert "lte(t,3)" in C.video_filter("3")
     assert "enable" not in C.video_filter("all")
+
+
+def test_overlay_uses_no_ai():
+    """Накладання написів і лого — звичайний редактор, без ШІ (правило редакції)."""
+    from pathlib import Path
+    import plugins.media.captions as cap, plugins.media.captions_ui as ui
+    for m in (cap, ui):
+        assert "ask_ai" not in Path(m.__file__).read_text("utf-8")

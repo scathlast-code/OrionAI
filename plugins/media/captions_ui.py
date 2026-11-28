@@ -208,7 +208,7 @@ class CaptionUI:
         lay = out.with_suffix(".png")
         await asyncio.to_thread(C.layer_png, w or 1080, h or 1920, d, lay)
         await run(*M.FF, "-i", str(path), "-i", str(lay), "-filter_complex", C.video_filter(d["dur"]), "-c:v", "libx264", "-preset", "veryfast",
-                  "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out), timeout=1800)
+                  "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out), timeout=1800)
         return out
 
     async def cap_go(self, chat, preview=False):
