@@ -15,3 +15,23 @@ def test_parse_clips_and_shift():
     assert clips[0] == (5.0, 40.0, "a") and len(clips) == 2 and clips[1][1] - clips[1][0] <= 60
     segs = [(0, 4, "x"), (6, 10, "y"), (38, 45, "z")]
     assert S.shift_segs(segs, 5, 40) == [(1, 5, "y"), (33, 35, "z")]
+
+
+def test_logo_center_like_greenpost_samples():
+    lw, x, y = S.logo_box(1170, 1540)  # зразки GreenPost: лого ≈485–690 × 720–770
+    assert abs(lw - 205) <= 4 and abs(x - 485) <= 4 and abs(y - 720) <= 4
+    lw, x, y = S.logo_box(1920, 1080)  # горизонтальне — по центру, від меншої сторони
+    assert x == (1920 - lw) // 2 and lw < 260
+    assert "enable='lte(t,3)'" in S.logo_filter(1170, 1540, True)
+    assert "enable" not in S.logo_filter(1170, 1540)
+    assert S.LOGO.is_file()
+
+
+def test_logo_on_image_keeps_size():
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (1170, 1540), (10, 10, 10)).save(buf, "JPEG")
+    out = Image.open(io.BytesIO(S.logo_on_image(buf.getvalue())))
+    assert out.size == (1170, 1540)
+    assert out.getpixel((640, 745)) != (10, 10, 10) or out.getpixel((600, 745)) != (10, 10, 10)
