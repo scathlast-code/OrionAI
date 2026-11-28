@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 TXT_SYSTEM = ("Ти бачиш кадр відео чи фото. Знайди ВСІ написи, накладені редактором поверх зображення: заголовки, підписи, локацію, "
               "автора, субтитри, текстові водяні знаки й логотипи медіа. НЕ бери текст, що є на справжніх предметах у кадрі "
-              "(вивіски, номери машин, одяг, шоломи, документи). Відповідай лише JSON: "
+              "(вивіски, номери машин, одяг, шоломи, документи) і НЕ бери логотип GreenPost — це наше лого, його не чіпаємо. Відповідай лише JSON: "
               '{"texts":[{"box":[x,y,w,h],"text":"як написано","kind":"title|caption|location|author|subtitle|watermark"}]} — '
               "x, y, w, h — частки від ширини й висоти кадру (0–1), рамка щільно навколо напису. Немає — {\"texts\":[]}.")
 KINDS = {"title": "заголовок", "caption": "підпис", "location": "локація", "author": "автор", "subtitle": "субтитри",
@@ -46,6 +46,8 @@ def parse_texts(answer):
             continue
         if w < 0.01 or h < 0.006 or w > 0.98 or h > 0.4:
             continue
+        if re.sub(r"\W+", "", str(t.get("text") or "").lower()) in ("greenpost", "greenpostua", "грінпост"):
+            continue  # наше лого GreenPost ніколи не прибираємо
         kind = str(t.get("kind") or "caption")
         out.append(((x, y, min(w, 1 - x), min(h, 1 - y)), str(t.get("text") or "").strip()[:200], kind if kind in KINDS else "caption"))
     return out
@@ -213,3 +215,24 @@ def sample_bg(img, box):
     crop = img.convert("RGB").crop((int(x * W), int(y * H), max(int(x * W) + 2, int((x + w) * W)), max(int(y * H) + 2, int((y + h) * H))))
     px = sorted(crop.getdata(), key=lambda p: sum(p))
     return px[len(px) // 2] if px else (134, 201, 142)
+
+
+def pill_color(img, box):
+    """Колір підкладки старого напису, якщо вона була (тло рамки помітно відрізняється від кадру навколо), інакше None."""
+    W, H = img.size
+    rgb = img.convert("RGB")
+    x, y, w, h = box
+    x0, y0, x1, y1 = int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    inside = sample_bg(rgb, box)
+    m = max(4, int((y1 - y0) * 0.6))
+    ring = []
+    for xx, yy in ((x0 - m, y0), (x1 + m, y0), (x0, y0 - m), (x0, y1 + m), (x1, y1 + m), (x1, y0 - m)):
+        if 0 <= xx < W and 0 <= yy < H:
+            ring.append(rgb.getpixel((xx, yy)))
+    if not ring:
+        return None
+    out = tuple(sorted(c[i] for c in ring)[len(ring) // 2] for i in range(3))
+    dist = sum(abs(a - b) for a, b in zip(inside, out))
+    return inside if dist > 90 else None

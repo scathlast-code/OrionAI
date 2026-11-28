@@ -28,14 +28,30 @@ def test_headline_position_like_samples():
     assert abs(cy - 1920 * 0.73) < 60 and abs((box[0] + box[2]) / 2 - 540) < 30
 
 
-def test_positions_sizes_colors():
+def test_positions_sizes_colors_bg_italic():
     base = C.layer(1080, 1920, {"loc": "Київ", "logo": False}).getbbox()
-    top = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "pos": {"loc": "tr"}}).getbbox()
+    top = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "st": {"loc": {"pos": "tr"}}}).getbbox()
     assert top[0] > base[0] and top[1] < base[1]
-    big = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "size": {"loc": "xl"}}).getbbox()
+    big = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "st": {"loc": {"scale": 1.5}}}).getbbox()
     assert (big[2] - big[0]) > (base[2] - base[0])
-    navy = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "color": {"loc": "navy"}})
-    assert navy.getpixel((base[0] + 5, (base[1] + base[3]) // 2))[:3] == C.COLORS["navy"][1]
+    navy = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "st": {"loc": {"bg": "navy"}}})
+    assert navy.getpixel((base[0] + 3, (base[1] + base[3]) // 2))[:3] == C.COLORS["navy"][1]
+    moved = C.layer(1080, 1920, {"loc": "Київ", "logo": False, "st": {"loc": {"off": [0.1, 0]}}}).getbbox()
+    assert abs(moved[0] - base[0] - 108) <= 2
+    plain = C.layer(1080, 1920, {"head": "Тест", "logo": False}).getbbox()
+    pill = C.layer(1080, 1920, {"head": "Тест", "logo": False, "st": {"head": {"bg": "green"}}}).getbbox()
+    assert (pill[2] - pill[0]) > (plain[2] - plain[0])
+    assert C.font(40, True).path.endswith("Lora-BoldItalic.ttf") and C.font(40).path.endswith("Lora-Bold.ttf")
+    assert set(C.COLORS) == {"white", "light", "green", "navy"}
+
+
+def test_logo_on_top_of_texts():
+    from PIL import ImageChops
+    cfg = {"head": "ДУЖЕ ДОВГИЙ ЗАГОЛОВОК", "st": {"head": {"pos": "lc", "off": [0, -0.23], "bg": "navy"}}}
+    with_logo, no_logo = C.layer(1080, 1920, cfg), C.layer(1080, 1920, {**cfg, "logo": False})
+    lw = int(1080 * 0.175)
+    diff = ImageChops.difference(with_logo.convert("RGB"), no_logo.convert("RGB")).crop((540 - lw // 2, 930, 540 + lw // 2, 990)).getbbox()
+    assert diff and (diff[2] - diff[0]) > lw * 0.8  # лого видно повністю поверх підкладки
 
 
 def test_video_filter_duration():
@@ -67,8 +83,8 @@ def test_textremove_parse_merge_delogo():
 
 def test_replace_in_old_place():
     box = (0.22, 0.70, 0.55, 0.06)
-    lay = C.layer(1080, 1920, {"head": "Новий заголовок", "logo": False, "pos": {"head": "old"}, "boxes": {"head": box}})
+    lay = C.layer(1080, 1920, {"head": "Новий заголовок", "logo": False, "st": {"head": {"pos": "old"}}, "boxes": {"head": box}})
     bb = lay.getbbox()
     assert bb and abs((bb[1] + bb[3]) / 2 - (box[1] + box[3] / 2) * 1920) < 40
-    loc = C.layer(1080, 1920, {"loc": "Канада", "logo": False, "pos": {"loc": "old"}, "boxes": {"loc": (0.18, 0.28, 0.24, 0.03)}}).getbbox()
+    loc = C.layer(1080, 1920, {"loc": "Канада", "logo": False, "st": {"loc": {"pos": "old"}}, "boxes": {"loc": (0.18, 0.28, 0.24, 0.03)}}).getbbox()
     assert abs(loc[0] - 0.18 * 1080) < 3 and abs(loc[1] - 0.28 * 1920) < 3

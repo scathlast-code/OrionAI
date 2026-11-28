@@ -15,7 +15,6 @@ from . import textremove as T
 
 log = logging.getLogger(__name__)
 
-STYLE_KEYS = ("pos", "size", "color", "logo", "dur")
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
 
 
@@ -24,15 +23,22 @@ class CaptionUI(T.TextRemover):
 
     # ---------------------------------------------------------------- стан
     def cap_style(self, chat):
-        st = self.pref(chat, "cap_style", None) or {}
-        return {"pos": {**C.DEFAULT_POS, **(st.get("pos") or {})}, "size": dict(st.get("size") or {}),
-                "color": {**C.DEFAULT_COLOR, **(st.get("color") or {})}, "logo": st.get("logo", True), "dur": st.get("dur", "3")}
+        saved = self.pref(chat, "cap_style2", None) or {}
+        st = {f: {**C.DEFAULT[f], **((saved.get("st") or {}).get(f) or {})} for f in C.FIELDS}
+        return {"st": st, "logo": saved.get("logo", True), "dur": saved.get("dur", "3")}
 
     def cap_save_style(self, chat, d):
-        st = {k: d[k] for k in STYLE_KEYS}
-        st["pos"] = {f: (v if v != "old" else C.DEFAULT_POS[f]) for f, v in d["pos"].items()}  # «на місці старого» — лише для цього файлу
-        st["color"] = {f: (v if v != "orig" else C.DEFAULT_COLOR[f]) for f, v in d["color"].items()}
-        self.set_pref(chat, "cap_style", st)
+        st = {}
+        for f, v in d["st"].items():  # «на місці старого» і «як був» — лише для цього файлу
+            v = dict(v)
+            if v.get("pos") == "old":
+                v["pos"], v["off"] = C.DEFAULT[f]["pos"], [0, 0]
+            if v.get("color") == "orig":
+                v["color"] = C.DEFAULT[f]["color"]
+            if v.get("bg") == "orig_bg":
+                v["bg"] = C.DEFAULT[f]["bg"]
+            st[f] = v
+        self.set_pref(chat, "cap_style2", {"st": st, "logo": d["logo"], "dur": d["dur"]})
 
     def cap_draft(self, chat):
         return self.__dict__.setdefault("_capd", {}).get(chat)
@@ -62,8 +68,9 @@ class CaptionUI(T.TextRemover):
                  "<blockquote>Напишіть тексти — я накладу їх у стилі GreenPost разом із лого по центру. Порожнє поле не додається. "
                  "Новий рядок у заголовку — так, як ви його напишете. На відео написи тримаються стільки, скільки виберете нижче.</blockquote>"]
         for f, name in C.FIELDS.items():
-            cn = "колір як був" if d["color"][f] == "orig" else C.COLORS[d["color"][f]][0]
-            st = f"{C.pos_label(d['pos'][f])} · {C.SIZES.get(d['size'].get(f) or 'm')[0]} · {cn}"
+            v = d["st"][f]
+            st = (f"{C.pos_label(v['pos'])} · {int(round(v['scale'] * 100))} % · {C.color_name(v['color'])}"
+                  + (f" · підкладка {C.color_name(v['bg'])}" if v.get("bg") else " · без підкладки") + (" · курсив" if v.get("italic") else ""))
             lines.append(f"{name}: {val(f)}\n   <i>{esc(st)}</i>")
         if d.get("found") is not None:
             fl = [f"{T.KINDS.get(g['kind'], 'напис')} «{esc(g['text'][:40])}»" for g in d["found"]]
@@ -89,29 +96,38 @@ class CaptionUI(T.TextRemover):
         d = self.cap_draft(chat)
         if not d or f not in C.FIELDS:
             return self.cap_screen(chat)
-        cur_p, cur_s, cur_c = d["pos"][f], d["size"].get(f) or "m", d["color"][f]
-        cname = "як був" if cur_c == "orig" else C.COLORS[cur_c][0]
-        t = (f"🎨 <b>{C.FIELDS[f]}</b> — де, якого розміру й кольору\n\n"
-             f"📍 Місце на кадрі: <b>{self._esc(C.pos_label(cur_p))}</b>\n🔠 Розмір: <b>{C.SIZES[cur_s][0]}</b>\n"
-             f"🎨 Колір{' плашки' if f == 'loc' and cur_p != 'old' else ''}: <b>{cname}</b>\n\n"
-             + ("📌 «На місці старого» — новий текст стає туди ж, де був старий, і підганяється під його розмір; «🎨 Як був» — колір старого.\n"
-                if (d.get("boxes") or {}).get(f) else "") +
-             "Стрілки — місце на кадрі: перший ряд — угорі, другий — вище центру, третій — нижче центру, четвертий — унизу; "
-             "ліва колонка — ліворуч, середня — по центру, права — праворуч.\n<i>Вибір запам'ятовується для наступних написів.</i>")
+        v = d["st"][f]
+        has_box = bool((d.get("boxes") or {}).get(f))
+        off = v.get("off") or [0, 0]
+        t = (f"🎨 <b>{C.FIELDS[f]}</b> — налаштуйте, як вам треба\n\n"
+             f"📍 Місце: <b>{self._esc(C.pos_label(v['pos']))}</b>"
+             + (f" · зсув {int(round(off[0] * 100)):+d} % / {int(round(off[1] * 100)):+d} %" if any(off) else "") +
+             f"\n🔠 Розмір: <b>{int(round(v['scale'] * 100))} %</b> (100 % — як на зразках GreenPost)"
+             f"\n🎨 Колір тексту: <b>{C.color_name(v['color'])}</b>"
+             f"\n▭ Підкладка: <b>{C.color_name(v['bg']) if v.get('bg') else 'без підкладки'}</b>"
+             f"\n𝘐 Курсив: <b>{'так' if v.get('italic') else 'ні'}</b> · шрифт завжди Lora жирний\n\n"
+             "Стрілки місця: ряди — угорі / вище центру / нижче центру / унизу; колонки — ліворуч / по центру / праворуч. "
+             "«Зсув» посуває напис на 2 % кадру. Кольори — фірмові GreenPost.\n<i>Вибір запам'ятовується для наступних написів.</i>")
+        cb = lambda k, val: self.cb("cpe", f, k, val)  # noqa: E731
         arrows = {"tl": "↖", "tc": "⬆", "tr": "↗", "ul": "◤", "uc": "▲", "ur": "◥", "ll": "◣", "lc": "▼", "lr": "◢", "bl": "↙", "bc": "⬇", "br": "↘"}
-        rows = [[(("✅ " if cur_p == r + c else "") + arrows[r + c], self.cb("cpp", f, r + c)) for c in C.COLS] for r in C.ROWS]
-        bx = (d.get("boxes") or {}).get(f)
-        if bx:
-            rows.insert(0, [(("✅ " if cur_p == "old" else "") + "📌 На місці старого", self.cb("cpp", f, "old"))])
-        sizes = list(C.SIZES.items())
-        for i in (0, 2):
-            rows.append([(("✅ " if cur_s == k else "") + "🔠 " + v[0].replace("як у GreenPost", "звичайний"), self.cb("cpz", f, k))
-                         for k, v in sizes[i:i + 2]])
-        cols = list(C.COLORS)
+        rows = []
+        if has_box:
+            rows.append([(("✅ " if v["pos"] == "old" else "") + "📌 На місці старого", cb("pos", "old"))])
+        rows += [[(("✅ " if v["pos"] == r + c else "") + arrows[r + c], cb("pos", r + c)) for c in C.COLS] for r in C.ROWS]
+        rows.append([("⬅ зсув", cb("mv", "l")), ("➡ зсув", cb("mv", "r")), ("⬆ зсув", cb("mv", "u")), ("⬇ зсув", cb("mv", "d"))])
+        if any(off):
+            rows.append([("⟲ Без зсуву", cb("mv", "0"))])
+        rows.append([("🔠 менше", cb("sz", "-")), (f"{int(round(v['scale'] * 100))} %", cb("sz", "1")), ("🔠 більше", cb("sz", "+"))])
+        tcol = [(("✅" if v["color"] == k else "") + C.COLOR_BTN[k], cb("col", k)) for k in C.COLORS]
         if (d.get("orig") or {}).get(f):
-            rows.append([(("✅ " if cur_c == "orig" else "") + "🎨 Як був", self.cb("cpc", f, "orig"))])
-        for i in range(0, len(cols), 3):
-            rows.append([(("✅" if cur_c == k else "") + C.COLOR_BTN[k], self.cb("cpc", f, k)) for k in cols[i:i + 3]])
+            tcol.append((("✅" if v["color"] == "orig" else "") + "🎨 як був", cb("col", "orig")))
+        rows += [tcol[i:i + 2] for i in range(0, len(tcol), 2)]
+        bgs = [(("✅ " if not v.get("bg") else "") + "▭ без підкладки", cb("bg", "-"))]
+        bgs += [(("✅" if v.get("bg") == k else "") + "▭ " + C.COLOR_BTN[k], cb("bg", k)) for k in C.COLORS]
+        if (d.get("orig_bg") or {}).get(f):
+            bgs.append((("✅" if v.get("bg") == "orig_bg" else "") + "▭ як була", cb("bg", "orig_bg")))
+        rows += [bgs[i:i + 2] for i in range(0, len(bgs), 2)]
+        rows.append([(("✅ " if v.get("italic") else "") + "𝘐 Курсив", cb("it", "1")), ("👁 Перегляд", self.cb("cpv"))])
         rows.append([("« До написів", self.cb("cap"))])
         return t, rows
 
@@ -147,23 +163,30 @@ class CaptionUI(T.TextRemover):
         if a == "cph" and x in ("loc", "who"):
             d[x] = (d.get("hints") or {}).get(x, "")
             return "🪄 Підставлено", self.cap_screen(chat)
-        if a == "cpp" and x in C.FIELDS and (y == "old" and (d.get("boxes") or {}).get(x) or y[:1] in C.ROWS and y[1:2] in C.COLS):
-            d["pos"][x] = y
-        elif a == "cpz" and x in C.FIELDS and y in C.SIZES:
-            d["size"][x] = y
-        elif a == "cpc" and x in C.FIELDS and (y in C.COLORS or y == "orig" and (d.get("orig") or {}).get(x)):
-            d["color"][x] = y
-        if a in ("cpp", "cpz", "cpc"):
+        if a == "cpe" and x in C.FIELDS:  # 🎨 налаштування напису
+            v = d["st"][x]
+            k, val = (y or ":").split(":", 1) if ":" in (y or "") else (y, "")
+            if k == "pos" and (val == "old" and (d.get("boxes") or {}).get(x) or val[:1] in C.ROWS and val[1:2] in C.COLS):
+                v["pos"], v["off"] = val, [0, 0]
+            elif k == "mv":
+                o = list(v.get("off") or [0, 0])
+                if val == "0":
+                    o = [0, 0]
+                else:
+                    dx, dy = {"l": (-0.02, 0), "r": (0.02, 0), "u": (0, -0.02), "d": (0, 0.02)}.get(val, (0, 0))
+                    o = [round(max(-0.5, min(0.5, o[0] + dx)), 3), round(max(-0.5, min(0.5, o[1] + dy)), 3)]
+                v["off"] = o
+            elif k == "sz":
+                sc = 1.0 if val == "1" else v["scale"] + (0.1 if val == "+" else -0.1)
+                v["scale"] = round(max(C.SCALE_MIN, min(C.SCALE_MAX, sc)), 2)
+            elif k == "col" and (val in C.COLORS or val == "orig" and (d.get("orig") or {}).get(x)):
+                v["color"] = val
+            elif k == "bg" and (val in C.COLORS or val == "-" or val == "orig_bg" and (d.get("orig_bg") or {}).get(x)):
+                v["bg"] = "" if val == "-" else val
+            elif k == "it":
+                v["italic"] = not v.get("italic")
             self.cap_save_style(chat, d)
             return "✅", self.cap_style_screen(chat, x)
-        if a == "cpk":
-            d["clean"] = not d.get("clean")
-            return None, self.cap_screen(chat)
-        if a == "cpf":
-            if self.busy(chat):
-                return "⏳ Ще виконую попереднє", None
-            self._bg(chat, self.cap_find(chat))
-            return "🔎 Шукаю написи в кадрі…", None
         if a == "cpl":
             d["logo"] = not d["logo"]
             self.cap_save_style(chat, d)
@@ -249,8 +272,9 @@ class CaptionUI(T.TextRemover):
                     await run(*M.FF, "-ss", str(g["a"] + 0.3), "-i", str(path), "-frames:v", "1", str(img), timeout=60)
                 im = Image.open(img)
                 orig[f] = list(T.sample_ink(im, g["box"]))
-                if f == "loc":
-                    orig["loc_bg"] = list(T.sample_bg(im, g["box"]))
+                pill = T.pill_color(im, g["box"])
+                if pill:
+                    orig[f + "_bg"] = list(pill)
             except Exception:  # noqa: BLE001
                 log.info("captions: колір старого напису не взято", exc_info=True)
         return groups, {f: g["box"] for f, g in fb.items()}, orig
@@ -263,13 +287,19 @@ class CaptionUI(T.TextRemover):
                 work = Path(work)
                 path, kind = (await self._cap_sources(chat, d, work, first_only=True))[0]
                 groups, boxes, orig = await self._cap_analyse(path, kind, work)
-            d.update(found=groups, boxes=boxes, orig=orig, orig_bg={"loc": orig.pop("loc_bg", None)}, clean=bool(groups) or d.get("clean"))
+            obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
+            d.update(found=groups, boxes=boxes, orig=orig, orig_bg=obg, clean=bool(groups) or d.get("clean"))
             for f, txt in T.found_hints(groups).items():
                 d.setdefault("hints", {})[f] = txt
                 if not d.get(f):
                     d[f] = txt  # старий текст — за основу, можна переписати
+            obg = d.get("orig_bg") or {}
             for f in boxes:  # за замовчуванням — тією ж і в тому ж місці; змінити — 🎨
-                d["pos"][f], d["color"][f] = "old", ("orig" if orig.get(f) else d["color"][f])
+                v = d["st"][f]
+                v["pos"], v["off"] = "old", [0, 0]
+                if orig.get(f):
+                    v["color"] = "orig"
+                v["bg"] = "orig_bg" if obg.get(f) else ""
             t, rows = self.cap_screen(chat)
             await self._status(chat, status, t, rows)
         except Exception as exc:  # noqa: BLE001
@@ -305,9 +335,9 @@ class CaptionUI(T.TextRemover):
                             groups, cfg = d["found"], d
                         else:
                             groups, boxes, orig = await self._cap_analyse(path, kind, work)
-                            bg = orig.pop("loc_bg", None)
+                            obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
                             cfg = {**d, "boxes": boxes or d.get("boxes") or {}, "orig": {**(d.get("orig") or {}), **orig},
-                                   "orig_bg": {"loc": bg or (d.get("orig_bg") or {}).get("loc")}}
+                                   "orig_bg": {**(d.get("orig_bg") or {}), **obg}}
                         out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
                         cleaned.append((await self.remove_texts(path, kind, groups, out), kind, cfg))
                     srcs3 = cleaned

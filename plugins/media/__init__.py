@@ -1122,8 +1122,8 @@ class Plugin(CaptionUI, StudioUI, Base):
         y = args[2] if len(args) > 2 else ""
         if a == "":
             return None, self.home(chat)
-        if a in ("capf", "capj", "capt", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpp", "cpz", "cpc", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
-            return await self.cap_route(chat, a, x, y)
+        if a in ("capf", "capj", "capt", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpe", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
+            return await self.cap_route(chat, a, x, ":".join([y] + list(args[3:])) if a == "cpe" else y)
         if a == "url":
             self.ask(chat, "url")
             return None, ("🔗 <b>Надішліть посилання</b> на відео, допис, альбом, плейлист, ефір чи файл.", [[("✖️ Скасувати", "m:cancel")]])
