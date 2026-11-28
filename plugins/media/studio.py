@@ -129,7 +129,7 @@ class StudioUI:
         vis, aud, imgs = self.parts(job)
         tok = job.token
         photo = [[("🕵️ Перевірити фото", self.cb("stu", tok, "photo")), ("🏷 Лого на фото", self.cb("stu", tok, "plogo"))]] if imgs else []
-        caps = [[("✍️ Написи й лого", self.cb("capj", tok))]] if vis else []
+        caps = [[("✍️ Написи й лого", self.cb("capj", tok)), ("🧽 Прибрати чи замінити тексти", self.cb("capt", tok))]] if vis else []
         if len(vis) - len(imgs) <= 0:
             return photo + caps
         row = [("🔤 Субтитри", self.cb("stu", tok, "subs")), ("✂️ Короткі ролики", self.cb("stu", tok, "clips"))]
