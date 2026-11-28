@@ -424,6 +424,13 @@ class Plugin(CaptionUI, StudioUI, Base):
         """Будь-який файл, надісланий у бот людиною (фото, відео, аудіо, голосове, документ-медіа): перевірка у фоні,
         попередження відповіддю на нього; основна обробка (ШІ, розшифровка, інструменти) іде як завжди."""
         msg = update.message
+        if msg and not msg.forward_origin and (msg.photo or msg.video or msg.animation):  # 🎬 запропонувати написи й шаблони
+            f0, d0 = message_attachment(msg)
+            if f0:
+                try:
+                    await self.cap_offer(msg, f0, getattr(f0, "file_name", None) or d0)
+                except Exception:  # noqa: BLE001
+                    log.info("cap offer", exc_info=True)
         if not msg or not self.rel_on(msg.chat_id, "risk") or not self.rel_on(msg.chat_id, "risk_up"):
             return
         file, default = message_attachment(msg)
@@ -1122,8 +1129,9 @@ class Plugin(CaptionUI, StudioUI, Base):
         y = args[2] if len(args) > 2 else ""
         if a == "":
             return None, self.home(chat)
-        if a in ("capf", "capj", "capt", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpe", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
-            return await self.cap_route(chat, a, x, ":".join([y] + list(args[3:])) if a == "cpe" else y)
+        if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cps", "cph", "cpe", "cpl", "cpd", "cpx", "cpv", "cpg",
+                 "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv"):  # ✍️ редактор написів і 📐 шаблони
+            return await self.cap_route(chat, a, x, ":".join([y] + list(args[3:])) if a == "cpe" else y, ":".join([y] + list(args[3:])).strip(":"))
         if a == "url":
             self.ask(chat, "url")
             return None, ("🔗 <b>Надішліть посилання</b> на відео, допис, альбом, плейлист, ефір чи файл.", [[("✖️ Скасувати", "m:cancel")]])
@@ -1546,6 +1554,8 @@ class Plugin(CaptionUI, StudioUI, Base):
             return None, self.find_screen(chat, text)
         if key == "cpt":  # ✍️ текст напису
             return await self.cap_text(chat, str(data), text)
+        if key == "tpn":  # 📐 назва шаблону
+            return await self.tpl_name(chat, str(data), text)
         if key == "tadd":
             toast = await self.ted_apply(chat, int(data), text)
             return toast, self.ted_screen(chat, int(data))

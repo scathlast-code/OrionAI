@@ -88,3 +88,20 @@ def test_replace_in_old_place():
     assert bb and abs((bb[1] + bb[3]) / 2 - (box[1] + box[3] / 2) * 1920) < 40
     loc = C.layer(1080, 1920, {"loc": "Канада", "logo": False, "st": {"loc": {"pos": "old"}}, "boxes": {"loc": (0.18, 0.28, 0.24, 0.03)}}).getbbox()
     assert abs(loc[0] - 0.18 * 1080) < 3 and abs(loc[1] - 0.28 * 1920) < 3
+
+
+def test_templates_sizes_and_fit():
+    src = Image.new("RGB", (1080, 1920), (90, 90, 90))
+    for fmt, size in (("story", (1080, 1920)), ("post", (1170, 1540)), ("square", (1080, 1080))):
+        for fit in C.FITS:
+            t = {"fmt": fmt, "fit": fit, "st": {f: dict(C.DEFAULT[f]) for f in C.FIELDS}}
+            assert C.fit_image(src.convert("RGBA"), t).size == size
+            vf, sz = C.tpl_video_filter(t, 1920, 1080)
+            assert sz == size and "[v][1:v]overlay=0:0" in vf
+    b = io.BytesIO()
+    src.save(b, "JPEG")
+    out = Image.open(io.BytesIO(C.tpl_image(b.getvalue(), {"head": "Тест"}, {"fmt": "square", "fit": "blur"})))
+    assert out.size == (1080, 1080)
+    assert C.tpl_size({"fmt": "orig"}, 1081, 1919) == (1080, 1918)
+    cfg = C.tpl_cfg({"head": "x", "st": {"head": {**C.DEFAULT["head"], "pos": "old"}}}, {"fmt": "square"})
+    assert cfg["st"]["head"]["pos"] == "lc"
