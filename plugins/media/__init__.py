@@ -36,6 +36,7 @@ from .common import JobError, TELEGRAM_IN, TELEGRAM_OUT, run, safe_name
 from .metadata import REPORT_ONLY, clean, report, suffix
 from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
+from .captions_ui import CaptionUI
 
 log = logging.getLogger("orion.plugins.media")
 PAGE = 12
@@ -129,7 +130,7 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
-class Plugin(StudioUI, Base):
+class Plugin(CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1004,7 +1005,8 @@ class Plugin(StudioUI, Base):
                      "з ними — до 2 ГБ (як інші боти-завантажувачі). Ключі: my.telegram.org → API development tools.") + "</blockquote>")
         if busy:
             t += "\n\n⏳ Зараз виконується ваше завдання."
-        rows = [[("🔗 Завантажити за посиланням", self.cb("url"))], [("🧽 Метадані файлу: звіт і очищення", self.cb("clean"))]]
+        rows = [[("🔗 Завантажити за посиланням", self.cb("url"))], [("🧽 Метадані файлу: звіт і очищення", self.cb("clean"))],
+                [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))]]
         if busy:
             rows.insert(0, [("⏹ Зупинити завдання", self.cb("stop"))])
         if chat in self.jobs:
@@ -1120,6 +1122,8 @@ class Plugin(StudioUI, Base):
         y = args[2] if len(args) > 2 else ""
         if a == "":
             return None, self.home(chat)
+        if a in ("capf", "capj", "cap", "cpt", "cps", "cph", "cpp", "cpz", "cpc", "cpl", "cpd", "cpx", "cpv", "cpg"):  # ✍️ редактор написів
+            return await self.cap_route(chat, a, x, y)
         if a == "url":
             self.ask(chat, "url")
             return None, ("🔗 <b>Надішліть посилання</b> на відео, допис, альбом, плейлист, ефір чи файл.", [[("✖️ Скасувати", "m:cancel")]])
@@ -1319,8 +1323,8 @@ class Plugin(StudioUI, Base):
             self.set_pref(chat, "studio_logo", not self.pref(chat, "studio_logo", False))
             return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), None
         if a == "stulogot":  # ⏱ лого на відео: увесь час / лише перші 3 секунди
-            self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", False))
-            return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", False) else "увесь час")), None
+            self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", True))
+            return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", True) else "увесь час")), None
         if a == "stu" and y in ("safe", "subs", "clips", "logo", "photo", "plogo"):  # 🎬 студія для скачаного відео
             job = self.job_by(chat, x)
             if not job:
@@ -1540,6 +1544,8 @@ class Plugin(StudioUI, Base):
     async def on_text(self, update, ctx, chat, key, data, text):
         if key == "fnd":
             return None, self.find_screen(chat, text)
+        if key == "cpt":  # ✍️ текст напису
+            return await self.cap_text(chat, str(data), text)
         if key == "tadd":
             toast = await self.ted_apply(chat, int(data), text)
             return toast, self.ted_screen(chat, int(data))
@@ -1702,6 +1708,13 @@ class Plugin(StudioUI, Base):
             await self.host.notify(chat, f"✅ Вхід для {site} збережено (файл із чату прибрав).\n\n" + t, rows)
             return True
         file, default = message_attachment(msg)
+        if mode == "cap":  # ✍️ власне фото чи відео для написів
+            mime = str(getattr(file, "mime_type", "") or "")
+            if not file or not (msg.photo or msg.video or msg.animation or mime.startswith(("image/", "video/"))):
+                await msg.reply_text("Для написів потрібне фото чи відео.")
+                return True
+            await self.cap_on_file(chat, msg, file, getattr(file, "file_name", None) or default)
+            return True
         if not file:
             await msg.reply_text("Надішліть файл, фото, відео чи аудіо.")
             return True

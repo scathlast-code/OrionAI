@@ -129,20 +129,21 @@ class StudioUI:
         vis, aud, imgs = self.parts(job)
         tok = job.token
         photo = [[("🕵️ Перевірити фото", self.cb("stu", tok, "photo")), ("🏷 Лого на фото", self.cb("stu", tok, "plogo"))]] if imgs else []
+        caps = [[("✍️ Написи й лого", self.cb("capj", tok))]] if vis else []
         if len(vis) - len(imgs) <= 0:
-            return photo
+            return photo + caps
         row = [("🔤 Субтитри", self.cb("stu", tok, "subs")), ("✂️ Короткі ролики", self.cb("stu", tok, "clips"))]
         brand = [("🏷 Лого GreenPost", self.cb("stu", tok, "logo"))]
         if set(risks) & {"music", "music_post", "rights"} or any(str(r).startswith("why:") for r in risks):
-            return [[("🛡 Безпечна версія", self.cb("stu", tok, "safe"))] + brand, row] + photo
-        return [row, [("🛡 Без музики й водяних знаків", self.cb("stu", tok, "safe"))] + brand] + photo
+            return [[("🛡 Безпечна версія", self.cb("stu", tok, "safe"))] + brand, row] + photo + caps
+        return [row, [("🛡 Без музики й водяних знаків", self.cb("stu", tok, "safe"))] + brand] + photo + caps
 
     def brand_on(self, chat):
         return bool(self.pref(chat, "studio_logo", False))
 
     def brand_start(self, chat):
         """Лого на відео лише перші 3 секунди (як на заставці), а не весь час."""
-        return bool(self.pref(chat, "studio_logo_start", False))
+        return bool(self.pref(chat, "studio_logo_start", True))
 
     def brand_rows(self, chat):
         return [[(("🏷 Лого на всіх результатах: так" if self.brand_on(chat) else "🏷 Лого на всіх результатах: ні"), self.cb("stulogo"))],

@@ -1,0 +1,192 @@
+"""✍️ Написи GreenPost на фото й відео — у стилі дописів GreenPost.
+
+Один прозорий шар W×H: лого по центру + заголовок (Lora жирним, великими літерами, білий з легкою тінню),
+📍 місце (світло-зелена плашка зі шпилькою) і 🎥 автор відео (дрібно, з іконкою камери).
+На фото шар накладається одразу, на відео — через ffmpeg overlay (за замовчуванням лише перші 3 с).
+Розміри зміряні зі зразків GreenPost 1080×1920 і 1170×1540 і масштабуються від меншої сторони кадру.
+"""
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+BRAND = Path(__file__).resolve().parents[1] / "newsroom" / "brand"
+LOGO = BRAND / "logo_center.png"
+PILL = (134, 201, 142)  # плашка місця, як на зразках
+WHITE = (255, 255, 255)
+
+# рядки (центр по вертикалі, частка висоти) × колонки
+ROWS = {"t": (0.12, "угорі"), "u": (0.30, "вище центру"), "l": (0.73, "нижче центру"), "b": (0.86, "унизу")}
+COLS = {"l": "ліворуч", "c": "по центру", "r": "праворуч"}
+DEFAULT_POS = {"head": "lc", "loc": "ul", "who": "tr"}
+FIELDS = {"head": "📰 Заголовок", "loc": "📍 Місце", "who": "🎥 Автор відео"}
+SIZES = {"s": ("малий", 0.75), "m": ("як у GreenPost", 1.0), "l": ("більший", 1.25), "xl": ("великий", 1.5)}
+# колір тексту (для «📍 Місце» — колір плашки; текст на ній білий, на світлій — темно-синій)
+COLORS = {"white": ("білий", (255, 255, 255)), "mint": ("світло-зелений", PILL), "green": ("фірмовий зелений", (46, 125, 82)),
+          "navy": ("темно-синій", (22, 46, 74)), "yellow": ("жовтий", (255, 214, 64)), "red": ("червоний", (220, 50, 50)),
+          "black": ("чорний", (20, 20, 20))}
+COLOR_BTN = {"white": "⚪ білий", "mint": "🟩 м'ятний", "green": "🟢 зелений", "navy": "🔵 синій", "yellow": "🟡 жовтий",
+             "red": "🔴 червоний", "black": "⚫ чорний"}
+DEFAULT_COLOR = {"head": "white", "loc": "mint", "who": "white"}
+DURATIONS = {"3": "перші 3 с", "5": "перші 5 с", "10": "перші 10 с", "all": "увесь час"}
+
+
+def _rgb(cfg, field):
+    return COLORS.get((cfg.get("color") or {}).get(field) or DEFAULT_COLOR[field], COLORS[DEFAULT_COLOR[field]])[1]
+
+
+def _k(cfg, field):
+    return SIZES.get((cfg.get("size") or {}).get(field) or "m", SIZES["m"])[1]
+
+
+def _light(rgb):
+    return sum(rgb) / 3 > 200
+
+
+def pos_label(code):
+    r, c = (code or "lc")[:1], (code or "lc")[1:2]
+    return f"{ROWS.get(r, ROWS['l'])[1]}, {COLS.get(c, COLS['c'])}"
+
+
+def font(size):
+    p = BRAND / "Lora-Bold.ttf"
+    if p.exists():
+        return ImageFont.truetype(str(p), size)
+    for q in ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+        if Path(q).exists():
+            return ImageFont.truetype(q, size)
+    return ImageFont.load_default(size)
+
+
+def wrap(draw, text, fnt, width):
+    lines, cur = [], ""
+    for word in text.split():
+        test = (cur + " " + word).strip()
+        if draw.textlength(test, font=fnt) <= width or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _x(col, W, w):
+    if col == "l":
+        return int(W * 0.115)
+    if col == "r":
+        return int(W * 0.885) - w
+    return (W - w) // 2
+
+
+def _shadow(layer, draw_fn, s):
+    """Легка тінь під білим текстом — читається на світлому тлі, як на зразках."""
+    sh = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(sh), (0, 0, 0, 120))
+    sh = sh.filter(ImageFilter.GaussianBlur(max(2, int(4 * s))))
+    layer.alpha_composite(sh, (0, max(1, int(2 * s))))
+
+
+def layer(W, H, cfg):
+    """-> RGBA-шар W×H з лого й написами з cfg: head / loc / who (тексти), pos {поле: 'lc'…}, logo (bool)."""
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    s = min(W, H) / 1080
+    pos = {**DEFAULT_POS, **(cfg.get("pos") or {})}
+    if cfg.get("logo", True) and LOGO.is_file():
+        lw = max(80, int(min(W, H) * 0.175))
+        lg = Image.open(LOGO).convert("RGBA")
+        lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
+        out.alpha_composite(lg, ((W - lw) // 2, (H - lg.height) // 2))
+
+    head = (cfg.get("head") or "").strip().upper()
+    if head:
+        r, c = pos["head"][0], pos["head"][1]
+        fnt = font(max(16, int(53 * s * _k(cfg, "head"))))
+        d = ImageDraw.Draw(out)
+        lines = [ln for part in head.splitlines() for ln in (wrap(d, part, fnt, int(W * 0.8)) or [""])][:8]  # свої розриви рядків — як написано
+        lh = int(fnt.size * 1.32)
+        y0 = int(H * ROWS.get(r, ROWS["l"])[0] - len(lines) * lh / 2)
+        items = []
+        for i, ln in enumerate(lines):
+            w = int(d.textlength(ln, font=fnt))
+            items.append((_x(c, W, w), y0 + i * lh, ln))
+
+        def draw_head(dr, fill):
+            for x, y, ln in items:
+                dr.text((x, y), ln, font=fnt, fill=fill)
+        ink = _rgb(cfg, "head")
+        if not _light(ink) or ink == WHITE:
+            _shadow(out, draw_head, s) if ink == WHITE else None
+        draw_head(ImageDraw.Draw(out), ink + (255,))
+
+    loc = (cfg.get("loc") or "").strip().upper()
+    if loc:
+        r, c = pos["loc"][0], pos["loc"][1]
+        k = _k(cfg, "loc")
+        s2 = s * k
+        fnt = font(max(12, int(33 * s2)))
+        d = ImageDraw.Draw(out)
+        bg = _rgb(cfg, "loc")
+        txt_ink = (22, 46, 74) if _light(bg) and bg != PILL else WHITE
+        ph, icon = int(58 * s2), int(44 * s2)
+        tw = int(d.textlength(loc, font=fnt))
+        pw = icon + tw + int(30 * s2)
+        x = _x(c, W, pw)
+        y = int(H * ROWS.get(r, ROWS["u"])[0] - ph / 2)
+        d.rounded_rectangle((x, y, x + pw, y + ph), int(14 * s2), fill=bg + (255,))
+        cx, cy, rr = x + int(26 * s2), y + int(ph * 0.4), max(3, int(9 * s2))  # 📍 шпилька
+        d.line((cx, cy, cx, y + int(ph * 0.82)), fill=(70, 120, 150, 255), width=max(2, int(3 * s2)))
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(225, 45, 45, 255))
+        d.ellipse((cx - rr // 2 - 1, cy - rr // 2 - 1, cx - rr // 6, cy - rr // 6), fill=(255, 170, 170, 255))
+        bb = d.textbbox((0, 0), loc, font=fnt)
+        d.text((x + icon, y + (ph - (bb[3] - bb[1])) // 2 - bb[1]), loc, font=fnt, fill=txt_ink + (255,))
+
+    who = (cfg.get("who") or "").strip().upper()
+    s = min(W, H) / 1080
+    if who:
+        r, c = pos["who"][0], pos["who"][1]
+        s = s * _k(cfg, "who")
+        fnt = font(max(12, int(31 * s)))
+        d = ImageDraw.Draw(out)
+        txt = ": " + who
+        ink = _rgb(cfg, "who")
+        cam_w, cam_h = int(34 * s), int(24 * s)
+        tw = int(d.textlength(txt, font=fnt))
+        x = _x(c, W, cam_w + int(4 * s) + tw)
+        yc = int(H * ROWS.get(r, ROWS["t"])[0])
+        bb = d.textbbox((0, 0), txt, font=fnt)
+        ty = yc - (bb[3] - bb[1]) // 2 - bb[1]
+
+        def draw_who(dr, fill):
+            dr.text((x + cam_w + int(4 * s), ty), txt, font=fnt, fill=fill)
+        if ink == WHITE:
+            _shadow(out, draw_who, s)
+        d = ImageDraw.Draw(out)
+        bx, by = x, yc - cam_h // 2  # 🎥 камера
+        d.rounded_rectangle((bx, by, bx + int(cam_w * 0.72), by + cam_h), max(2, int(4 * s)), fill=(175, 185, 195, 255))
+        d.polygon([(bx + int(cam_w * 0.74), yc), (bx + cam_w, by + int(2 * s)), (bx + cam_w, by + cam_h - int(2 * s))], fill=(175, 185, 195, 255))
+        d.ellipse((bx + int(6 * s), by + int(6 * s), bx + int(18 * s), by + int(18 * s)), fill=(90, 100, 110, 255))
+        draw_who(d, ink + (255,))
+    return out
+
+
+def on_image(data, cfg):
+    """Фото (байти) -> JPEG із написами й лого."""
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+    img.alpha_composite(layer(img.width, img.height, cfg))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=94)
+    return buf.getvalue()
+
+
+def layer_png(W, H, cfg, path):
+    layer(W, H, cfg).save(path)
+    return path
+
+
+def video_filter(dur="3"):
+    when = f":enable='lte(t,{int(dur)})'" if str(dur).isdigit() else ""
+    return f"[0:v][1:v]overlay=0:0{when}"
