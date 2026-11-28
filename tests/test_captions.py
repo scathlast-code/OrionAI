@@ -111,3 +111,9 @@ def test_existing_logo_kept_no_second():
     cfg = C.tpl_cfg({"head": "x", "has_logo": True}, t)
     assert not any(e["t"] == "logo" for e in cfg["els"]) and any(e["t"] == "text" for e in cfg["els"])
     assert any(e["t"] == "logo" for e in C.tpl_cfg({"head": "x"}, t)["els"])
+
+
+def test_logo_width_from_editorial_templates():
+    assert C.logo_width(1170, 1540) == 203 and C.logo_width(1080, 1920) == 245 and C.logo_width(1170, 824) == 195
+    assert 180 <= C.logo_width(1080, 1080) <= 200
+    assert C.logo_width(720, 1280) == int(245 * 720 / 1080)

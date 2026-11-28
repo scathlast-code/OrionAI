@@ -93,6 +93,19 @@ PRESETS = [
 ]
 
 
+# ширина лого з шаблонів редакції GreenPost (зміряно 28.11), px
+LOGO_PX = {(1080, 1920): 245, (1170, 1540): 203, (1170, 824): 195, (1080, 1080): 189}
+
+
+def logo_width(W, H):
+    """Ширина лого для кадру W×H — як у шаблонах редакції; для інших розмірів — пропорційно найближчому."""
+    if (W, H) in LOGO_PX:
+        return LOGO_PX[(W, H)]
+    ratio = H / max(1, W)
+    (bw, bh), px = min(LOGO_PX.items(), key=lambda kv: abs(kv[0][1] / kv[0][0] - ratio))
+    return int(px * W / bw)
+
+
 def presets():
     return [{**copy.deepcopy(p), "fit": "crop", "dur": "3"} for p in PRESETS]
 
@@ -285,7 +298,7 @@ def _el(out, e, cfg, W, H):
         p = BRAND / LOGOS.get(e.get("logo", "brand"), LOGOS["brand"])[1]
         if not p.is_file():
             return
-        lw = max(40, int(min(W, H) * 0.175 * e.get("scale", 1.0)))
+        lw = max(40, int(logo_width(W, H) * e.get("scale", 1.0)))
         lg = Image.open(p).convert("RGBA")
         lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))), Image.LANCZOS)
         out.alpha_composite(lg, (_anchor_x(e, W, lw), int(e.get("y", 0.5) * H - lg.height / 2)))

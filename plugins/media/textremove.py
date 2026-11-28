@@ -253,9 +253,52 @@ class TextRemover:
         return Path(out)
 
 
-def logo_mask(img, box):
-    """Маска лого GreenPost: лише пікселі зеленого «Green», листка й білого «Post» у рамці (+ 3 px запасу)."""
+def logo_mask_exact(img, box):
+    """Точна маска: шукаємо наше лого за його формою (OpenCV, кілька масштабів) біля рамки від ШІ -> маска або None."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
     from PIL import Image, ImageFilter
+    from .captions import BRAND
+    W, H = img.size
+    x, y, bw, bh = box
+    pad_x, pad_y = int(bw * W * 0.35) + 10, int(bh * H * 0.6) + 10
+    x0, y0 = max(0, int(x * W) - pad_x), max(0, int(y * H) - pad_y)
+    x1, y1 = min(W, int((x + bw) * W) + pad_x), min(H, int((y + bh) * H) + pad_y)
+    region = cv2.cvtColor(np.array(img.crop((x0, y0, x1, y1)).convert("RGB")), cv2.COLOR_RGB2BGR)
+    logo = Image.open(BRAND / "logo_center.png").convert("RGBA")
+    best = None
+    for k in np.linspace(0.6, 1.5, 19):
+        tw = int(bw * W * k)
+        th = int(tw * logo.height / logo.width)
+        if tw < 20 or th < 6 or tw >= region.shape[1] or th >= region.shape[0]:
+            continue
+        lg = logo.resize((tw, th), Image.LANCZOS)
+        tpl = cv2.cvtColor(np.array(lg.convert("RGB")), cv2.COLOR_RGB2BGR)
+        alpha = np.array(lg.split()[3])
+        msk = cv2.merge([(alpha > 100).astype("uint8") * 255] * 3)
+        res = cv2.matchTemplate(region, tpl, cv2.TM_CCORR_NORMED, mask=msk)
+        res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
+        _mn, mx, _ml, loc = cv2.minMaxLoc(res)
+        if best is None or mx > best[0]:
+            best = (mx, loc, lg)
+    if not best or best[0] < 0.9:
+        return None
+    _score, (lx, ly), lg = best
+    a = lg.split()[3].point(lambda v: 255 if v > 30 else 0).filter(ImageFilter.MaxFilter(5))
+    full = Image.new("L", (W, H), 0)
+    full.paste(a, (x0 + lx, y0 + ly))
+    return full.convert("RGB")
+
+
+def logo_mask(img, box):
+    """Маска лого GreenPost: точна за формою лого (якщо знайшли), інакше — пікселі зеленого «Green», листка й білого «Post» у рамці."""
+    from PIL import Image, ImageFilter
+    exact = logo_mask_exact(img, box)
+    if exact is not None:
+        return exact
     W, H = img.size
     x, y, bw, bh = box
     x0, y0 = max(0, int(x * W) - 4), max(0, int(y * H) - 4)

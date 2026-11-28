@@ -96,7 +96,8 @@ LOGO_START = 3   # «лише на початку» — стільки секу�
 
 def logo_box(width, height):
     """-> (ширина лого, x, y лівого верхнього кута) для кадру W×H."""
-    lw = max(80, int(min(width, height) * LOGO_W))
+    from .captions import logo_width
+    lw = max(80, logo_width(width, height))
     lh = int(lw * 291 / 1200)
     return lw, (width - lw) // 2, max(0, (height - lh) // 2)
 
