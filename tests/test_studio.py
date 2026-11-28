@@ -18,10 +18,11 @@ def test_parse_clips_and_shift():
 
 
 def test_logo_center_like_greenpost_samples():
-    lw, x, y = S.logo_box(1170, 1540)  # зразки GreenPost: лого ≈485–690 × 720–770
-    assert abs(lw - 205) <= 4 and abs(x - 485) <= 4 and abs(y - 720) <= 4
-    lw, x, y = S.logo_box(1920, 1080)  # горизонтальне — по центру, від меншої сторони
-    assert x == (1920 - lw) // 2 and lw < 260
+    for W, H in ((1170, 1540), (1920, 1080), (1080, 1920), (800, 800), (1333, 777)):  # точно в центрі будь-якого кадру
+        lw, x, y = S.logo_box(W, H)
+        lh = int(lw * 291 / 1200)
+        assert abs(x + lw / 2 - W / 2) <= 1 and abs(y + lh / 2 - H / 2) <= 1
+    assert abs(S.logo_box(1170, 1540)[0] - 205) <= 4
     assert "enable='lte(t,3)'" in S.logo_filter(1170, 1540, True)
     assert "enable" not in S.logo_filter(1170, 1540)
     assert S.LOGO.is_file()
@@ -34,4 +35,6 @@ def test_logo_on_image_keeps_size():
     Image.new("RGB", (1170, 1540), (10, 10, 10)).save(buf, "JPEG")
     out = Image.open(io.BytesIO(S.logo_on_image(buf.getvalue())))
     assert out.size == (1170, 1540)
-    assert out.getpixel((640, 745)) != (10, 10, 10) or out.getpixel((600, 745)) != (10, 10, 10)
+    lw, x, y = S.logo_box(1170, 1540)
+    box = out.convert("L").crop((x, y, x + lw, y + lw // 4))
+    assert box.getextrema()[1] > 100  # лого справді в центрі
