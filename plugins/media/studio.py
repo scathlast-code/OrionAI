@@ -88,9 +88,9 @@ def shift_segs(segs, start, end):
 
 
 LOGO = Path(__file__).resolve().parents[1] / "newsroom" / "brand" / "logo_center.png"
-# Як на зразках GreenPost: кольорове «Green» + біле «Post», по центру кадру, трохи вище середини.
+# Як на зразках GreenPost: кольорове «Green» + біле «Post», точно в центрі будь-якого кадру (будь-який розмір і пропорції).
 LOGO_W = 0.175   # ширина лого від меншої сторони кадру (1170 → ≈205 px)
-LOGO_Y = 0.484   # центр лого по вертикалі (1540 → ≈745 px)
+LOGO_Y = 0.5     # центр лого = центр кадру
 LOGO_START = 3   # «лише на початку» — стільки секунд
 
 
@@ -98,7 +98,7 @@ def logo_box(width, height):
     """-> (ширина лого, x, y лівого верхнього кута) для кадру W×H."""
     lw = max(80, int(min(width, height) * LOGO_W))
     lh = int(lw * 291 / 1200)
-    return lw, (width - lw) // 2, max(0, int(height * LOGO_Y - lh / 2))
+    return lw, (width - lw) // 2, max(0, (height - lh) // 2)
 
 
 def logo_filter(width, height=0, start_only=False):
