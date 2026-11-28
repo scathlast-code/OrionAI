@@ -104,3 +104,10 @@ def test_ourlogo_parse_and_mask():
     m = T.logo_mask(img, (0.405, 0.46, 0.19, 0.08)).convert("L")
     bb = m.getbbox()
     assert bb and 470 <= bb[0] <= 500 and bb[2] <= 700  # маска — лише на лого, не на всьому кадрі
+
+
+def test_existing_logo_kept_no_second():
+    t = next(p for p in C.presets() if p["id"] == "p6")
+    cfg = C.tpl_cfg({"head": "x", "has_logo": True}, t)
+    assert not any(e["t"] == "logo" for e in cfg["els"]) and any(e["t"] == "text" for e in cfg["els"])
+    assert any(e["t"] == "logo" for e in C.tpl_cfg({"head": "x"}, t)["els"])

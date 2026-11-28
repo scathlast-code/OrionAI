@@ -200,7 +200,10 @@ class StudioUI:
                 for n, k in enumerate(imgs, 1):
                     path, _t, _i = await M.fetch(job.items[k - 1], job.url, replace(job.options, cuts=()), work)
                     out = work / f"фото {n} · GreenPost.jpg"
-                    out.write_bytes(await asyncio.to_thread(logo_on_image, Path(path).read_bytes()))
+                    if hasattr(self, "find_ourlogo") and await self.find_ourlogo(path, "photo"):
+                        out = Path(path)  # лого вже є — фото лишаємо як є
+                    else:
+                        out.write_bytes(await asyncio.to_thread(logo_on_image, Path(path).read_bytes()))
                     album.append({"out": out, "cap": self._esc(f"🏷 Фото з лого GreenPost · {len(imgs)}") if n == 1 else ""})
                 await self.send_album(chat, album)
             await self._status(chat, status, f"{title}: ✅ готово", [[("« Медіа", self.cb())]])
@@ -260,6 +263,10 @@ class StudioUI:
                 src, item = await self._studio_src(job, work)
                 stem = Path(item.title[:50] or "video").stem.replace("/", "_")
                 if what == "logo":
+                    if hasattr(self, "find_ourlogo") and await self.find_ourlogo(src, "video"):
+                        await self._status(chat, status, f"{title}: на відео вже є лого GreenPost — лишаю як є, друге не ставлю.",
+                                           [[("« Медіа", self.cb())]])
+                        return
                     await say("накладаю лого…")
                     out = work / f"{stem} · GreenPost.mp4"
                     await self._brand(src, out, self.brand_start(chat))
