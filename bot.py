@@ -90,6 +90,7 @@ esc = html.escape
 
 TELEGRAM_TOKEN = env("TELEGRAM_TOKEN", "")
 ALLOWED_USERS = [int(x) for x in env("ALLOWED_USERS", "").replace(" ", "").split(",") if x]
+ENV_OWNERS = list(ALLOWED_USERS)  # власник і співвласники з Railway; співвласники, призначені в боті, додаються до ALLOWED_USERS
 MCP_SECRET = env("MCP_SECRET", "")
 DB_PATH = env("DB_PATH", "data/bot.db")
 DB_EXISTED = os.path.exists(DB_PATH)  # 🛟 щойно створена база після оновлення — привід відновитися з рятувальної копії
@@ -1202,10 +1203,13 @@ def members_full():
 
 
 def is_admin_id(chat_id):
-    """Хто керує ботом: ID з ALLOWED_USERS, а в режимі «усім усе» — і кожен схвалений учасник."""
+    """Хто керує ботом: власник, співвласники й адміністратори (адміністраторам окремі розділи можна закрити)."""
     if chat_id in ALLOWED_USERS:
         return True
-    return bool(chat_id) and members_full() and is_allowed_id(chat_id)
+    try:
+        return bool(chat_id) and is_allowed_id(chat_id) and RL().role(chat_id) in ("coowner", "admin")
+    except Exception:  # noqa: BLE001 — база ще не готова
+        return False
 
 
 def note_owner(chat_id=None):
@@ -3253,7 +3257,7 @@ _mini_keep.MEDIA_KEEPER = _app_keep_bytes
 PLUGINS = orion_plugins.Registry(orion_plugins.Host(
     data_dir=Path(os.path.dirname(DB_PATH) or "."),
     token=TELEGRAM_TOKEN,
-    admins=lambda: list(ALLOWED_USERS),
+    admins=lambda: RL().staff_ids(),
     is_admin=lambda uid: is_admin_id(uid),
     is_allowed=lambda uid: is_allowed_id(uid),
     ask_ai=_plugin_ai,
@@ -3381,6 +3385,21 @@ async def show(update: Update, text, rows, edit=True, nav=True):
         CLEAN_SRC[chat] = text  # 📋 «чистий текст» цього екрана — без посилань і технічних приписок
         rows = [list(r) for r in rows] or [[]]
         rows[-1].append(("📋 Чистий текст", "m:clean") if miniapp.CAPTURE.get() is not None else ("📋", "m:clean"))
+    if rows and not RL().is_staff(chat):  # 👑 закрите для людини — сховати або позначити 🔒
+        vis = RL().rec(chat)["vis"]
+        out_ = []
+        for r_ in rows:
+            nr_ = []
+            for t_, d_ in r_:
+                st_ = RL().perm(chat, d_) if isinstance(d_, str) and d_.startswith("m:") else "full"
+                if st_ == "deny":
+                    if vis == "lock":
+                        nr_.append(("🔒 " + t_, d_))
+                    continue
+                nr_.append(("⚠️ " + t_ if st_ == "limit" and not t_.startswith("⚠️") else t_, d_))
+            if nr_:
+                out_.append(nr_)
+        rows = out_
     import miniapp
     cap = miniapp.CAPTURE.get()
     if cap is not None:  # запит із Mini App: віддаємо екран застосунку, а не в чат
@@ -4586,23 +4605,42 @@ def scr_access():
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
         rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
-    rows += [[(f"👤 {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
+    rows += [[(f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
                + f" · {m['user_id']}", f"m:mem:{m['user_id']}")] for m in approved]  # і нікнейм, і ID — доступ тримається за ID
     rows += [[(f"🚫 Скасувати запрошення …{inv['code'][-4:]}", f"m:invx:{inv['code']}")] for inv in invites]
-    full = members_full()
-    lines.append("\n" + ("🔓 Учасники мають усі права, як власник: налаштування, новинарня, плагіни, схвалення інших."
-                          if full else "🔒 Керувати ботом і схвалювати інших може лише власник."))
-    rows.append([("🔒 Права лише власнику" if full else "🔓 Усім учасникам — усе", "m:accfull")])
+    lines.append("\n👑 Ролі: власник і співвласники — усі права й усі сповіщення; адміністратори й користувачі — лише те, "
+                 "що ви їм відкрили. Натисніть на людину, щоб змінити роль і доступи.")
     rows.append([("ℹ️", "help:g:access"), HOME])
     return "\n".join(lines), rows
 
 
+ROLE_ICON = {"owner": "👑", "coowner": "👑", "admin": "🛡", "user": "👤"}
+_RL = None
+
+
+def RL():
+    """👑 Ролі й доступи (roles.py)."""
+    global _RL
+    if _RL is None:
+        import roles
+        _RL = roles.Roles(kv_get, kv_set, lambda: ENV_OWNERS, lambda: HUBS)
+        sync_coowners()
+    return _RL
+
+
+def sync_coowners():
+    """Співвласник = ті самі права, що й у власника: його ID — у ALLOWED_USERS (поряд із власником)."""
+    try:
+        d = json.loads(kv_get("roles") or "{}")
+    except Exception:  # noqa: BLE001
+        return
+    want = [int(k) for k, v in d.items() if (v or {}).get("role") == "coowner"]
+    ALLOWED_USERS[:] = ENV_OWNERS + [u for u in want if u not in ENV_OWNERS]
+
+
 def admin_ids():
-    """Кому приходять заявки на доступ: власники, а в режимі «усім усе» — і всі учасники."""
-    ids = list(ALLOWED_USERS)
-    if members_full():
-        ids += [m["user_id"] for m in members_list("approved") if m["user_id"] not in ids]
-    return ids
+    """Кому приходять заявки на доступ і сповіщення про чужі дії: лише власник і співвласники."""
+    return RL().staff_ids()
 
 
 def scr_member(user_id):
@@ -4617,6 +4655,17 @@ def scr_member(user_id):
     )
     n = len(member_dialogs(user_id))
     rows = []
+    me = CHAT.get()
+    text += "\n" + RL().summary(user_id)
+    if RL().can_set_role(me, user_id):
+        cur = RL().role(user_id)
+        rows.append([(("● " if cur == k else "") + lab, f"m:rlr:{user_id}:{k}") for k, lab in
+                     (("coowner", "👑 Співвласник"), ("admin", "🛡 Адмін"), ("user", "👤 Користувач"))])
+    if RL().can_edit(me, user_id) and not RL().is_staff(user_id):
+        rows.append([("🔐 Доступ до розділів", f"m:rls:{user_id}"), ("⌨️ Команди", f"m:rlc:{user_id}")])
+        r_ = RL().rec(user_id)
+        rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{user_id}"),
+                     ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{user_id}")])
     rows.append([("📊 Статистика користування", f"m:mst:{user_id}")])
     if CHAT.get() in ALLOWED_USERS:  # історію інших людей бачить лише власник — завжди: люди пишуть саме його боту
         rows.append([("📮 Що писав(-ла) вам", f"m:pl:inb:t:{user_id}")])
@@ -4650,6 +4699,58 @@ def _usage_for(uid, recs, labels):
         n_msg = con.execute("SELECT COUNT(*) FROM messages WHERE chat_id=? AND role='user'", (uid,)).fetchone()[0]
         n_dlg = con.execute("SELECT COUNT(*) FROM dialogs WHERE chat_id=?", (uid,)).fetchone()[0]
     return usagestats.user_stats(recs, uid, labels, n_msg, n_dlg)
+
+
+def scr_roles_sections(user_id, page=0):
+    """🔐 Розділи для людини: натискання — ✅ повний → ⚠️ лише перегляд → 🚫 закритий."""
+    import roles as _r
+    secs = RL().sections()
+    m = member_get(user_id) or {"name": str(user_id)}
+    per = 24
+    page = max(0, min(page, (len(secs) - 1) // per))
+    text = (f"🔐 <b>Доступ до розділів · {esc(m.get('name') or str(user_id))}</b>\n\n"
+            "Натискайте на розділ: ✅ повний → ⚠️ обмежений (лише перегляд, з попередженням) → 🚫 закритий.\n"
+            "Закритий розділ людина не бачить (або бачить з 🔒 — як оберете в картці). Частини розділу успадковують його стан.")
+    rows = []
+    for i, (code, title, lvl) in enumerate(secs[page * per:(page + 1) * per], page * per):
+        st = RL().section_state(user_id, code)
+        rows.append([(("    " if lvl else "") + f"{_r.STATE_ICON[st]} {title}", f"m:rlx:{user_id}:{i}")])
+    nav = []
+    if page:
+        nav.append(("◀️", f"m:rls:{user_id}:{page - 1}"))
+    if (page + 1) * per < len(secs):
+        nav.append(("▶️", f"m:rls:{user_id}:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([("« Учасник", f"m:mem:{user_id}")])
+    return text, rows
+
+
+def bot_command_names():
+    from telegram.ext import CommandHandler as _CH
+    out = []
+    for group in tg_app.handlers.values():
+        for h in group:
+            if isinstance(h, _CH):
+                out += [c for c in h.commands if c not in out]
+    return sorted(c for c in out if c not in ("start", "menu", "help", "id"))
+
+
+def scr_roles_cmds(user_id):
+    m = member_get(user_id) or {"name": str(user_id)}
+    cmds = bot_command_names()
+    text = (f"⌨️ <b>Команди · {esc(m.get('name') or str(user_id))}</b>\n\nНатискайте, щоб відкрити ✅ чи закрити 🚫 команду. "
+            "/start, /menu, /help доступні завжди.")
+    rows, row = [], []
+    for c in cmds[:60]:
+        row.append((("✅ /" if RL().cmd_allowed(user_id, c) else "🚫 /") + c, f"m:rlcx:{user_id}:{c}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([("« Учасник", f"m:mem:{user_id}")])
+    return text, rows
 
 
 def scr_member_stats(user_id):
@@ -7117,6 +7218,20 @@ def bot_mute_until(uid):
     return float(kv_get(f"bot_mute:{uid}") or 0)
 
 
+async def cmd_guard(update: Update, ctx):
+    """👑 Закриті для людини команди — «немає доступу»."""
+    m, u = update.message, update.effective_user
+    if not m or not u or not (m.text or "").startswith("/") or u.id in ALLOWED_USERS:
+        return
+    cmd = m.text[1:].split()[0].split("@")[0].lower()
+    if cmd in ("start", "menu", "help", "id"):
+        return
+    if not RL().cmd_allowed(u.id, cmd):
+        await m.reply_text("🔒 У вас немає доступу до цієї команди.")
+        from telegram.ext import ApplicationHandlerStop
+        raise ApplicationHandlerStop
+
+
 async def mute_guard(update: Update, ctx):
     """🔇 Людина на «тиші» — бот її мовчки не слухає до кінця строку (власників це не стосується)."""
     u = update.effective_user
@@ -8929,6 +9044,15 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
     arg = parts[2] if len(parts) > 2 else None
     toast = None
     screen = None
+    if a not in ("nav", "noop", "more", "home", "cancel", "fmai", "why", "clean") and not RL().is_staff(chat_id):  # 👑 доступи
+        pm = RL().perm(chat_id, data)
+        if pm == "deny" or (pm == "limit" and not is_view(data)):
+            note = "🔒 У вас немає доступу до цього розділу." if pm == "deny" else "⚠️ Обмежений доступ: тут можна лише переглядати."
+            if q is not None:
+                return await q.answer(note, show_alert=True)
+            return await update.effective_message.reply_text(note)
+        if pm == "limit":
+            toast = "⚠️ Доступ обмежений: лише перегляд"
     if a not in ("more", "nav", "noop"):
         SCREEN.set(data)
 
@@ -9839,7 +9963,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -9880,6 +10004,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         toast, screen = ("Усім учасникам — усі права" if members_full() else "Права лише власнику"), scr_access()
     elif a in ("accok", "accno", "accrm"):
         uid = int(arg)
+        if a != "accok" and not RL().is_staff(chat_id) and not RL().can_edit(chat_id, uid):
+            return await q.answer("🔒 Це може лише власник або співвласник", show_alert=True) if q else None
         member_set(uid, {"accok": "approved", "accno": "blocked", "accrm": "removed"}[a])
         if a == "accok":
             toast = "✅ Доступ до бота й застосунку надано — людина вже отримала привітання"
@@ -10578,6 +10704,39 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             "Це дозвіл заздалегідь: щойно людина сама натисне «Старт», доступ до бота й застосунку відкриється одразу — без жодних підтверджень.",
             [CANCEL_ROW],
         )
+    elif a in ("rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") and arg:
+        uid = int(arg)
+        extra_ = parts[3] if len(parts) > 3 else ""
+        if a == "rlr":
+            if not RL().can_set_role(chat_id, uid) or extra_ not in ("coowner", "admin", "user"):
+                return await q.answer("🔒 Ролі змінюють лише власник і співвласники", show_alert=True) if q else None
+            RL().set(uid, role=extra_)
+            sync_coowners()
+            toast, screen = f"Роль: {__import__('roles').ROLES[extra_]}", scr_member(uid)
+        elif not RL().can_edit(chat_id, uid):
+            return await q.answer("🔒 Ви не можете змінювати доступи цієї людини", show_alert=True) if q else None
+        elif a == "rls":
+            screen = scr_roles_sections(uid, int(extra_ or 0))
+        elif a == "rlx":
+            secs = RL().sections()
+            i = int(extra_ or 0)
+            if 0 <= i < len(secs):
+                st = RL().cycle(uid, secs[i][0])
+                toast = {"full": "✅ Повний доступ", "limit": "⚠️ Лише перегляд", "deny": "🚫 Закрито"}[st]
+            screen = scr_roles_sections(uid, i // 24)
+        elif a == "rlc":
+            screen = scr_roles_cmds(uid)
+        elif a == "rlcx":
+            toast = "✅ Відкрито" if RL().toggle_cmd(uid, extra_) else "🚫 Закрито"
+            screen = scr_roles_cmds(uid)
+        elif a == "rlg":
+            r_ = RL().rec(uid)
+            RL().set(uid, gp=not r_["gp"])
+            toast, screen = ("🌱 GreenPost відкрито" if not r_["gp"] else "🌱 GreenPost закрито"), scr_member(uid)
+        elif a == "rlv":
+            r_ = RL().rec(uid)
+            RL().set(uid, vis="lock" if r_["vis"] == "hide" else "hide")
+            screen = scr_member(uid)
     elif a == "mst" and arg:
         screen = scr_member_stats(int(arg))
     elif a == "mstall":
@@ -12279,6 +12438,7 @@ if TELEGRAM_TOKEN:
     tg_app.add_handler(TypeHandler(Update, partial(telegram_guard, scope="orion")), group=-100)
     tg_app.add_handler(TypeHandler(Update, log_activity), group=-99)  # 🧾 журнал дій
     tg_app.add_handler(TypeHandler(Update, mute_guard), group=-98)  # 🔇 тиша для обмежених
+    tg_app.add_handler(TypeHandler(Update, cmd_guard), group=-97)  # 👑 закриті команди
 
     async def plugin_file(update, ctx):  # 🔌 файл, на який чекає плагін (📥 Медіа: очищення метаданих, cookies)
         if update.effective_user and allowed(update) and await PLUGINS.on_file(update, ctx):
@@ -13232,6 +13392,7 @@ async def main():
         BACKGROUND.add(asyncio.create_task(lifeboat_loop()))
         BACKGROUND.add(asyncio.create_task(premium_loop()))
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
+        RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
             import health
