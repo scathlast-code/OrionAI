@@ -1492,6 +1492,17 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "monitor_latest",
+            "description": "Останні дописи з каналів і чатів, які бот моніторить (джерела новинарні, списки моніторингу). "
+                           "Виклич, коли просять прочитати / переказати / показати, що нового написали в каналах моніторингу або в конкретному каналі.",
+            "parameters": {"type": "object", "properties": {
+                "source": {"type": "string", "description": "Канал: @нік, посилання або частина назви (необов'язково — тоді всі джерела)"},
+                "limit": {"type": "integer", "description": "Скільки дописів (типово 5, до 15)"}}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "bot_settings",
             "description": "Переглянути (action=list) або змінити (action=set, key, value) налаштування бота для цієї людини: довжина відповідей, "
                            "пам'ять, креативність, модель, підпис моделі, режим збору, автовизначення, якість відео за замовчуванням тощо. "
@@ -1618,7 +1629,7 @@ def warn_once(pid, key, every=1800):
 async def run_tool(name, args):
     progress_stage({"generate_image": "🎨 Малюю картинку…", "generate_music": "🎵 Створюю музику…", "save_note": "📝 Зберігаю нотатку…",
                     "search_notes": "🔍 Шукаю в нотатках…", "web_search": "🌐 Шукаю в інтернеті…", "weather": "🌦 Дивлюся погоду…", "external_add": "🔗 Надсилаю в сервіс…", "external_list": "🔗 Дивлюся в сервісі…",
-                    "bot_guide": "🧭 Дивлюся довідку бота…", "bot_open": "🧭 Шукаю потрібний розділ…", "bot_settings": "⚙️ Налаштовую бота…", "bot_status": "🩺 Перевіряю стан моделей…"}.get(name, "🧰 Працюю з інструментом…"))
+                    "bot_guide": "🧭 Дивлюся довідку бота…", "bot_open": "🧭 Шукаю потрібний розділ…", "monitor_latest": "📡 Читаю канали моніторингу…", "bot_settings": "⚙️ Налаштовую бота…", "bot_status": "🩺 Перевіряю стан моделей…"}.get(name, "🧰 Працюю з інструментом…"))
     if name in ("external_add", "external_list"):
         return await run_svc_tool(name, args)
     cname = canva.tool_name(name)
@@ -1652,6 +1663,33 @@ async def run_tool(name, args):
         if queue is not None:
             queue.append(("audio", data, f"🎵 {media.MUSIC_PROVIDERS[pid]['title']}"))
         return "Музику згенеровано й буде надіслано користувачу разом із відповіддю."
+    if name == "monitor_latest":  # 📡 останнє з каналів моніторингу
+        news_ = PLUGINS.get("news")
+        if not news_:
+            return "Новинарня (моніторинг каналів) вимкнена."
+        src = str(args.get("source") or "").strip()
+        lim = max(1, min(15, int(args.get("limit") or 5)))
+        m_ = re.search(r"(?:t\.me/(?:s/)?|@)([A-Za-z]\w{3,})", src)
+        out = []
+        if m_:  # конкретний публічний канал — свіжі дописи просто зараз
+            try:
+                title, posts = await news_.web.fetch(m_.group(1))
+                for p_ in posts[-lim:][::-1]:
+                    out.append(f"[{p_.get('date', '')[:16].replace('T', ' ')}] {title or '@' + m_.group(1)} https://t.me/{m_.group(1)}/{p_['id']}\n{(p_.get('text') or '[без тексту / медіа]')[:1500]}")
+            except Exception as exc:  # noqa: BLE001
+                out.append(f"(не вдалося прочитати канал напряму: {exc})")
+        if not out:
+            with closing(news_.store.db()) as con:
+                con.row_factory = sqlite3.Row
+                cond, a_ = "origin NOT IN ('manual','forward')", []
+                if src:
+                    cond += " AND (lower(source_name) LIKE ? OR lower(source_url) LIKE ?)"
+                    a_ += [f"%{src.lower().lstrip('@')}%"] * 2
+                rows_ = con.execute(f"SELECT created, source_name, source_url, raw_text FROM items WHERE {cond} ORDER BY id DESC LIMIT ?",
+                                    (*a_, lim)).fetchall()
+            for r in rows_:
+                out.append(f"[{datetime.fromtimestamp(r['created'], TZ):%d.%m %H:%M}] {r['source_name']} {r['source_url']}\n{(r['raw_text'] or '')[:1500]}")
+        return "\n\n".join(out)[:9000] if out else ("Із джерел моніторингу ще нічого не надійшло" + (f" за «{src}»" if src else "") + ".")
     if name == "bot_open":  # 🧭 ШІ пропонує розділ бота — кнопкою під відповіддю
         global _FM
         import featuremap
