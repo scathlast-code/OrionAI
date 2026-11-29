@@ -11,3 +11,22 @@ def test_greenpost_formats_present_with_examples():
     assert "ЗРАЗОК ФОРМАТУ РЕДАКЦІЇ" in p and "😡" in p and "Удар по Сумах" in p
     en = next(s for s in D.DEFAULT_SCENARIOS if s["id"] == "gp_energy")
     assert "⚡️🔌" in D.scenario_example(en)
+
+
+def test_auto_plan_energy_separate_when_big():
+    war = [{"id": i, "text": "Обстріл Сум, дрон влучив у будинок, поранені"} for i in range(1, 4)]
+    en_small = [{"id": 10, "text": "Через атаку знеструмлено підстанцію"}]
+    plan = D.DigestMode.auto_plan(war + en_small)
+    assert [p[0] for p in plan] == ["gp_war"] and 10 in plan[0][1]
+    en_big = [{"id": 20 + i, "text": "Відключення світла, Укренерго, знеструмлено підстанції й тролейбуси"} for i in range(3)]
+    plan = D.DigestMode.auto_plan(war + en_big)
+    assert [p[0] for p in plan] == ["gp_war", "gp_energy"]
+    shock = D.DigestMode.auto_plan([{"id": 99, "text": "Чоловіка уразило струмом на підстанції"}])
+    assert shock[0][0] == "gp_energy"
+
+
+def test_topic_rules_health_vs_war_energy():
+    from plugins.newsroom.desk import WAR_RE, SHOCK_RE
+    import re
+    assert re.search(WAR_RE, "госпіталізовано після обстрілу")
+    assert re.search(SHOCK_RE, "юнака уразило струмом")
