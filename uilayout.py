@@ -443,6 +443,15 @@ class Layout:
         scope = SCOPE.get()
         if scope:
             key = (chat, scope)
+            if key not in self.hist and scope != "app":
+                saved = (self.get_prefs(chat) or {}).get("nav_scoped") or {}
+                rec = saved.get(scope) if isinstance(saved, dict) else None
+                if isinstance(rec, list) and len(rec) == 4 and isinstance(rec[0], list):
+                    # 🔁 після перезапуску бота: власна історія цього повідомлення — щоб «Назад» на старих повідомленнях працював
+                    self.hist[key] = [list(rec[0]), int(rec[1])]
+                    self._sub[key] = [str(x) for x in (rec[2] or [])][-10:]
+                    if rec[3]:
+                        self._shown[key] = rec[3]
             if key not in self.hist:
                 # нове повідомлення з кнопками: продовжуємо історію того повідомлення, з якого прийшли (а не застарілу загальну)
                 self._h_general_loaded(chat)  # після перезапуску — спершу збережена загальна історія
@@ -482,6 +491,16 @@ class Layout:
             h = self.hist.get((chat, scope))
             if h:
                 self.hist[chat] = [list(h[0]), h[1]]
+                try:  # і зберігається окремо — переживає перезапуск бота
+                    saved = dict((self.get_prefs(chat) or {}).get("nav_scoped") or {})
+                    saved.pop(scope, None)
+                    saved[scope] = [list(h[0])[-HISTORY_MAX:], min(h[1], len(h[0][-HISTORY_MAX:]) - 1),
+                                    list(self._sub.get((chat, scope)) or [])[-10:], self._shown.get((chat, scope)) or ""]
+                    for k in list(saved)[:-SCOPED_MAX]:
+                        saved.pop(k, None)
+                    self.set_pref(chat, "nav_scoped", saved)
+                except Exception:  # noqa: BLE001
+                    pass
             self._sub[(chat, "")] = list(self._sub.get((chat, scope)) or [])
             if (chat, scope) in self._shown:
                 self._shown[(chat, "")] = self._shown[(chat, scope)]
