@@ -604,8 +604,14 @@ class CaptionUI(T.TextRemover):
                 if box:
                     cfg = {**cfg, "has_logo": True, "logo_box": list(box)}
             if groups:
+                from .common import bar
                 out = work / (f"clean{n}" + (".mp4" if kind == "video" else ".jpg"))
-                path = await self.remove_texts(path, kind, groups, out)
+
+                async def pct(frac, left, _n=n):
+                    await self._status(chat, status, f"{title}: прибираю чужі тексти {_n}/{len(srcs)}\n{bar(frac)} {int(frac * 100)} %"
+                                       + (f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"),
+                                       [[("⏹ Зупинити", self.cb("stop"))]])
+                path = await self.remove_texts(path, kind, groups, out, on_pct=pct)
             out_list.append((path, kind, cfg))
         if any(c.get("has_logo") for _p, _k, c in out_list):
             await self._status(chat, status, f"{title}: 🏷 у файлі вже є лого GreenPost — лишаю як є, друге не ставлю…", [[("⏹ Зупинити", self.cb("stop"))]])
@@ -669,8 +675,15 @@ class CaptionUI(T.TextRemover):
                             lay = work / f"l{ti}_{n}.png"
                             await asyncio.to_thread(C.layer_png, W, H, cfg2, lay)
                             out = work / f"{safe}{suffix}.mp4"
-                            await run(*M.FF, "-i", str(path), "-i", str(lay), "-filter_complex", vf, "-c:v", "libx264", "-preset", "veryfast",
-                                      "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out), timeout=1800)
+                            from .common import bar, ff_progress
+                            total = float(await self._duration(path) or 0)
+
+                            async def pct(frac, left, _t=t, _ti=ti):
+                                left_s = f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"
+                                await self._status(chat, status, f"{title}: «{self._esc(_t['name'])}» {_ti}/{len(tps)}\n"
+                                                   f"{bar(frac)} {int(frac * 100)} %{left_s}", [[("⏹ Зупинити", self.cb("stop"))]])
+                            await ff_progress([*M.FF, "-i", str(path), "-i", str(lay), "-filter_complex", vf, "-c:v", "libx264", "-preset", "veryfast",
+                                               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)], total, pct)
                         else:
                             src = path
                             if kind == "video":

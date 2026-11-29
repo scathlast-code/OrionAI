@@ -212,12 +212,13 @@ class StudioUI:
             log.info("studio photo logo", exc_info=True)
             await self._status(chat, status, f"{title}: ⚠️ не вдалося ({self._esc(type(exc).__name__)})", [[("« Медіа", self.cb())]])
 
-    async def _brand(self, src, out, start_only=False):
-        from .common import run
+    async def _brand(self, src, out, start_only=False, on_pct=None):
+        from .common import ff_progress
         from . import media as M
         w, h = await self._probe_wh(src)
-        await run(*M.FF, "-i", src, "-i", str(LOGO), "-filter_complex", logo_filter(w or 1080, h, start_only), "-c:v", "libx264", "-preset", "veryfast",
-                  "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out, timeout=1800)
+        total = float(await self._duration(src) or 0)
+        await ff_progress([*M.FF, "-i", src, "-i", str(LOGO), "-filter_complex", logo_filter(w or 1080, h, start_only), "-c:v", "libx264",
+                           "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out], total, on_pct)
         return out
 
     async def _maybe_brand(self, chat, path):
@@ -270,7 +271,12 @@ class StudioUI:
                         return
                     await say("накладаю лого…")
                     out = work / f"{stem} · GreenPost.mp4"
-                    await self._brand(src, out, self.brand_start(chat))
+                    from .common import bar
+
+                    async def pct(frac, left):
+                        await say(f"накладаю лого… {bar(frac)} {int(frac * 100)} %"
+                                  + (f" · лишилось ≈{left // 60:.0f}:{left % 60:02.0f}" if left is not None else " · рахую час…"))
+                    await self._brand(src, out, self.brand_start(chat), on_pct=pct)
                     await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost" + (" (перші 3 с)" if self.brand_start(chat) else "")))
                 elif what == "safe":
                     done = []

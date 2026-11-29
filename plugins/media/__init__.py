@@ -554,6 +554,104 @@ class Plugin(CaptionUI, StudioUI, Base):
             return hits
         return hits[0] if hits else None
 
+    async def _shazam_scan(self, path, progress=None, stop=None):
+        """🎧 Слухаємо все відео шматками по 20 с: які пісні й у які секунди звучать.
+        progress(i, n, eta_s) — після кожного шматка; stop() -> True — людина натиснула «Перервати слухання».
+        -> {"segs": [{"artist", "title", "a", "b"}], "checked": n, "total": n, "stopped": bool, "dur": с}"""
+        res = {"segs": [], "checked": 0, "total": 0, "stopped": False, "dur": 0.0}
+        try:
+            from shazamio import Shazam
+        except ImportError:
+            return res
+        sh = None
+        try:
+            sh = Shazam()
+            dur = await self._duration(path)
+            wins = self.shazam_windows(dur)
+            res.update(total=len(wins), dur=dur)
+            per_win = []  # (початок, (виконавець, назва) | None)
+            t0 = time.monotonic()
+            with tempfile.TemporaryDirectory(prefix="orion-shz-") as work:
+                for i, start in enumerate(wins):
+                    if stop and stop():
+                        res["stopped"] = True
+                        break
+                    clip = Path(work) / f"c{i}.mp3"
+                    hit = None
+                    try:
+                        await run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", str(start), "-t", "20", "-i", str(path),
+                                  "-vn", "-ac", "1", clip, timeout=120)
+                        if clip.is_file() and clip.stat().st_size >= 4000:
+                            out = await asyncio.wait_for(sh.recognize(str(clip)) if hasattr(sh, "recognize") else sh.recognize_song(str(clip)), 40)
+                            res["checked"] += 1
+                            tr = (out or {}).get("track") or {}
+                            if tr.get("title"):
+                                hit = (tr.get("subtitle") or "", tr["title"])
+                    except Exception:  # noqa: BLE001
+                        pass
+                    per_win.append((start, hit))
+                    if progress:
+                        done = i + 1
+                        eta = (time.monotonic() - t0) / done * (len(wins) - done)
+                        try:
+                            await progress(done, len(wins), eta, self.music_segments(per_win, dur))
+                        except Exception:  # noqa: BLE001
+                            pass
+            res["segs"] = self.music_segments(per_win, dur)
+        except Exception:  # noqa: BLE001
+            log.info("shazam scan не вдався", exc_info=True)
+        finally:
+            try:
+                await sh.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._shz_checked = res["checked"]
+        try:
+            import health
+            health.ok("shazam") if res["checked"] else health.fail("shazam", "жоден шматок не перевірено")
+        except Exception:  # noqa: BLE001
+            pass
+        return res
+
+    @staticmethod
+    def music_segments(per_win, dur, clip=20):
+        """Сусідні шматки з тією самою піснею -> проміжки [{artist, title, a, b}] (секунди)."""
+        segs = []
+        for start, hit in sorted(per_win):
+            end = min(dur or start + clip, start + clip)
+            if not hit:
+                continue
+            if segs and (segs[-1]["artist"], segs[-1]["title"]) == hit and start <= segs[-1]["b"] + 1:
+                segs[-1]["b"] = max(segs[-1]["b"], end)
+            else:
+                segs.append({"artist": hit[0], "title": hit[1], "a": float(start), "b": float(end)})
+        return segs
+
+    @staticmethod
+    def mmss(sec):
+        sec = int(max(0, sec or 0))
+        return f"{sec // 60}:{sec % 60:02d}"
+
+    def music_lines(self, state, segs=(), dur=0.0):
+        """Рядки під файлом: які пісні й коли звучать, або «відео без музики» / «наявність музики невідома»."""
+        esc = self._esc
+        if state == "skip":
+            return "\n🎵 Відео без музики (слухання пропущено)"
+        if state == "unknown":
+            base = "\n🎵 Наявність музики невідома" + (" — слухання перервано" if segs else "")
+        elif state == "fail":
+            return "\n🎵 Наявність музики невідома (не вдалося перевірити звук)"
+        elif not segs:
+            return "\n🎵 Відео без музики"
+        else:
+            base = ""
+        out = []
+        for g in segs:
+            whole = dur and g["a"] <= 1 and g["b"] >= dur - 1 and len(segs) == 1
+            when = "" if whole else f"{self.mmss(g['a'])}–{self.mmss(g['b'])} "
+            out.append(f"\n🎵 {when}{esc((g['artist'] + ' — ' if g['artist'] else '') + g['title'])[:110]} (розпізнано у звуці)")
+        return base + "".join(out)
+
     @staticmethod
     def _sharp_ratio(im):
         """Різкість: наскільки слабшають контури після легкого розмиття (різке — у рази, розмите — майже ні)."""
@@ -1309,6 +1407,9 @@ class Plugin(CaptionUI, StudioUI, Base):
         if a == "off" and x in self.offers:  # старі кнопки «Знайти й завантажити» з попередньої версії
             c, url = self.offers.pop(x)
             return self.start_quick(chat, url) or "🔎 Шукаю…", (self.live_screen(chat) if self.in_app() else None)
+        if a == "shzx":  # ⏭ перервати слухання музики — завантаження йде далі
+            self.__dict__.setdefault("_shz_stop", {})[chat] = True
+            return "⏭ Перериваю слухання — далі завантаження", None
         if a in ("og", "ox", "oa", "os", "osv", "oso", "osm", "opt", "ofm"):
             job = self.job_by(chat, x)
             if not job:
@@ -1333,6 +1434,11 @@ class Plugin(CaptionUI, StudioUI, Base):
             if self.busy(chat):
                 return "⏳ Ще завантажую попереднє", None
             if a == "og":
+                xs = job.__dict__.setdefault("x", set())
+                if y == "nl":  # ⬇️ без слухання музики
+                    xs.add("nolisten")
+                else:
+                    xs.discard("nolisten")
                 self._bg(chat, self.opt_go(chat, job))
             elif a == "oa":
                 self._bg(chat, self.post_audio(chat, job))
@@ -2859,13 +2965,16 @@ class Plugin(CaptionUI, StudioUI, Base):
         elif song:
             lines.append(f"🎙 Звук: оригінальний звук автора ({esc(song[1][:80])})")
         elif vids:
-            lines.append("🎵 Сайт не вказав музику — бот сам пошукає її у звуці під час завантаження (або «🔎 Розпізнати» зараз).")
+            lines.append("🎵 Сайт не вказав музику — бот прослухає звук під час завантаження й скаже, що й коли звучить "
+                         "(«⬇️ Без слухання» — якщо знаєте, що музики немає).")
         elif imgs and sound_url_pre:
             lines.append("🎵 До фото прикріплено звук — «🎵 Звук до фото окремо» скачає його окремим файлом.")
         elif imgs:
             lines.append("🎵 Музики до цих фото сайт не віддав.")
         on = lambda k: "☑️" if k in x else "▫️"  # noqa: E731
         rows = [[(f"⬇️ Завантажити{' усе' if len(vis) > 1 else ''}" + (" без звуку" if "mute" in x else ""), self.cb("og", tok))]]
+        if vids and not song and self.rel_on(chat, "shz"):
+            rows[0].append(("⬇️ Без слухання музики", self.cb("og", tok, "nl")))
         tog = []
         sound_url = (job.__dict__.get("song_info") or {}).get("url")
         if vids or aud or (song and song[2]) or sound_url:  # і звук, прикріплений до фото
@@ -3420,7 +3529,10 @@ class Plugin(CaptionUI, StudioUI, Base):
             if force or now - last[0] >= 3:
                 last[0] = now
                 cur["shown"] = now
-                status = await self._status(chat, status, full, self.ctl_rows(chat, len(nums)))
+                rows = self.ctl_rows(chat, len(nums))
+                if cur.get("listen"):
+                    rows = [[("⏭ Перервати слухання й скачати", self.cb("shzx"))]] + rows
+                status = await self._status(chat, status, full, rows)
 
         async def ticker():  # кожні 5 с — минулий час і орієнтир, навіть коли сайт ще не віддає байтів
             while True:
@@ -3514,9 +3626,26 @@ class Plugin(CaptionUI, StudioUI, Base):
                         s2 = self.song_of(job)
                         detected = None
                         if not s2 and media0 and Path(media0).suffix.lower() in self.VIDEO_EXT + self.AUD_EXT \
+                                and "nolisten" in job.__dict__.get("x", set()):
+                            job.__dict__.update(music_state="skip", music_segs=[])  # людина сказала: музики немає — не слухаємо
+                        elif not s2 and media0 and Path(media0).suffix.lower() in self.VIDEO_EXT + self.AUD_EXT \
                                 and self.rel_on(chat, "shz") and await self._has_audio(media0):
-                            await stage(f"🎧 Сайт не вказав музику — слухаю все відео: {esc(item.title[:60])}…", force=True)
-                            detected = await self._shazam(media0)  # 🎧 сайт не вказав — шукаємо музику в самому звуці (і змішану з голосом)
+                            self.__dict__.setdefault("_shz_stop", {})[chat] = False
+                            cur["listen"] = True
+
+                            async def heard(i, n, eta, segs_now):
+                                bar = "▓" * int(10 * i / max(1, n)) + "░" * (10 - int(10 * i / max(1, n)))
+                                found = "".join(f"\n   🎵 {self.mmss(g['a'])}–{self.mmss(g['b'])} {esc(g['title'][:50])}" for g in segs_now[-4:])
+                                await stage(f"🎧 Сайт не вказав музику — слухаю звук: {esc(item.title[:50])}\n"
+                                            f"{bar} {i}/{n} шматків по 20 с · лишилось ≈{self.mmss(eta)}{found}", force=i == 1)
+                            await stage(f"🎧 Сайт не вказав музику — починаю слухати звук: {esc(item.title[:60])}…", force=True)
+                            scan = await self._shazam_scan(media0, progress=heard,
+                                                           stop=lambda: (self.__dict__.get("_shz_stop") or {}).get(chat, False))
+                            cur["listen"] = False
+                            segs = scan["segs"]
+                            st = "unknown" if scan["stopped"] else ("fail" if not scan["checked"] else "done")
+                            job.__dict__.update(music_state=st, music_segs=segs, music_dur=scan["dur"])
+                            detected = (segs[0]["artist"], segs[0]["title"]) if segs else None
                             if detected:
                                 job.__dict__.update(song=(detected[0], detected[1], True),
                                                     song_info={"artist": detected[0], "title": detected[1], "url": "", "original": False,
@@ -3581,7 +3710,10 @@ class Plugin(CaptionUI, StudioUI, Base):
                         gl = f"\n📍 Імовірна локація: {esc(gname)} ({guess[1]})"
                         rel_line, rel_len = gl + rel_line, rel_len + len(gl)
                     song = job.__dict__.get("song")  # могли щойно розпізнати у звуці
-                    if song and song[2] and not song_html:
+                    mstate = job.__dict__.get("music_state")
+                    if mstate and not song_html and (mstate != "done" or job.__dict__.get("music_segs") or not song):
+                        song_html = self.music_lines(mstate, job.__dict__.get("music_segs") or [], job.__dict__.get("music_dur") or 0)
+                    elif song and song[2] and not song_html:
                         heard_mark = " (розпізнано у звуці)" if (job.__dict__.get("song_info") or {}).get("detected") else ""
                         song_html = f"\n🎵 {esc(self.song_name(song))}{heard_mark}"
                     post_risks |= set(risks)

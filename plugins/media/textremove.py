@@ -196,7 +196,7 @@ class TextRemover:
         res = dict(await asyncio.gather(*(one(t) for t in times)))
         return merge_hits(res, times, dur), dur
 
-    async def remove_texts(self, path, kind, groups, out):
+    async def remove_texts(self, path, kind, groups, out, on_pct=None):
         """Прибирає вибрані написи звичайним ffmpeg -> шлях до чистого файлу.
         Чужі написи — delogo в їхні секунди; старе лого GreenPost — removelogo за маскою лише з пікселів лого
         (фон довкола не розмазується)."""
@@ -246,8 +246,10 @@ class TextRemover:
         if not vf:
             return Path(path)
         if kind == "video":
-            await run(*M.FF, "-i", str(path), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                      "-c:a", "copy", "-movflags", "+faststart", str(out), timeout=1800)
+            from .common import ff_progress
+            total = float(await self._duration(path) or 0)
+            await ff_progress([*M.FF, "-i", str(path), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                               "-c:a", "copy", "-movflags", "+faststart", str(out)], total, on_pct)
         else:
             await run(*M.FF, "-i", str(path), "-vf", vf, "-q:v", "2", str(out), timeout=120)
         return Path(out)
