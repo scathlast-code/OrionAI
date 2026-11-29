@@ -767,6 +767,62 @@ def preinvite_add(raw):
     return key
 
 
+def uname_remember(username, uid):
+    key = "@" + username.lower().lstrip("@")
+    try:
+        d = json.loads(kv_get("uname_ids") or "{}")
+        if d.get(key) != uid:
+            d[key] = uid
+            kv_set("uname_ids", json.dumps(d))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def uid_of(key):
+    """ID за @ніком: ті, хто писав боту, учасники, імена; інакше None (Telegram не дає ботам шукати людей за ніком)."""
+    key = (key or "").strip().lower()
+    if key.isdigit():
+        return int(key)
+    key = "@" + key.lstrip("@")
+    try:
+        d = json.loads(kv_get("uname_ids") or "{}")
+        if d.get(key):
+            return int(d[key])
+        for k, v in json.loads(kv_get("names") or "{}").items():
+            if v and len(v) > 1 and v[1] and "@" + v[1].lower() == key:
+                return int(k)
+        with closing(db()) as con:
+            r = con.execute("SELECT user_id FROM members WHERE lower(username)=?", (key[1:],)).fetchone()
+            if r:
+                return int(r[0])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+async def uid_resolve(key):
+    """Як uid_of, але ще й через службовий акаунт (Telethon), якщо він підключений; знайдене запам'ятовується."""
+    uid = uid_of(key)
+    if uid or (key or "").strip().isdigit():
+        return uid
+    news_ = PLUGINS.get("news")
+    mt = getattr(news_, "mt", None)
+    if mt is not None and getattr(mt, "ready", False):
+        try:
+            ent = await mt.client.get_entity(key.strip())
+            if getattr(ent, "id", None):
+                uname_remember(key, int(ent.id))
+                return int(ent.id)
+        except Exception:  # noqa: BLE001
+            log.info("ID для %s не знайдено", key)
+    return None
+
+
+def id_label(key):
+    uid = uid_of(key)
+    return f"{key} · ID {uid}" if uid and not str(key).strip().isdigit() else str(key)
+
+
 def preinvites_list():
     with closing(db()) as con:
         return [dict(r) for r in con.execute("SELECT * FROM preinvites ORDER BY created DESC").fetchall()]
@@ -1412,6 +1468,17 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "bot_open",
+            "description": "Показати людині кнопку, що відкриває потрібний розділ чи функцію бота (нотатки, завдання, завантаження відео, "
+                           "наліпки, погода, новинарня, архів GreenPost, налаштування тощо). Виклич, коли людина хоче щось зробити в боті.",
+            "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "Що людина хоче, своїми словами"},
+                                                             "code": {"type": "string", "description": "Код кнопки, якщо відомий (m:…)"}},
+                           "required": ["query"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "bot_settings",
             "description": "Переглянути (action=list) або змінити (action=set, key, value) налаштування бота для цієї людини: довжина відповідей, "
                            "пам'ять, креативність, модель, підпис моделі, режим збору, автовизначення, якість відео за замовчуванням тощо. "
@@ -1538,7 +1605,7 @@ def warn_once(pid, key, every=1800):
 async def run_tool(name, args):
     progress_stage({"generate_image": "🎨 Малюю картинку…", "generate_music": "🎵 Створюю музику…", "save_note": "📝 Зберігаю нотатку…",
                     "search_notes": "🔍 Шукаю в нотатках…", "web_search": "🌐 Шукаю в інтернеті…", "weather": "🌦 Дивлюся погоду…", "external_add": "🔗 Надсилаю в сервіс…", "external_list": "🔗 Дивлюся в сервісі…",
-                    "bot_guide": "🧭 Дивлюся довідку бота…", "bot_settings": "⚙️ Налаштовую бота…", "bot_status": "🩺 Перевіряю стан моделей…"}.get(name, "🧰 Працюю з інструментом…"))
+                    "bot_guide": "🧭 Дивлюся довідку бота…", "bot_open": "🧭 Шукаю потрібний розділ…", "bot_settings": "⚙️ Налаштовую бота…", "bot_status": "🩺 Перевіряю стан моделей…"}.get(name, "🧰 Працюю з інструментом…"))
     if name in ("external_add", "external_list"):
         return await run_svc_tool(name, args)
     cname = canva.tool_name(name)
@@ -1572,6 +1639,22 @@ async def run_tool(name, args):
         if queue is not None:
             queue.append(("audio", data, f"🎵 {media.MUSIC_PROVIDERS[pid]['title']}"))
         return "Музику згенеровано й буде надіслано користувачу разом із відповіддю."
+    if name == "bot_open":  # 🧭 ШІ пропонує розділ бота — кнопкою під відповіддю
+        global _FM
+        import featuremap
+        if _FM is None:
+            _FM = featuremap.FeatureMap(sys.modules[__name__])
+        by = {it["data"]: it for it in _FM.items()}
+        want = str(args.get("query") or "")
+        it = by.get(str(args.get("code") or "")) or (_FM.match(want, 1) or [(0, None)])[0][1]
+        if not it:
+            return "Такого розділу немає. Виклич bot_guide, щоб знайти потрібне."
+        try:
+            await _plugin_bot().send_message(CHAT.get(), f"🧭 {esc(it['path'])}", parse_mode=ParseMode.HTML,
+                                             reply_markup=kb([[("↗️ " + (it["label"] or "Відкрити"), it["data"])]]))
+        except Exception:  # noqa: BLE001
+            return "Не вдалося показати кнопку."
+        return f"Кнопку «{it['label']}» ({it['path']}) показано людині під відповіддю."
     if name in ("bot_guide", "bot_settings", "bot_status"):  # 🧭 ШІ знає бота й може його налаштувати
         import botguide
         B = sys.modules[__name__]
@@ -2405,10 +2488,24 @@ async def push_invite(bot, key):
         return False
 
 
+async def open_app_for(bot, uid):
+    """Доступ до бота = доступ до застосунку: синя кнопка «Меню» людини одразу відкриває застосунок."""
+    url = miniapp_url()
+    if not url:
+        return
+    try:
+        from telegram import MenuButtonWebApp, WebAppInfo
+        await bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonWebApp("🧩 Застосунок", WebAppInfo(url=url)))
+        set_pref(uid, "menu_button", "app")
+    except Exception:  # noqa: BLE001
+        log.info("кнопку застосунку для %s не встановлено", uid, exc_info=True)
+
+
 async def welcome_approved(bot, user, how="за вашим дозволом"):
     """Людина, якій доступ дали заздалегідь, натиснула «Старт» — це й є її згода: доступ одразу, без схвалень."""
     member_upsert(user, "approved")
     member_set(user.id, "approved")
+    await open_app_for(bot, user.id)
     await bot.send_message(user.id, "👋 Ласкаво просимо! Доступ до бота й застосунку відкрито.", reply_markup=menu_kb(user.id))
     t, r = scr_home(user.id)
     await bot.send_message(user.id, t, parse_mode=ParseMode.HTML, reply_markup=kb(r))
@@ -4329,6 +4426,16 @@ def scr_pins(chat_id, sort=None):
     return "\n".join(lines), rows
 
 
+def link_html(url):
+    """Посилання, на яке можна натиснути (і втримати, щоб скопіювати)."""
+    return f'<a href="{esc(url)}">{esc(url)}</a>' if url.startswith("http") else f"<code>{esc(url)}</code>"
+
+
+def share_url(url):
+    from urllib.parse import quote
+    return "https://t.me/share/url?url=" + quote(url, safe="") + "&text=" + quote("Доступ до бота OrionAI 👇", safe="")
+
+
 def invite_link(code):
     return f"https://t.me/{BOT_USERNAME}?start=inv_{code}" if BOT_USERNAME else f"/start inv_{code}"
 
@@ -4463,15 +4570,19 @@ def scr_access():
     lines = ["<b>👥 Спільний доступ</b>"]
     for inv in invites:
         uses = "одноразове" if inv["uses_left"] == 1 else ("♾ багаторазове" if inv["uses_left"] is None else f"ще {inv['uses_left']}")
-        lines.append(f"\n🔗 {uses}, до {datetime.fromtimestamp(inv['expires'], TZ).strftime('%d.%m')}:\n<code>{esc(invite_link(inv['code']))}</code>")
+        lines.append(f"\n🔗 {uses}, до {datetime.fromtimestamp(inv['expires'], TZ).strftime('%d.%m')}:\n{link_html(invite_link(inv['code']))}")
     pre = preinvites_list()
     for x in pre:
-        lines.append(f"\n⏳ Дозволено заздалегідь: <b>{esc(x['key'])}</b> — доступ відкриється, щойно людина натисне «Старт»")
+        uid_ = uid_of(x['key'])
+        lines.append(f"\n⏳ Дозволено заздалегідь: <b>{esc(x['key'] or '(порожньо)')}</b>"
+                     + (f" · ID <code>{uid_}</code>" if uid_ and not str(x['key']).isdigit() else " · ID ще невідомий (людина не писала боту)" if not str(x['key']).isdigit() else "")
+                     + " — доступ відкриється, щойно людина натисне «Старт»")
     lines.append(f"\n🙋 <b>Постійне посилання-заявка</b> (без терміну дії): кожен, хто відкриє, попросить доступ, а ви схвалите чи відхилите:\n"
-                 f"<code>{esc(request_link())}</code>")
+                 f"{link_html(request_link())}")
     rows = [[("🔗 Одноразове запрошення", "m:inv:1"), ("♾ На 7 днів", "m:inv:0")], [("➕ Додати за @ім'ям чи ID", "m:addmem")],
-            [("📋 Посилання-заявка", "copy:" + request_link()), ("♻️ Нове посилання-заявка", "m:reqnew")]]
-    rows += [[(f"🚫 Скасувати додавання {x['key']}", f"m:prex:{x['key']}")] for x in pre]
+            [("📋 Скопіювати заявку", "copy:" + request_link()), ("📤 Надіслати заявку", "url:" + share_url(request_link()))],
+            [("♻️ Нове посилання-заявка", "m:reqnew")]]
+    rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")] for x in pre]  # ім'я й ID — на початку, щоб не обрізались
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
         rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
@@ -7020,6 +7131,8 @@ async def log_activity(update: Update, ctx):
     u = update.effective_user
     if update.effective_chat:
         appfeed.UPDATE_CHAT.set(update.effective_chat.id)  # відповіді на власні дії людини в стрічку подій не дублюємо
+    if u and u.username:  # 🆔 @нік → ID кожного, хто писав боту (щоб показувати ID поруч із ніком)
+        uname_remember(u.username, u.id)
     if not u or not is_allowed_id(u.id):
         return  # незнайомих не записуємо
     mrow = member_get(u.id)
@@ -8770,6 +8883,13 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
 
     if a == "noop":
         return await q.answer() if q else None
+    if a == "fmai":  # 🧭 «Ні, просто відповісти» — побажання йде до ШІ як звичайне повідомлення
+        txt = FM_LAST.pop(chat_id, "")
+        if q:
+            await q.answer()
+        if txt:
+            return await answer(update, ctx, txt, txt, None)
+        return None
     if a == "more":  # «Показати ще ▼» / «▲ Згорнути» — перемальовуємо поточний екран
         set_pref(chat_id, "fold", {"screen": L.current(chat_id), "n": int(arg or 0) or LIST_ROWS})
         if q:
@@ -9677,10 +9797,10 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         code = invite_create(arg == "1")
         toast = "Запрошення створено"
         screen = (
-            f"🔗 <b>Запрошення готове</b>\n\nНадішліть це посилання людині:\n<code>{esc(invite_link(code))}</code>\n\n"
+            f"🔗 <b>Запрошення готове</b>\n\nНадішліть це посилання людині:\n{link_html(invite_link(code))}\n\n"
             "Коли вона його відкриє, вам прийде запит на підтвердження. Посилання дійсне 7 днів"
             + (" і лише для однієї людини." if arg == "1" else "."),
-            [[("« Доступ", "m:acc"), HOME]],
+            [[("📋 Скопіювати", "copy:" + invite_link(code)), ("📤 Надіслати", "url:" + share_url(invite_link(code)))], [("« Доступ", "m:acc"), HOME]],
         )
     elif a == "invx":
         invite_revoke(arg)
@@ -9711,11 +9831,13 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         uid = int(arg)
         member_set(uid, {"accok": "approved", "accno": "blocked", "accrm": "removed"}[a])
         if a == "accok":
-            toast = "✅ Доступ надано — людина вже отримала привітання"
+            toast = "✅ Доступ до бота й застосунку надано — людина вже отримала привітання"
+            await open_app_for(ctx.bot, uid)
             try:
                 await ctx.bot.send_message(
                     uid,
-                    "🎉 Власник схвалив вашу заявку — бот уже працює для вас!\nПишіть будь-яке питання або користуйтеся меню нижче.",
+                    "🎉 Власник схвалив вашу заявку — бот і застосунок уже працюють для вас!\nПишіть будь-яке питання, користуйтеся меню нижче "
+                    "або відкрийте застосунок синьою кнопкою «🧩 Застосунок» біля поля вводу.",
                     reply_markup=menu_kb(uid),
                 )
                 t, r = scr_home(uid)
@@ -10834,6 +10956,7 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
             ask_input(chat_id, "addmem")
             return await reply("Потрібен @username (латиницею) або числовий ID. Спробуйте ще раз.")
         key = preinvite_add(text)
+        await uid_resolve(key)  # 🆔 спробувати визначити ID одразу
         link = f"https://t.me/{BOT_USERNAME}" if BOT_USERNAME else "бот у пошуку Telegram"
         if await push_invite(ctx.bot, key):
             note = f"✅ {esc(key)} — ця людина вже натискала «Старт», тож доступ відкрито одразу й вона вже отримала привітання."
@@ -10878,7 +11001,8 @@ async def on_consent(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if q.data == "cons:yes":
         member_upsert(user, "approved")
         member_set(user.id, "approved")
-        await q.edit_message_text("✅ Дякую! Доступ відкрито.")
+        await open_app_for(ctx.bot, user.id)
+        await q.edit_message_text("✅ Дякую! Доступ до бота й застосунку відкрито.")
         await ctx.bot.send_message(user.id, "👋 Ласкаво просимо!", reply_markup=menu_kb(user.id))
         t, r = scr_home(user.id)
         await ctx.bot.send_message(user.id, t, parse_mode=ParseMode.HTML, reply_markup=kb(r))
@@ -10971,22 +11095,29 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await show(update, *news_.obs_list(update.effective_chat.id, m_obl.group(1), m_obl.group(2)), edit=False)
     chat_id = update.effective_chat.id
     current_dialog(chat_id)
-    await update.message.reply_text(
-        "👋 Привіт! Пишіть питання або надсилайте фото.",
-        reply_markup=menu_kb(chat_id),
-    )
-    # після «Привіт»: спершу завдання (якщо є), далі — згорнуте зведення «🌅 Сьогодні», в кінці — меню
+    rk = menu_kb(chat_id)
+    if rk:  # лише щоб прибрати стару нижню клавіатуру (раз)
+        await update.message.reply_text("👋 Привіт!", reply_markup=rk)
+    # ОДНЕ повідомлення: привітання → завдання (якщо є) → коротке зведення (дні й погода, згорнуте) → меню
+    text, rows = scr_home(chat_id)
+    text += "\n💬 Пишіть питання чи побажання своїми словами або надсилайте фото."
     try:
-        if tasks_open(chat_id=chat_id):
-            await show(update, *scr_tasks(chat_id), edit=False, nav=False)
+        ts = tasks_open(chat_id=chat_id)
+        if ts:
+            lines = [f"• {esc(short_q((t.get('history_text') or t.get('title') or '').replace(chr(10), ' '), 70))}" for t in ts[:5]]
+            text += "\n\n<b>⏰ Завдання</b>\n<blockquote expandable>" + "\n".join(lines) + (f"\n… ще {len(ts) - 5}" if len(ts) > 5 else "") + "</blockquote>"
     except Exception:  # noqa: BLE001
         log.exception("/start: завдання")
-    try:
-        await show(update, *(await scr_today(chat_id)), edit=False, nav=False)
-    except Exception:  # noqa: BLE001
-        log.exception("/start: зведення дня")
+    news_ = PLUGINS.get("news")
+    if news_ and is_admin_id(chat_id) and hasattr(news_, "obs_digest"):
+        try:
+            short, _r = await news_.obs_digest(chat_id, only=("days", "wx"))
+            if short and len(text) + len(short) < 3900:
+                text += "\n\n🌅 " + short
+        except Exception:  # noqa: BLE001
+            log.exception("/start: коротке зведення дня")
     L.visit(chat_id, "m:home")
-    await show(update, *scr_home(chat_id), edit=False, nav=True)
+    await show(update, text, rows, edit=False, nav=True)
 
 
 async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -11657,6 +11788,39 @@ async def cmd_sticker_draft(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text('⚠️ ' + str(exc)[:700])
 
 
+FM_LAST = {}  # чат -> останнє побажання (для «💬 Ні, просто відповісти»)
+_FM = None
+
+
+async def feature_decide(text):
+    """🧭 Побажання довільними словами → ("open", пункт) | ("offer", [пункти]) | (None, None). Спершу нейромережа, запасний — свій пошук."""
+    global _FM
+    import featuremap
+    if _FM is None:
+        _FM = featuremap.FeatureMap(sys.modules[__name__])
+    t = (text or "").strip()
+    if not t or len(t) > 300 or t.startswith("/") or "http" in t:
+        return None, None
+    if not (featuremap.WISH_RE.search(t) or featuremap.EXEC_RE.match(t)):
+        return None, None  # звичайна розмова — без зайвого запиту до ШІ
+    local = _FM.decide(t)
+    try:
+        items = _FM.items()
+        reply, _model = await asyncio.wait_for(
+            _plugin_ai(f"Побажання: {t}\n\nКАТАЛОГ (код — шлях: опис):\n" + featuremap.catalog_text(items),
+                       system=featuremap.AI_PROMPT, label="🧭 Навігатор"), timeout=12)
+        act, x = featuremap.parse_ai(reply, items)
+        if act == "open" and not featuremap.EXEC_RE.match(t) and featuremap.WISH_RE.search(t) and re.search(r"(?i)\b(як|де|чи|можна)\b", t):
+            act, x = "offer", [x]  # питання «як / де» — показуємо варіант, а не відкриваємо самі
+        if act == "none":  # ШІ каже, що це звичайне питання, а не про функції бота
+            return (local if local[0] == "open" else (None, None))
+        if act:
+            return act, x
+    except Exception:  # noqa: BLE001
+        log.info("навігатор: ШІ не відповів, свій пошук", exc_info=True)
+    return local
+
+
 async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update):
         return await deny(update)
@@ -11786,6 +11950,18 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                else "note" if re.search(r"(?i)нотатк|збережи|запам", _t) else "task" if re.search(r"(?i)завданн", _t) else None)
         if act:  # «мітку», «зроби рерайт» після посилання — одразу робимо саме це з тим посиланням
             return await route(update, ctx, f"m:ac:{lk[2]}:{act}", edit=False)
+    if msg.text and chat_id not in AWAIT and prefs(chat_id).get("fm", True) is not False:  # 🧭 побажання словами → розділ бота
+        _act, _x = await feature_decide(msg.text)
+        if _act == "open":
+            await msg.reply_text(f"🧭 Відкриваю: {_x['path']}")
+            return await open_data(update, ctx, _x["data"], edit=False)
+        if _act == "offer":
+            FM_LAST[chat_id] = msg.text
+            SCREEN.set("m:fm")
+            rows_ = [[(it["label"] or it["path"][:40], it["data"])] for it in _x[:3]]
+            rows_.append([("💬 Ні, просто відповісти", "m:fmai")])
+            return await show(update, "🧭 <b>Схоже, вам підійде:</b>\n\n" + "\n".join(f"• {esc(it['path'])}" for it in _x[:3]),
+                              rows_, edit=False, nav=False)
     if (msg.text or msg.photo) and ac_wanted(chat_id, msg):  # 🧭 автовизначення: лише пропонуємо, нічого не робимо самі
         return await show(update, *ac_offer(chat_id, msg.text or msg.caption or "", msg.photo[-1].file_id if msg.photo else None), edit=False)
     if prefs(chat_id).get("collect") and (msg.text or msg.caption) and not (msg.text or "").startswith("/") \
