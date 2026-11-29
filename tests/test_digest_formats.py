@@ -30,3 +30,10 @@ def test_topic_rules_health_vs_war_energy():
     import re
     assert re.search(WAR_RE, "госпіталізовано після обстрілу")
     assert re.search(SHOCK_RE, "юнака уразило струмом")
+
+
+def test_disaster_format_and_auto():
+    ids = {s["id"] for s in D.DEFAULT_SCENARIOS}
+    assert "gp_disaster" in ids
+    plan = D.DigestMode.auto_plan([{"id": 5, "text": "Циклон Арнаб приніс повінь в Індії"}])
+    assert plan[0][0] == "gp_disaster"
