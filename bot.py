@@ -4581,7 +4581,7 @@ def scr_access():
                  f"{link_html(request_link())}")
     rows = [[("🔗 Одноразове запрошення", "m:inv:1"), ("♾ На 7 днів", "m:inv:0")], [("➕ Додати за @ім'ям чи ID", "m:addmem")],
             [("📋 Скопіювати заявку", "copy:" + request_link()), ("📤 Надіслати заявку", "url:" + share_url(request_link()))],
-            [("♻️ Нове посилання-заявка", "m:reqnew")]]
+            [("♻️ Нове посилання-заявка", "m:reqnew")], [("📊 Статистика всіх учасників", "m:mstall")]]
     rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")] for x in pre]  # ім'я й ID — на початку, щоб не обрізались
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
@@ -4617,14 +4617,65 @@ def scr_member(user_id):
     )
     n = len(member_dialogs(user_id))
     rows = []
+    rows.append([("📊 Статистика користування", f"m:mst:{user_id}")])
     if CHAT.get() in ALLOWED_USERS:  # історію інших людей бачить лише власник — завжди: люди пишуть саме його боту
-        rows.append([(f"💬 Розмови з ШІ · {n}", f"m:mdl:{user_id}"), ("📮 Переписка з вами", f"m:pl:inb:t:{user_id}")])
+        rows.append([("📮 Що писав(-ла) вам", f"m:pl:inb:t:{user_id}")])
+        rows.append([(f"💬 Розмови з ШІ · {n}", f"m:mdl:{user_id}")])
     rows += punish_rows(user_id)
     rows += [
         [("🚫 Забрати доступ", f"m:accno:{user_id}"), ("🗑 Видалити зі списку", f"m:accrm:{user_id}")],
         [("« Доступ", "m:acc"), HOME],
     ]
     return text, rows
+
+
+def _usage_labels():
+    """Кнопка → назва розділу для статистики."""
+    out = {}
+    for key, (title, _intro, parts) in HUBS.items():
+        out[f"m:hub:{key}"] = re.sub(r"<[^>]+>", "", title)
+        for head, data, _n, _m in parts:
+            out[data] = re.sub(r"<[^>]+>", "", head)
+            p = data.split(":")
+            out.setdefault(":".join(p[:2]), out[data])
+            if len(p) > 2 and p[1] == "pl":
+                out.setdefault(":".join(p[:3]), out[data])
+    out.update({"m:today": "🌅 Сьогодні", "m:home": "🏠 Головне меню", "m:dl": "💬 Розмови", "m:acc": "👥 Доступ"})
+    return out
+
+
+def _usage_for(uid, recs, labels):
+    import usagestats
+    with closing(db()) as con:
+        n_msg = con.execute("SELECT COUNT(*) FROM messages WHERE chat_id=? AND role='user'", (uid,)).fetchone()[0]
+        n_dlg = con.execute("SELECT COUNT(*) FROM dialogs WHERE chat_id=?", (uid,)).fetchone()[0]
+    return usagestats.user_stats(recs, uid, labels, n_msg, n_dlg)
+
+
+def scr_member_stats(user_id):
+    import usagestats
+    m = member_get(user_id) or {"name": str(user_id), "username": ""}
+    recs = usagestats.journal(__import__("datadir").base(), time.time() - 400 * 86400)
+    name = esc(m.get("name") or str(user_id)) + (f" · @{esc(m['username'])}" if m.get("username") else "") + f" · ID {user_id}"
+    text = usagestats.user_text(name, _usage_for(user_id, recs, _usage_labels()), TZ)
+    return text, [[("📮 Що писав(-ла) вам", f"m:pl:inb:t:{user_id}")], [("« Учасник", f"m:mem:{user_id}"), ("📊 Усі", "m:mstall")]]
+
+
+def scr_members_stats():
+    import usagestats
+    recs = usagestats.journal(__import__("datadir").base(), time.time() - 400 * 86400)
+    labels = _usage_labels()
+    ids = list(dict.fromkeys([m["user_id"] for m in members_list("approved")] + [u for u in ALLOWED_USERS]))
+    rows = []
+    for uid in ids:
+        m = member_get(uid) or {}
+        nm = known_name(uid)
+        name = esc(m.get("name") or nm[0] or str(uid)) + (f" @{esc(m.get('username') or nm[1])}" if (m.get("username") or nm[1]) else "")
+        rows.append((uid, name, _usage_for(uid, recs, labels)))
+    text = usagestats.all_text(rows, [r for r in recs if r["t"] >= time.time() - 30 * 86400], labels, tz=TZ)
+    btns = [[(f"📊 {short_q(re.sub(r'<[^>]+>', '', n), 30)} · {s['d30']}", f"m:mst:{u}")] for u, n, s in
+            sorted(rows, key=lambda x: -x[2]["d30"])[:12]]
+    return text, btns + [[("« Доступ", "m:acc"), HOME]]
 
 
 def can_view(user_id):
@@ -8626,7 +8677,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
 
 
 def is_view(data):
@@ -9788,7 +9839,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -10527,6 +10578,10 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             "Це дозвіл заздалегідь: щойно людина сама натисне «Старт», доступ до бота й застосунку відкриється одразу — без жодних підтверджень.",
             [CANCEL_ROW],
         )
+    elif a == "mst" and arg:
+        screen = scr_member_stats(int(arg))
+    elif a == "mstall":
+        screen = scr_members_stats()
     elif a == "prex":
         preinvite_remove(data.split(":", 2)[2])
         toast = "Скасовано"
