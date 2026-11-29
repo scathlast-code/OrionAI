@@ -257,8 +257,19 @@ class StudioUI:
         title = {"safe": "🛡 Безпечна версія", "subs": "🔤 Субтитри", "clips": "✂️ Короткі ролики", "logo": "🏷 Лого GreenPost"}[what]
         status = await self._status(chat, None, f"{title}: завантажую відео…", stop)
 
+        last = {"t": ""}
+
         async def say(t):
+            last["t"] = t
             await self._status(chat, status, f"{title}: {t}", stop)
+
+        async def prog(frac, left):  # 📊 кожен довгий крок — з відсотком і часом
+            from .common import bar
+            base = last["t"].split("\n")[0]
+            await self._status(chat, status, f"{title}: {base}\n{bar(frac)} {int(frac * 100)} %"
+                               + (f" · лишилось ≈{int(left) // 60}:{int(left) % 60:02d}" if left is not None else " · рахую час…"), stop)
+        from .common import PROGRESS
+        PROGRESS.set(prog)
         try:
             with tempfile.TemporaryDirectory(prefix="orion-studio-") as work:
                 work = Path(work)

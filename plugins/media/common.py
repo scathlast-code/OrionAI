@@ -29,8 +29,41 @@ def safe_name(value, default="файл"):
     return (stem.strip(" .") or default) + extension[:20]
 
 
+import contextvars as _cv
+
+# 📊 куди показувати прогрес обробки: async fn(частка 0–1, лишилось_с | None). Ставить дія бота (студія, шаблони, завантаження) —
+# тоді кожен довгий ffmpeg сам повідомляє відсоток і скільки лишилось.
+PROGRESS = _cv.ContextVar("orion_progress", default=None)
+
+
+def _ff_needs_progress(args):
+    if not args or Path(args[0]).name not in ("ffmpeg",) or "-progress" in args or "-i" not in args:
+        return False
+    if any(a in args for a in ("-frames:v", "-vframes")):
+        return False
+    return Path(args[-1]).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")
+
+
+async def _probe_seconds(path):
+    try:
+        p = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path),
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(p.communicate(), 20)
+        return float(out.strip() or 0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 async def run(*args, cwd=None, timeout=90):
     args = tuple(map(str, args))
+    sink = PROGRESS.get()
+    if sink and _ff_needs_progress(args):
+        src = args[args.index("-i") + 1]
+        total = await _probe_seconds(src)
+        tlim = next((float(args[i + 1]) for i, a in enumerate(args[:-1]) if a == "-t" and args[i + 1].replace(".", "", 1).isdigit()), 0)
+        total = min(total, tlim) if tlim else total
+        if total > 4:
+            return await ff_progress(list(args), total, sink, timeout=timeout)
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(cwd or "/tmp"),

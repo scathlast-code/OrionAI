@@ -54,7 +54,8 @@ class CaptionUI(T.TextRemover):
         ids = {t["id"] for t in self.cap_tpls(chat)}
         d = self.cap_draft(chat)
         sel = [i for i in (self.pref(chat, "tpl3_sel", None) or []) if i in ids]
-        if d and d.get("rep") and d.get("rep_on", True):
+        if d and d.get("rep") and d.get("rep_on", True) and (self.removal_groups(chat) or any(
+                "found" not in e for e in d["rep"].get("els") or [])):
             sel = ["rep"] + sel
         return sel
 
@@ -94,22 +95,79 @@ class CaptionUI(T.TextRemover):
                  "там). 3) «✅ Зробити» — той самий файл з тими самими текстами в усіх обраних шаблонах; кілька — одним архівом.</blockquote>"]
         for f, name in C.FIELDS.items():
             lines.append(f"{name}: {val(f)}")
-        if d.get("found") is not None:
-            fl = [f"{T.KINDS.get(g['kind'], 'напис')} «{esc(g['text'][:40])}»" for g in d["found"]]
-            lines.append("🔎 У кадрі: " + ("; ".join(fl) if fl else "чужих написів не знайшов"))
-        lines.append(f"🧽 Чужі тексти: {'прибрати (ШІ шукає, ffmpeg прибирає)' if d.get('clean') else 'залишити'}")
+        st = self.found_state(chat)
+        if d.get("found") is None:
+            lines.append("\n🔎 <b>У кадрі:</b> шукаю написи, рамки, стрілки й знаки…")
+        elif not st:
+            lines.append("\n🔎 <b>У кадрі:</b> накладених написів і знаків не знайшов")
+        else:
+            mark = {"keep": "лишається", "edit": "✏️ змінено", "del": "🗑 прибрано"}
+            lines.append("\n🔎 <b>У кадрі</b> (натисніть, щоб переписати, перемістити чи прибрати):")
+            for i, g, stt in st:
+                when = f" · {self.mmss(g.get('a', 0))}–{self.mmss(min(g.get('b', 0), 5999))}" if g.get("b", 0) < 99999 and g.get("b") else ""
+                lines.append(f"{i + 1}. {T.KIND_ICON.get(g['kind'], '🔷')} «{esc((g['text'] or T.KINDS.get(g['kind'], ''))[:50])}»{when} — {mark[stt]}")
         lines.append("📐 Шаблони: " + (esc(", ".join(names)) if names else "ще не обрано"))
         rows = [[(f"✏️ {name}", self.cb("cpt", f)) for f, name in C.FIELDS.items()]]
         h = d.get("hints") or {}
         fill = [(f"🪄 {C.FIELDS[f]}: {h[f][:18]}", self.cb("cph", f)) for f in ("loc", "who") if h.get(f) and not d.get(f)]
         if fill:
             rows.append(fill)
-        rows.append([(f"📐 Шаблони · обрано {len(sel)}", self.cb("tpl"))])
-        rows.append([(f"🧽 Чужі тексти: {'прибрати' if d.get('clean') else 'лишити'}", self.cb("cpk")), ("🔎 Знайти в кадрі", self.cb("cpf"))])
+        items = [(f"{i + 1}. {T.KIND_ICON.get(g['kind'], '🔷')} {(g['text'] or T.KINDS.get(g['kind'], ''))[:22]}"
+                  + {"keep": "", "edit": " ✏️", "del": " 🗑"}[stt], self.cb("cpi", i)) for i, g, stt in st]
+        rows += [items[j:j + 2] for j in range(0, len(items), 2)]
+        if st:
+            rows.append([("🧽 Прибрати все знайдене", self.cb("cpa")), ("💾 Зберегти очищене", self.cb("cps"))])
+        rows.append([(f"📐 Шаблони · обрано {len(sel)}", self.cb("tpl")), ("🔎 Шукати знову", self.cb("cpf"))])
         rows.append([("👁 Перегляд", self.cb("tpv")), (f"✅ Зробити · {len(sel)}", self.cb("tpg"))])
         rows.append([("🗑 Очистити тексти", self.cb("cpx")), ("« Медіа", self.cb())])
         rows.append([(("🔔" if self.pref(chat, "cap_offer", True) else "🔕") + " Пропонувати для надісланих файлів", self.cb("capo"))])
         return "\n".join(lines), rows
+
+    def clean_size_screen(self, chat):
+        rows = [[(v[0], self.cb("cpz", k))] for k, v in C.FORMATS.items()]
+        rows.append([("✏️ Свій розмір", self.cb("cpz", "own"))])
+        rows.append([("« До написів", self.cb("cap"))])
+        txt = ("💾 <b>У якому розмірі зберегти очищене?</b>\n" + "\n".join(f"{v[0]} — {v[1]}" for v in C.FORMATS.values())
+               + "\n\nЗмінюється розмір самого полотна: кадр заповнює його повністю, без полів і заливки тлом. Накладень і лого не буде — лише прибране.")
+        return txt, rows
+
+    async def clean_size_text(self, chat, text):
+        import re as _re
+        m = _re.search(r"(\d{2,5})\s*[x×хX*]\s*(\d{2,5})", text or "")
+        if not m:
+            return "Не зрозумів розмір — напишіть, напр., 1080×1350", self.clean_size_screen(chat)
+        W, H = int(m.group(1)), int(m.group(2))
+        if not (64 <= W <= 4096 and 64 <= H <= 4096):
+            return "Розмір — від 64 до 4096 пікселів", self.clean_size_screen(chat)
+        if self.busy(chat):
+            return "⏳ Ще виконую попереднє", None
+        self._bg(chat, self.tpl_go(chat, clean_only=True, fmt="custom", size=[W - W % 2, H - H % 2]))
+        return f"💾 Очищую в {W}×{H}…", None
+
+    def found_gone_screen(self, chat, i):
+        d = self.cap_draft(chat) or {}
+        g = (d.get("found") or [None] * (i + 1))[i] if i < len(d.get("found") or []) else None
+        if not g:
+            return self.cap_screen(chat)
+        return (f"🗑 <b>{T.KIND_ICON.get(g['kind'], '🔷')} «{self._esc(g['text'][:60])}»</b> буде прибрано з кадру.",
+                [[("♻️ Повернути як було", self.cb("cpr", i))], [("« До написів", self.cb("cap"))]])
+
+    def restore_found(self, chat, i):
+        d = self.cap_draft(chat) or {}
+        groups = d.get("found") or []
+        if not 0 <= i < len(groups):
+            return
+        fresh = C.found_template(groups, d.get("orig"), d.get("orig_bg"),
+                                 {k: e.get("img") for k, e in enumerate([])})
+        rep = d.setdefault("rep", C.found_template([], {}, {}))
+        old = next((e for e in rep.get("els") or [] if e.get("found") == i), None)
+        new = next((e for e in fresh["els"] if e.get("found") == i), None)
+        if new and new["t"] == "patch":
+            new["img"] = str(self.dir / "capcache" / str(chat) / f"p{i}.png")
+        els = [e for e in rep.get("els") or [] if e.get("found") != i]
+        pos = sum(1 for e in els if e.get("found", -1) < i and "found" in e)
+        els.insert(pos, new if new else old)
+        rep["els"] = [e for e in els if e]
 
     def tpl_screen(self, chat):
         tps, sel = self.all_tpls(chat), self.cap_sel(chat)
@@ -136,13 +194,11 @@ class CaptionUI(T.TextRemover):
             return self.tpl_screen(chat)
         fm = C.FORMATS.get(t.get("fmt"), C.FORMATS["orig"])
         txt = (f"✏️ <b>Шаблон «{self._esc(t['name'])}»</b>\n\n📐 Розмір: <b>{fm[0]}</b> — {fm[1]}\n"
-               f"✂️ Інші пропорції: <b>{C.FITS.get(t.get('fit', 'crop'))}</b>\n⏱ На відео: <b>{C.DURATIONS.get(str(t.get('dur', '3')))}</b>\n"
+               f"✂️ Інші пропорції: полотно потрібного розміру, кадр заповнює його повністю — без полів і тла\n⏱ На відео: <b>{C.DURATIONS.get(str(t.get('dur', '3')))}</b>\n"
                "🧩 Елементи (від заднього плану до переднього): " + ", ".join(C.el_label(e) for e in t.get("els") or []))
         cb = lambda k, v: self.cb("tpx", tid, k, v)  # noqa: E731
         fmts = list(C.FORMATS.items())
         rows = [[(("✅ " if t.get("fmt") == k else "") + v[0], cb("fmt", k)) for k, v in fmts[i:i + 2]] for i in range(0, len(fmts), 2)]
-        rows.append([(("✅ " if t.get("fit", "crop") == k else "") + {"crop": "✂️ обрізати", "blur": "🌫 розмите тло", "pad": "⬛ поля"}[k],
-                      cb("fit", k)) for k in C.FITS])
         rows.append([(f"⏱ {C.DURATIONS.get(str(t.get('dur', '3')))}", cb("dur", "1")), (f"🧩 Елементи · {len(t.get('els') or [])}", self.cb("tel", tid))])
         rows.append([("👁 Перегляд", self.cb("tpv", tid)), ("✏️ Назва", cb("name", "1"))])
         rows.append([("📄 Копія", cb("copy", "1")), ("🗑 Видалити", cb("del", "1"))])
@@ -176,10 +232,11 @@ class CaptionUI(T.TextRemover):
         e = els[i]
         kind = e["t"]
         step = self.pref(chat, "cap_step", 0.02)
-        desc = [f"🧩 <b>{C.el_label(e)}</b> — шар {i + 1} з {len(els)}",
-                f"📍 Місце: {int(round(e.get('x', 0.5) * 100))} % × {int(round(e.get('y', 0.5) * 100))} % "
-                f"(прив'язка {'ліворуч' if e.get('ax') == 'l' else 'праворуч' if e.get('ax') == 'r' else 'по центру'})",
-                f"🔠 Розмір: {int(round(e.get('scale', 1) * 100))} %"]
+        place = ("📍 Місце: де був старий" + (f", зсув {int(round(e.get('dx', 0) * 100)):+d} % / {int(round(e.get('dy', 0) * 100)):+d} %"
+                                             if e.get("dx") or e.get("dy") else "")) if e.get("fit") else (
+            f"📍 Місце: {int(round(e.get('x', 0.5) * 100))} % × {int(round(e.get('y', 0.5) * 100))} % "
+            f"(прив'язка {'ліворуч' if e.get('ax') == 'l' else 'праворуч' if e.get('ax') == 'r' else 'по центру'})")
+        desc = [f"🧩 <b>{C.el_label(e)}</b> — шар {i + 1} з {len(els)}", place, f"🔠 Розмір: {int(round(e.get('scale', 1) * 100))} %"]
         if kind in ("text", "box"):
             desc.append(f"↔ Ширина: {int(round(e.get('w', 0.8) * 100))} % кадру"
                         + (f" · ↕ висота {int(round(e.get('h', 0.1) * 100))} %" if kind == "box" else ""))
@@ -196,6 +253,9 @@ class CaptionUI(T.TextRemover):
         desc.append(f"\n<i>Стрілки ⬅➡⬆⬇ посувають на {int(step * 1000) / 10:g} % кадру.</i>")
         cb = lambda op, v="1": self.cb("ee", tid, i, op, v)  # noqa: E731
         rows = []
+        if "found" in e:  # знайдене в кадрі — головні дії першими
+            rows.append(([("✏️ Переписати", cb("txt"))] if e["t"] == "text" else []) + [("🗑 Прибрати з кадру", cb("del"))])
+            rows.append([("♻️ Як було", self.cb("cpr", e["found"])), ("👁 Перегляд", self.cb("tpv", tid))])
         if not e.get("fit"):
             rows += [[(ARROWS[r + c], cb("at", r + c)) for c in ("l", "c", "r")] for r in ("t", "m", "b")]
         rows.append([("⬅", cb("mv", "l")), ("➡", cb("mv", "r")), ("⬆", cb("mv", "u")), ("⬇", cb("mv", "d"))])
@@ -227,6 +287,11 @@ class CaptionUI(T.TextRemover):
             rows.append([(("✅ " if e.get("logo", "brand") == k else "") + v[0].split(" (")[0], cb("lg", k)) for k, v in C.LOGOS.items()])
         if kind == "emoji":
             rows.append([("😀 Інше емодзі", cb("txt"))])
+        if "found" in e:  # знайдений у кадрі
+            desc.insert(1, "🔎 Знайдено в кадрі — " + ("✏️ змінено: старий прибирається, новий малюється" if e.get("dirty")
+                                                      else "поки лишається як був (зміните — старий прибереться)"))
+            rows.append([("« До написів", self.cb("cap"))])
+            return "\n".join(desc), [r for r in rows if r]
         rows.append([("📄 Дублювати", cb("dup")), ("🗑 Видалити", cb("del"))])
         rows.append([("👁 Перегляд", self.cb("tpv", tid)), ("« Елементи", self.cb("tel", tid))])
         return "\n".join(desc), rows
@@ -266,9 +331,41 @@ class CaptionUI(T.TextRemover):
         if a == "cph" and x in ("loc", "who"):
             d[x] = (d.get("hints") or {}).get(x, "")
             return "🪄 Підставлено", self.cap_screen(chat)
-        if a == "cpk":
-            d["clean"] = not d.get("clean")
-            return None, self.cap_screen(chat)
+        if a == "cpi":  # знайдений елемент: відкрити його налаштування (переписати, перемістити, прибрати)
+            try:
+                i = int(x)
+            except ValueError:
+                return None, self.cap_screen(chat)
+            rep = d.get("rep") or {}
+            j = next((k for k, e in enumerate(rep.get("els") or []) if e.get("found") == i), None)
+            if j is None:  # прибраний — повертаємо
+                return None, self.found_gone_screen(chat, i)
+            return None, self.ee_screen(chat, "rep", j)
+        if a == "cpr":  # ♻️ повернути знайдений елемент як було
+            self.restore_found(chat, int(x) if x.isdigit() else -1)
+            return "♻️ Як було", self.cap_screen(chat)
+        if a == "cpa":  # 🧽 прибрати все знайдене
+            rep = d.get("rep") or {}
+            rep["els"] = [e for e in rep.get("els") or [] if "found" not in e]
+            d["rep_on"] = True
+            return "🧽 Усе знайдене буде прибрано", self.cap_screen(chat)
+        if a == "cps":  # 💾 зберегти очищене — без накладань
+            if not self.removal_groups(chat):
+                return "Спершу оберіть, що прибрати (🗑 біля елемента або «🧽 Прибрати все знайдене»)", None
+            if self.busy(chat):
+                return "⏳ Ще виконую попереднє", None
+            return None, self.clean_size_screen(chat)
+        if a == "cpz":  # 💾 розмір очищеного: зі списку або свій
+            if x == "own":
+                self.ask(chat, "cpz", "")
+                return None, ("✏️ Надішліть розмір у пікселях: ширина×висота, напр. <code>1080×1350</code> чи <code>1920x1080</code>.",
+                              [[("✖️ Скасувати", self.cb("cps"))]])
+            if x not in C.FORMATS:
+                return None, self.clean_size_screen(chat)
+            if self.busy(chat):
+                return "⏳ Ще виконую попереднє", None
+            self._bg(chat, self.tpl_go(chat, clean_only=True, fmt=x))
+            return "💾 Очищую…", None
         if a == "cpf":
             if self.busy(chat):
                 return "⏳ Ще виконую попереднє", None
@@ -288,14 +385,12 @@ class CaptionUI(T.TextRemover):
         return None, self.cap_screen(chat)
 
     def _cap_start(self, chat, d, mode):
-        if mode == "c":  # 🧽 прибрати чи замінити тексти — одразу шукаємо написи
-            d["clean"] = True
-            if not self.busy(chat):
-                self._bg(chat, self.cap_find(chat))
-            return "🔎 Шукаю написи в кадрі…", self.cap_screen(chat)
+        """Відкрили редактор — одразу шукаємо все накладене в кадрі, щоб показати й дати змінити."""
+        if not self.busy(chat):
+            self._bg(chat, self.cap_find(chat))
         if mode == "t":
-            return None, self.tpl_screen(chat)
-        return None, self.cap_screen(chat)
+            return "🔎 Шукаю написи в кадрі…", self.tpl_screen(chat)
+        return "🔎 Шукаю написи в кадрі…", self.cap_screen(chat)
 
     async def tpl_route(self, chat, a, x, rest):
         if a == "tpl":
@@ -390,6 +485,8 @@ class CaptionUI(T.TextRemover):
             step = self.pref(chat, "cap_step", 0.02)
             if op == "open":
                 return None, self.ee_screen(chat, x, i)
+            if "found" in e and op not in ("step", "txt"):
+                e["dirty"] = True  # знайдений елемент змінено — старий приберемо, новий намалюємо
             if op == "at" and v in GRID:
                 e["x"], e["y"], e["ax"] = GRID[v]
             elif op == "mv":
@@ -475,6 +572,8 @@ class CaptionUI(T.TextRemover):
         e["txt"] = (text or "").strip()[:200]
         if e["t"] == "text":
             e["src"] = ""
+        if "found" in e:
+            e["dirty"] = True
         self.tpl_put(chat, t)
         return "✍️ Записано", self.ee_screen(chat, tid, int(i))
 
@@ -557,26 +656,65 @@ class CaptionUI(T.TextRemover):
         return groups, {f: g["box"] for f, g in fb.items()}, orig
 
     async def cap_find(self, chat):
+        """🔎 ШІ знаходить усе накладене в кадрі (написи, рамки, стрілки, знаки, емодзі) — кожен стає елементом «✏️ Зміни в кадрі»."""
+        from PIL import Image
+        from .common import run
+        from . import media as M
         d = self.cap_draft(chat)
-        status = await self._status(chat, None, "🔎 Шукаю написи в кадрі (ШІ дивиться кілька кадрів)…", [[("⏹ Зупинити", self.cb("stop"))]])
+        status = await self._status(chat, None, "🔎 Шукаю все, що накладено в кадрі: написи, рамки, стрілки, знаки (ШІ дивиться кілька кадрів)…",
+                                    [[("⏹ Зупинити", self.cb("stop"))]])
         try:
+            keep = self.dir / "capcache" / str(chat)
+            keep.mkdir(parents=True, exist_ok=True)
+            for old in keep.glob("*.png"):
+                old.unlink(missing_ok=True)
             with tempfile.TemporaryDirectory(prefix="orion-capf-") as work:
                 work = Path(work)
                 path, kind = (await self._cap_sources(chat, d, work, first_only=True))[0]
-                groups, boxes, orig = await self._cap_analyse(path, kind, work)
-            obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
-            d.update(found=groups, boxes=boxes, orig=orig, orig_bg=obg, clean=bool(groups) or d.get("clean"))
+                groups, _dur = await self.find_texts(path, kind)
+                orig, obg, patches = {}, {}, {}
+                for i, g in enumerate(groups):
+                    try:
+                        img = path
+                        if kind == "video":
+                            img = work / f"g{i}.png"
+                            await run(*M.FF, "-ss", str(g["a"] + 0.3), "-i", str(path), "-frames:v", "1", str(img), timeout=60)
+                        im = Image.open(img).convert("RGB")
+                        if g["kind"] == "shape":
+                            W, H = im.size
+                            x, y, w, h = g["box"]
+                            pth = keep / f"p{i}.png"
+                            im.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H))).save(pth)
+                            patches[i] = str(pth)
+                        else:
+                            orig[str(i)] = list(T.sample_ink(im, g["box"]))
+                            pill = T.pill_color(im, g["box"])
+                            if pill:
+                                obg[str(i)] = list(pill)
+                    except Exception:  # noqa: BLE001
+                        log.info("captions: елемент %s не розібрано", i, exc_info=True)
+            d.update(found=groups, orig=orig, orig_bg=obg, rep=C.found_template(groups, orig, obg, patches), rep_on=True)
             for f, txt in T.found_hints(groups).items():
                 d.setdefault("hints", {})[f] = txt
-                if not d.get(f):
-                    d[f] = txt  # старий текст — за основу, можна переписати
-            if boxes:  # 📌 тієї ж форми й на тому ж місці — окремий шаблон цього файлу (можна вимкнути чи змінити)
-                d["rep"], d["rep_on"] = C.replace_template(boxes, orig, obg), True
             t, rows = self.cap_screen(chat)
             await self._status(chat, status, t, rows)
         except Exception as exc:  # noqa: BLE001
-            log.info("captions: пошук написів", exc_info=True)
+            log.info("captions: пошук у кадрі", exc_info=True)
             await self._status(chat, status, f"🔎 Не вдалося знайти написи ({self._esc(type(exc).__name__)})", [[("✍️ До написів", self.cb("cap"))]])
+
+    def found_state(self, chat):
+        """Стан кожного знайденого елемента: keep / edit / del — і що прибирати з кадру."""
+        d = self.cap_draft(chat) or {}
+        rep = d.get("rep") or {}
+        by = {e["found"]: e for e in rep.get("els") or [] if "found" in e}
+        out = []
+        for i, g in enumerate(d.get("found") or []):
+            e = by.get(i)
+            out.append((i, g, "del" if e is None else "edit" if e.get("dirty") else "keep"))
+        return out
+
+    def removal_groups(self, chat):
+        return [g for _i, g, st in self.found_state(chat) if st != "keep"]
 
     async def _cap_prepare(self, chat, d, work, status, title, first_only=False, tps=()):
         """Файли для накладання -> [(шлях, вид, cfg)].
@@ -587,14 +725,8 @@ class CaptionUI(T.TextRemover):
         out_list = []
         for n, (path, kind) in enumerate(srcs, 1):
             groups, cfg = [], d
-            if d.get("clean"):
-                await self._status(chat, status, f"{title}: прибираю чужі тексти {n}/{len(srcs)}…", [[("⏹ Зупинити", self.cb("stop"))]])
-                if n == 1 and d.get("found") is not None:
-                    groups = list(d["found"])
-                else:
-                    groups, boxes, orig = await self._cap_analyse(path, kind, work)
-                    obg = {f: orig.pop(f + "_bg") for f in list(C.FIELDS) if f + "_bg" in orig}
-                    cfg = {**d, "orig": {**(d.get("orig") or {}), **orig}, "orig_bg": {**(d.get("orig_bg") or {}), **obg}, "boxes_n": boxes}
+            if n == 1:  # 🔎 знайдене в кадрі: прибираємо змінене й видалене (незмінене лишається як було)
+                groups = self.removal_groups(chat)
             if adds_logo:
                 key = f"ourlogo{n}"
                 box = d.get(key, "?")
@@ -628,7 +760,7 @@ class CaptionUI(T.TextRemover):
             with Image.open(orig) as im:
                 w, h = im.size
         W, H = C.tpl_size(tpl, w or 1080, h or 1920)
-        k = 1.0 if C.FORMATS.get(tpl.get("fmt"), C.FORMATS["orig"])[2] is None else max(W / max(1, w), H / max(1, h))
+        k = 1.0 if C._canvas(tpl) is None else max(W / max(1, w), H / max(1, h))
         if abs(k - 1) <= 0.06:
             return orig, {**cfg, "has_logo": True, "src_path": orig}
         cache = self.__dict__.setdefault("_nologo", {})
@@ -640,16 +772,26 @@ class CaptionUI(T.TextRemover):
             cache[str(orig)] = clean
         return Path(clean), {**cfg, "has_logo": False, "src_path": orig}
 
-    async def tpl_go(self, chat, preview=False, only=None):
-        """📐 Той самий файл з тими самими текстами — в усіх обраних шаблонах; кілька — одним архівом. 👁 — кадр на шаблон."""
+    async def tpl_go(self, chat, preview=False, only=None, clean_only=False, fmt="orig", size=None):
+        """📐 Той самий файл з тими самими текстами — в усіх обраних шаблонах; кілька — одним архівом. 👁 — кадр на шаблон.
+        clean_only — 💾 лише очищений файл (без накладань) у вибраному розмірі."""
         import zipfile
         from .common import run
         from . import media as M
         d = self.cap_draft(chat)
-        ids = [only] if only else self.cap_sel(chat)
-        tps = [t for t in (self.tpl_get(chat, i) for i in ids) if t]
-        title = "👁 Перегляд" if preview else "✅ Шаблони"
+        if clean_only:
+            tps = [{"id": "clean", "name": "Очищене", "fmt": fmt, "fit": "crop", "els": [], "size": size}]
+        else:
+            ids = [only] if only else self.cap_sel(chat)
+            tps = [t for t in (self.tpl_get(chat, i) for i in ids) if t]
+        title = "👁 Перегляд" if preview else ("💾 Очищене" if clean_only else "✅ Шаблони")
         status = await self._status(chat, None, f"{title}: отримую файл…", [[("⏹ Зупинити", self.cb("stop"))]])
+        from .common import PROGRESS, bar as _bar
+
+        async def _prog(frac, left):  # 📊 будь-яка інша обробка (підготовка файлу тощо)
+            await self._status(chat, status, f"{title}: обробляю…\n{_bar(frac)} {int(frac * 100)} %"
+                               + (f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"), [[("⏹ Зупинити", self.cb("stop"))]])
+        PROGRESS.set(_prog)
         back = [[("📐 До шаблонів", self.cb("tpl")), ("✍️ До написів", self.cb("cap"))]]
         if only:
             back.insert(0, [("🧩 До елементів", self.cb("tel", only))])
@@ -662,18 +804,22 @@ class CaptionUI(T.TextRemover):
                     for n, (path, kind, cfg) in enumerate(srcs, 1):
                         await self._status(chat, status, f"{title}: «{self._esc(t['name'])}» {ti}/{len(tps)}…", [[("⏹ Зупинити", self.cb("stop"))]])
                         tt = t
-                        if t["id"] == "rep" and cfg.get("boxes_n"):  # інший файл допису — свої рамки старих написів
-                            tt = C.replace_template(cfg["boxes_n"], cfg.get("orig") or {}, cfg.get("orig_bg") or {})
+                        if t["id"] == "rep" and n > 1:  # зміни в кадрі — лише для першого файлу допису
+                            tt = {**t, "els": []}
                         if cfg.get("has_logo"):
                             path, cfg = await self._logo_variant(path, kind, cfg, tt, work, n)
                         cfg2 = C.tpl_cfg(cfg, tt)
-                        safe = "".join(ch if ch.isalnum() or ch in " -·+" else "_" for ch in t["name"])[:40].strip() or "шаблон"
+                        safe = "".join(ch if ch.isalnum() or ch in " -·+" else "_" for ch in t["name"])[:40].strip(" _") or "шаблон"
                         suffix = f" · {n}" if len(srcs) > 1 else ""
                         if kind == "video" and not preview:
                             w, h = await self._probe_wh(path)
-                            vf, (W, H) = C.tpl_video_filter(tt, w or 1080, h or 1920, cfg2.get("dur", "3"))
-                            lay = work / f"l{ti}_{n}.png"
-                            await asyncio.to_thread(C.layer_png, W, H, cfg2, lay)
+                            wins = C.windows(cfg2)  # кожен проміжок часу — свій шар (знайдені в кадрі — у свої секунди)
+                            vf, (W, H), last = C.tpl_video_filter_multi(tt, w or 1080, h or 1920, wins)
+                            lays = []
+                            for wi, win in enumerate(wins, 1):
+                                lay = work / f"l{ti}_{n}_{wi}.png"
+                                await asyncio.to_thread(lambda _l=lay, _w=win: C.layer(W, H, cfg2, window=_w).save(_l))
+                                lays += ["-i", str(lay)]
                             out = work / f"{safe}{suffix}.mp4"
                             from .common import bar, ff_progress
                             total = float(await self._duration(path) or 0)
@@ -682,8 +828,9 @@ class CaptionUI(T.TextRemover):
                                 left_s = f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"
                                 await self._status(chat, status, f"{title}: «{self._esc(_t['name'])}» {_ti}/{len(tps)}\n"
                                                    f"{bar(frac)} {int(frac * 100)} %{left_s}", [[("⏹ Зупинити", self.cb("stop"))]])
-                            await ff_progress([*M.FF, "-i", str(path), "-i", str(lay), "-filter_complex", vf, "-c:v", "libx264", "-preset", "veryfast",
-                                               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)], total, pct)
+                            await ff_progress([*M.FF, "-i", str(path), *lays, "-filter_complex", vf, "-map", f"[{last}]", "-map", "0:a?",
+                                               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                                               "-movflags", "+faststart", str(out)], total, pct)
                         else:
                             src = path
                             if kind == "video":

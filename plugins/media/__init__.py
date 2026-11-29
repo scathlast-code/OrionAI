@@ -1239,7 +1239,7 @@ class Plugin(CaptionUI, StudioUI, Base):
         import plugins as _pl
         if _pl.NAV_REPLAY.get() and not self.replay_safe(args):  # стара дія в історії «Назад» — не повторюємо її
             return None, self.home(chat)
-        if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx",
+        if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx", "cpi", "cpr", "cpa", "cps", "cpz",
                  "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv", "tel", "tea", "teo", "ee"):  # ✍️ написи й 📐 шаблони
             return await self.cap_route(chat, a, x, y, ":".join([y] + list(args[3:])).strip(":"))
         if a == "url":
@@ -1676,6 +1676,8 @@ class Plugin(CaptionUI, StudioUI, Base):
             return await self.tpl_name(chat, str(data), text)
         if key == "eet":  # 🧩 свій текст чи емодзі елемента
             return await self.el_text(chat, str(data), text)
+        if key == "cpz":  # 💾 свій розмір очищеного
+            return await self.clean_size_text(chat, text)
         if key == "tadd":
             toast = await self.ted_apply(chat, int(data), text)
             return toast, self.ted_screen(chat, int(data))
@@ -3085,9 +3087,18 @@ class Plugin(CaptionUI, StudioUI, Base):
             return
         item = job.items[vids[0] - 1]
         status = await self._status(chat, None, "⬇️ Завантажую відео для розділення звуку…", stop)
+        last = {"t": ""}
 
         async def say(t):
+            last["t"] = t
             await self._status(chat, status, t, stop)
+
+        async def prog(frac, left):
+            from .common import bar
+            await self._status(chat, status, f"{last['t'].split(chr(10))[0]}\n{bar(frac)} {int(frac * 100)} %"
+                               + (f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"), stop)
+        from .common import PROGRESS
+        PROGRESS.set(prog)
         try:
             with tempfile.TemporaryDirectory(prefix="orion-sep-") as work:
                 work = Path(work)
@@ -3543,6 +3554,14 @@ class Plugin(CaptionUI, StudioUI, Base):
         if old_tick:
             old_tick.cancel()
         tick = self.ticks[chat] = asyncio.get_running_loop().create_task(ticker())
+
+        async def prog(frac, left):  # 📊 обробка після завантаження (перетворення, без звуку, обрізання…) — з відсотком і часом
+            from .common import bar
+            base = (cur["text"] or "⚙️ Обробляю").split("\n")[0]
+            await stage(f"{base}\n⚙️ обробка: {bar(frac)} {int(frac * 100)} %"
+                        + (f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"), force=frac >= 0.999)
+        from .common import PROGRESS
+        PROGRESS.set(prog)
         with tempfile.TemporaryDirectory(prefix="orion-media-") as root:
             root = Path(root)
             # 🖼 кілька фото/відео з ОДНІЄЇ публікації — надсилаємо однією публікацією (альбомом), а не окремими
