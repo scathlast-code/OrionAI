@@ -829,7 +829,16 @@ def preinvites_list():
         return [dict(r) for r in con.execute("SELECT * FROM preinvites ORDER BY created DESC").fetchall()]
 
 
-def preinvite_remove(key):
+def preinvite_remove(key, uid=None):
+    if uid:  # 👑 права, призначені заздалегідь, — тепер цієї людини
+        try:
+            RL().move(key, uid)
+        except Exception:  # noqa: BLE001
+            pass
+    return _preinvite_remove(key)
+
+
+def _preinvite_remove(key):
     with closing(db()) as con, con:
         con.execute("DELETE FROM preinvites WHERE key=?", (key,))
 
@@ -2484,7 +2493,7 @@ async def push_invite(bot, key):
     try:  # уже натискав «Старт» — це і є згода: відкриваємо доступ одразу, без додаткових питань
         ch = await bot.get_chat(uid)
         user = type("U", (), {"id": uid, "full_name": " ".join(x for x in (ch.first_name, ch.last_name) if x) or str(uid), "username": ch.username})()
-        preinvite_remove(key)
+        preinvite_remove(key, uid)
         await welcome_approved(bot, user, "раніше, а ви дали дозвіл")
         return True
     except Exception as exc:  # noqa: BLE001 — людина ще не відкривала бота або заблокувала його
@@ -2601,7 +2610,7 @@ def request_link():
 async def deny(update: Update):
     key = preinvite_match(update.effective_user)
     if key and member_status(update.effective_user.id) != "blocked":
-        preinvite_remove(key)
+        preinvite_remove(key, update.effective_user.id)
         if update.callback_query:
             await update.callback_query.answer()
         return await welcome_approved(update.get_bot(), update.effective_user)
@@ -4601,10 +4610,11 @@ def scr_access():
     rows = [[("🔗 Одноразове запрошення", "m:inv:1"), ("♾ На 7 днів", "m:inv:0")], [("➕ Додати за @ім'ям чи ID", "m:addmem")],
             [("📋 Скопіювати заявку", "copy:" + request_link()), ("📤 Надіслати заявку", "url:" + share_url(request_link()))],
             [("♻️ Нове посилання-заявка", "m:reqnew")], [("📊 Статистика всіх учасників", "m:mstall")]]
-    rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")] for x in pre]  # ім'я й ID — на початку, щоб не обрізались
+    rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")]
+             + ([("⚙️ права", f"m:rlp:{x['key']}")] if x['key'] else []) for x in pre]  # права — ще до «Старт»  # ім'я й ID — на початку, щоб не обрізались
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
-        rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
+        rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("⚙️ права", f"m:mem:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
     rows += [[(f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
                + f" · {m['user_id']}", f"m:mem:{m['user_id']}")] for m in approved]  # і нікнейм, і ID — доступ тримається за ID
     rows += [[(f"🚫 Скасувати запрошення …{inv['code'][-4:]}", f"m:invx:{inv['code']}")] for inv in invites]
@@ -4701,28 +4711,96 @@ def _usage_for(uid, recs, labels):
     return usagestats.user_stats(recs, uid, labels, n_msg, n_dlg)
 
 
-def scr_roles_sections(user_id, page=0):
-    """🔐 Розділи для людини: натискання — ✅ повний → ⚠️ лише перегляд → 🚫 закритий."""
-    import roles as _r
-    secs = RL().sections()
-    m = member_get(user_id) or {"name": str(user_id)}
-    per = 24
-    page = max(0, min(page, (len(secs) - 1) // per))
-    text = (f"🔐 <b>Доступ до розділів · {esc(m.get('name') or str(user_id))}</b>\n\n"
-            "Натискайте на розділ: ✅ повний → ⚠️ обмежений (лише перегляд, з попередженням) → 🚫 закритий.\n"
-            "Закритий розділ людина не бачить (або бачить з 🔒 — як оберете в картці). Частини розділу успадковують його стан.")
+def member_card(key):
+    return scr_member(key) if isinstance(key, int) and member_get(key) else scr_prerights(str(key))
+
+
+def card_back(key):
+    return f"m:mem:{key}" if isinstance(key, int) and member_get(key) else f"m:rlp:{key}"
+
+
+def scr_prerights(key):
+    """👑 Права заздалегідь — для людини, яка ще не натиснула «Старт» (за @ніком чи ID)."""
+    k = int(key) if str(key).isdigit() else str(key).lower()
+    if isinstance(k, int) and member_get(k):
+        return scr_member(k)
+    me = CHAT.get()
+    text = (f"<b>⏳ {esc(id_label(str(key)))}</b>\nДоступ відкриється, щойно людина натисне «Старт».\n"
+            f"{RL().summary(k)}\n\nПрава можна налаштувати вже зараз — вони діятимуть з першого входу.")
     rows = []
-    for i, (code, title, lvl) in enumerate(secs[page * per:(page + 1) * per], page * per):
-        st = RL().section_state(user_id, code)
-        rows.append([(("    " if lvl else "") + f"{_r.STATE_ICON[st]} {title}", f"m:rlx:{user_id}:{i}")])
+    if RL().can_set_role(me, k):
+        cur = RL().role(k)
+        rows.append([(("● " if cur == r else "") + lab, f"m:rlr:{k}:{r}") for r, lab in
+                     (("coowner", "👑 Співвласник"), ("admin", "🛡 Адмін"), ("user", "👤 Користувач"))])
+    if RL().can_edit(me, k):
+        r_ = RL().rec(k)
+        rows.append([("🔐 Доступ до розділів", f"m:rls:{k}:0:"), ("⌨️ Команди", f"m:rlc:{k}")])
+        rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{k}"),
+                     ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{k}")])
+    rows.append([("« Доступ", "m:acc"), HOME])
+    return text, rows
+
+
+ROLE_KIDS = {}  # код -> (час, [(код, назва)]) — що всередині екрана (з самого екрана)
+
+
+async def role_children(code):
+    """Що всередині: розділи й частини — з меню; глибше — кнопки самого екрана (як їх бачить власник), без дій з номерами."""
+    if not code or code.startswith("m:hub:") or code in dict(RL().TOP_EXTRA):
+        return RL().children(code)
+    hit = ROLE_KIDS.get(code)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    out = list(RL().children(code))
+    if is_view(code):
+        try:
+            import miniapp
+            res = await miniapp.run(sys.modules[__name__], owner_id(), "screen", data=code)
+            seen = {c for c, _t in out}
+            for row in res.get("rows") or []:
+                for t, d in row:
+                    if (isinstance(d, str) and d.startswith("m:") and d not in seen and d != code
+                            and not d.startswith(("m:nav", "m:why", "m:clean", "m:noop", "m:more", "m:home", "m:hub:", "m:cancel"))
+                            and not re.search(r":\d", d) and len(d) <= 44 and not t.startswith(("«", "◀", "▶"))):
+                        seen.add(d)
+                        out.append((d, re.sub(r"\s+", " ", t)[:38]))
+        except Exception:  # noqa: BLE001
+            log.info("права: не вдалося прочитати екран %s", code, exc_info=True)
+    ROLE_KIDS[code] = (time.time(), out[:40])
+    return out[:40]
+
+
+def scr_roles_sections(user_id, code="", page=0, items=None):
+    """🔐 Доступ людини: усе меню деревом — розділи, частини, окремі функції. Натискання — ✅ → ⚠️ → 🚫; «›» — всередину."""
+    import roles as _r
+    m = (member_get(user_id) if isinstance(user_id, int) else None) or {"name": str(user_id)}
+    items = items if items is not None else RL().children(code)
+    per = 14
+    page = max(0, min(page, max(0, (len(items) - 1) // per)))
+    own = RL().rec(user_id)["rules"]
+    where = "Головне меню" if not code else next((t for c, t in RL().children(RL().parent(code)) if c == code), code)
+    text = (f"🔐 <b>Доступ · {esc(m.get('name') or str(user_id))}</b> · {esc(where)}\n\n"
+            "Натискайте пункт: ✅ повний → ⚠️ обмежений (лише перегляд) → 🚫 закритий. «›» — відкрити, що всередині, "
+            "і закрити окремі функції. Що не налаштовано окремо — успадковує стан розділу (позначено «·»).")
+    rows = []
+    for c, t in items[page * per:(page + 1) * per]:
+        st = RL().section_state(user_id, c)
+        if len(f"m:rlx:{user_id}:{c}") > 64:
+            continue
+        row = [(f"{_r.STATE_ICON[st]}{'' if c in own else '·'} {t}", f"m:rlx:{user_id}:{c}")]
+        if (RL().children(c) or (c.count(":") >= 1 and is_view(c) and not c.startswith("m:hub:") and c not in dict(RL().TOP_EXTRA))) \
+                and len(f"m:rls:{user_id}:0:{c}") <= 64:
+            row.append(("›", f"m:rls:{user_id}:0:{c}"))
+        rows.append(row)
     nav = []
     if page:
-        nav.append(("◀️", f"m:rls:{user_id}:{page - 1}"))
-    if (page + 1) * per < len(secs):
-        nav.append(("▶️", f"m:rls:{user_id}:{page + 1}"))
+        nav.append(("◀️", f"m:rls:{user_id}:{page - 1}:{code}"))
+    if (page + 1) * per < len(items):
+        nav.append(("▶️", f"m:rls:{user_id}:{page + 1}:{code}"))
     if nav:
         rows.append(nav)
-    rows.append([("« Учасник", f"m:mem:{user_id}")])
+    up = RL().parent(code)
+    rows.append(([("« Вище", f"m:rls:{user_id}:0:{up}")] if code else []) + [("« Учасник", card_back(user_id))])
     return text, rows
 
 
@@ -4749,7 +4827,7 @@ def scr_roles_cmds(user_id):
             row = []
     if row:
         rows.append(row)
-    rows.append([("« Учасник", f"m:mem:{user_id}")])
+    rows.append([("« Учасник", card_back(user_id))])
     return text, rows
 
 
@@ -9963,7 +10041,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -10708,26 +10786,31 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             "Це дозвіл заздалегідь: щойно людина сама натисне «Старт», доступ до бота й застосунку відкриється одразу — без жодних підтверджень.",
             [CANCEL_ROW],
         )
+    elif a == "rlp" and arg:  # 👑 права людини, якої ще немає (дозволено заздалегідь за @ніком чи ID)
+        screen = scr_prerights(arg.lower())
     elif a in ("rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") and arg:
-        uid = int(arg)
+        uid = int(arg) if arg.lstrip("-").isdigit() else arg.lower()
         extra_ = parts[3] if len(parts) > 3 else ""
         if a == "rlr":
             if not RL().can_set_role(chat_id, uid) or extra_ not in ("coowner", "admin", "user"):
                 return await q.answer("🔒 Ролі змінюють лише власник і співвласники", show_alert=True) if q else None
             RL().set(uid, role=extra_)
             sync_coowners()
-            toast, screen = f"Роль: {__import__('roles').ROLES[extra_]}", scr_member(uid)
+            toast, screen = f"Роль: {__import__('roles').ROLES[extra_]}", member_card(uid)
         elif not RL().can_edit(chat_id, uid):
             return await q.answer("🔒 Ви не можете змінювати доступи цієї людини", show_alert=True) if q else None
         elif a == "rls":
-            screen = scr_roles_sections(uid, int(extra_ or 0))
+            pg = int(extra_) if extra_.isdigit() else 0
+            code_ = ":".join(parts[4:])
+            screen = scr_roles_sections(uid, code_, pg, await role_children(code_))
         elif a == "rlx":
-            secs = RL().sections()
-            i = int(extra_ or 0)
-            if 0 <= i < len(secs):
-                st = RL().cycle(uid, secs[i][0])
-                toast = {"full": "✅ Повний доступ", "limit": "⚠️ Лише перегляд", "deny": "🚫 Закрито"}[st]
-            screen = scr_roles_sections(uid, i // 24)
+            code_ = ":".join(parts[3:])
+            st = RL().cycle(uid, code_)
+            toast = {"full": "✅ Повний доступ", "limit": "⚠️ Лише перегляд", "deny": "🚫 Закрито"}[st]
+            par = next((c for c, (_t0, kids) in ROLE_KIDS.items() if any(k == code_ for k, _ in kids)), None) or RL().parent(code_)
+            kids = await role_children(par)
+            sib = [c for c, _t in kids]
+            screen = scr_roles_sections(uid, par, (sib.index(code_) // 14) if code_ in sib else 0, kids)
         elif a == "rlc":
             screen = scr_roles_cmds(uid)
         elif a == "rlcx":
@@ -10736,11 +10819,11 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         elif a == "rlg":
             r_ = RL().rec(uid)
             RL().set(uid, gp=not r_["gp"])
-            toast, screen = ("🌱 GreenPost відкрито" if not r_["gp"] else "🌱 GreenPost закрито"), scr_member(uid)
+            toast, screen = ("🌱 GreenPost відкрито" if not r_["gp"] else "🌱 GreenPost закрито"), member_card(uid)
         elif a == "rlv":
             r_ = RL().rec(uid)
             RL().set(uid, vis="lock" if r_["vis"] == "hide" else "hide")
-            screen = scr_member(uid)
+            screen = member_card(uid)
     elif a == "mst" and arg:
         screen = scr_member_stats(int(arg))
     elif a == "mstall":
@@ -11213,7 +11296,7 @@ async def on_consent(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     key = preinvite_match(user)
     if not key:
         return await q.answer("Запрошення вже неактуальне", show_alert=True)
-    preinvite_remove(key)
+    preinvite_remove(key, user.id)
     who = esc(user.full_name) + (f" (@{esc(user.username)})" if user.username else "")
     await q.answer()
     if q.data == "cons:yes":
@@ -13208,7 +13291,7 @@ async def main():
             st = member_status(uid)
             key = preinvite_match(u) if st != "blocked" else None
             if key:
-                preinvite_remove(key)
+                preinvite_remove(key, uid)
                 member_upsert(u, "approved")
                 member_set(uid, "approved")
                 for admin in admin_ids():
