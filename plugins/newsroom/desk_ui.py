@@ -185,7 +185,7 @@ class DeskUI:
     def prompt_rows(self):
         return [[("📋 Промт для іншого ШІ", self.cb("Pr")), ("🔁 Іншою моделлю", self.cb("Prr"))]]
 
-    async def compose(self, chat, finds, size, template_key=None, extra_note="", avoid=None):
+    async def compose(self, chat, finds, size, template_key=None, extra_note="", avoid=None, style=""):
         """Біг ньюз: кілька знахідок -> одна публікація за шаблоном. -> id чернетки"""
         items = []
         for f in finds[:5]:
@@ -196,6 +196,8 @@ class DeskUI:
         tkey = template_key or size
         custom = self.store.get("tpl_" + tkey) or TEMPLATES[tkey][1]
         prompt = compose_prompt(items, size if size in ("short", "news", "big") else "news", custom, self.media_topics(), ours_ctx)
+        if style:  # формат редакції (напр. «📅 Тема дня») — пріоритетний
+            prompt += "\n\n" + style
         sysp = system_prompt(self.store.get("rules") or "")
         # запам'ятовуємо промт: його можна скопіювати в будь-який інший ШІ або повторити іншою моделлю
         self.store.set(f"lastcomp:{chat}", json.dumps({"finds": [dict(f) for f in finds[:5]], "size": size, "tkey": tkey, "note": extra_note,

@@ -1811,13 +1811,15 @@ class ObservancesUI:
                 fs = self.desk.finds(ids=ids, sort="prio", limit=5)
                 if fs:
                     await pg.set("✍️ Крок 3 з 3: ШІ пише чернетку…")
-                    did = await self.compose(chat, fs, size, size, f"📅 До теми: {r['title']}.")
+                    from .digestmode import format_style
+                    did = await self.compose(chat, fs, size, size, f"📅 До теми: {r['title']}.", style=format_style("gp_day"))
                     return await pg.done("✅ Чернетку готово — нижче" if did else "ℹ️ Чернетку не написано", self.prompt_rows())
             await pg.set("✍️ Крок 3 з 3: свіжих новин немає — ШІ пише тематичний допис…")
             fake = [{"id": 0, "title": r["title"], "url": r["url"], "source": r["source"], "published": time.time(),
                      "snippet": f"{r['title']} ({KINDS.get(r['kind'])}). Свіжих новин не знайдено — напиши тематичний допис: що це за "
                                 "день/тиждень, навіщо він, що може зробити читач. Без вигаданих цифр і подій.", "story_id": None}]
-            did = await self.compose(chat, fake, size, size, "📅 Тематичний допис без свіжих новин — перевірте факти.")
+            from .digestmode import format_style
+            did = await self.compose(chat, fake, size, size, "📅 Тематичний допис без свіжих новин — перевірте факти.", style=format_style("gp_day"))
             await pg.done("✅ Тематичний допис готовий — нижче" if did else "ℹ️ Чернетку не написано", self.prompt_rows())
         except Exception as exc:  # noqa: BLE001
             log.exception("write_observance")
