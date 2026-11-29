@@ -55,3 +55,7 @@ def test_links_formats_need_several_site_articles():
     assert D.site_articles([{"url": "https://greenpost.ua/news/a", "text": ""}, {"url": "https://x.com", "text": ""}]) == 1
     h = next(s for s in D.DEFAULT_SCENARIOS if s["id"] == "gp_health")
     assert h.get("links") and "ТУТ" in D.scenario_example(h)
+
+
+def test_env_format():
+    assert D.DigestMode.auto_plan([{"id": 3, "text": "На Одещині заборонять вилов раків, штраф за кожного рака"}])[0][0] == "gp_env"

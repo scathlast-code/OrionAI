@@ -72,9 +72,10 @@ DEFAULT_SCENARIOS = [
         "та тематикою GreenPost; переліки — рядками з емодзі (✍️ …). Можна завершити запитанням до читачів «🗯️ Розкажіть в коментарях…». "
         "Кінець: джерело «📹: <джерело> <значок>», якщо є, рядок хештегів за темою (#екологія + тематичні), рядок «GreenPost 🌎 Приєднатися» і рядок "
         "«| Instagram | Facebook | Twitter | Threads | TikTok | Tumblr | Youtube». Лише перевірені факти й дати — нічого не вигадувати.")},
-    {"id": "gp_agro", "label": "🌱 Агросектор: добірка порад (формат GreenPost)", "example": "agro.txt", "links": True, "prompt": (
-        "Формат добірки GreenPost для агросектору, саду й городу (часто до тематичного дня). Перший рядок: емодзі й привід, напр. «🎋 Сьогодні Всесвітній "
-        "день садівництва». Далі рубрики окремими рядками без емодзі (Город, Плодові дерева, Кущі, Прикрасьте сад, Ваша безпека, Зелень удома — лише ті, "
+    {"id": "gp_agro", "label": "🌱 Агросектор: добірка порад (формат GreenPost)", "example": "agro.txt agro2.txt", "links": True, "prompt": (
+        "Формат добірки GreenPost для агросектору, саду й городу (часто до тематичного дня чи сезону). Перший рядок: емодзі й привід, напр. «🎋 Сьогодні Всесвітній "
+        "день садівництва», або вступний абзац про сезон («Травень найбільше завантажений роботою в полі…»). Посівний календар і сприятливі дні — "
+        "рядками зі знаками зодіаку (♉️ ♋️…). Далі рубрики окремими рядками без емодзі (Город, Плодові дерева, Кущі, Прикрасьте сад, Ваша безпека, Зелень удома — лише ті, "
         "для яких є матеріали); у кожній — рядки з тематичного емодзі (🌱 🍅 🥒 🍎 🍐 🫐 🌷 🦟 🕷 🪴…) і короткого корисного речення-приманки, що "
         "закінчується посиланням «ТУТ👈🏻» на матеріал GreenPost; короткі переліки — «🍅помідори ТУТ👈🏻,» по рядку. Посилання «ТУТ👈🏻» — ЛИШЕ на реальні "
         "матеріали з наданих (url у sources), кожне — гіперпосиланням на слово «ТУТ»; немає посилання — пункту не робити. Кінець: рядок хештегів "
@@ -85,6 +86,12 @@ DEFAULT_SCENARIOS = [
         "«…читайте ТУТ👈🏻» / «дізнайтесь ТУТ👈🏻» — посилання на статтю GreenPost. Останній пункт — коли варто звернутися до лікаря. "
         "Посилання «ТУТ👈🏻» — ЛИШЕ на реальні статті з наданих матеріалів, кожне — гіперпосиланням на слово «ТУТ»; немає посилання — пункту не робити. "
         "Без медичних порад, яких немає в матеріалах. Кінець: рядок «#здоров'я …», рядок «GreenPost 🌎 Приєднатися» і рядок соцмереж. " + "Підпис соцмереж — завжди повний актуальний: «| Instagram | Facebook | Twitter | Threads | TikTok | Tumblr | Youtube» (у старих зразках він коротший). ")},
+    {"id": "gp_env", "label": "🌿 Охорона довкілля (формат GreenPost)", "example": "env.txt", "prompt": (
+        "Формат допису GreenPost про охорону довкілля (заборони, браконьєрство, забруднення, штрафи, рішення влади). Перший рядок: тематичне емодзі "
+        "(🦞 🐟 🌲 🏭 ♻️…) і суть, напр. «🦞На Одещині на сім місяців заборонять ловити раків». Порожній рядок. Перший абзац: з якої й до якої дати, "
+        "де, що саме. Далі пункти окремими абзацами з емодзі: «⛔» — чому (причина, біологія), «♒️»/«📍» — де саме (річки, озера, території), "
+        "«💰» — відповідальність і штрафи (точні суми), «🗓» — пов'язані строки й інші обмеження; у кінці — хто повідомив («Про це повідомили у …»). "
+        "Кінець: рядок хештегів «#екологія #довкілля …» за темою, рядок «GreenPost 🌎 Приєднатися» і рядок соцмереж. " + "Підпис соцмереж — завжди повний актуальний: «| Instagram | Facebook | Twitter | Threads | TikTok | Tumblr | Youtube» (у старих зразках він коротший). ")},
     {"id": "gp_park", "label": "🏞 Нацпарки й заповідники (формат GreenPost)", "example": "park.txt", "prompt": (
         "Формат допису GreenPost про національний парк, заповідник чи природне місце. Перший рядок: 1–2 емодзі (🌲🦋💐🏔️🦌…) і назва місця з "
         "головною рисою, напр. «💐🦋 Національний природний парк «Черемоський» є одним з найнедоторканіших куточків природи». Порожній рядок. "
@@ -324,6 +331,52 @@ class DigestMode:
         self.store.set("digest_templates", ts)
 
     # ----- написання
+    def links_ask_screen(self, mode, tid, sid):
+        """Перед добіркою з «ТУТ👈🏻» (агросектор, здоров'я): чи є кілька статей сайту на цю тему."""
+        d = f"{tid}|{sid}"
+        n = site_articles(self.collected((self.host.admins() or [0])[0]))
+        txt = ("🔗 <b>Чи є кілька статей сайту на цю тему?</b>\n\nКнопки «ТУТ👈🏻» у добірці ведуть на статті GreenPost — такий формат має сенс, "
+               "лише коли статей кілька. Якщо їх немає чи одна — бот напише звичайний допис на тему.\n"
+               + (f"\nСеред зібраного вже є посилань на greenpost.ua: <b>{n}</b>." if n else ""))
+        rows = [[("🔗 Так — надішлю посилання", self.cb("cll", mode, d))],
+                [("✅ Так, вони вже серед зібраного", self.cb("cly", mode, d))],
+                [("➖ Ні — звичайний допис", self.cb("cln", mode, d))], [("« Зведення", self.cb("dg"))]]
+        return txt, rows
+
+    def _links_go(self, chat, mode, tid, sid, has):
+        if mode == "auto":
+            self.__dict__.setdefault("_links_ok", {})[chat] = True
+            self.__dict__.setdefault("_links_has", {})[chat] = has
+            plan = self.auto_plan(self.collected(chat))
+            for psid, ids in plan:
+                sc = next((s_ for s_ in self.scenarios() if s_["id"] == psid), None)
+                if sc and sc.get("links") and not has:
+                    sc = {**sc, "force_plain": True}
+                self._bg(self.make_from_collected(chat, tid, sc or "", only_ids=ids))
+            self.__dict__["_links_ok"].pop(chat, None)
+            names = " + ".join(next((s_["label"] for s_ in self.scenarios() if s_["id"] == p_), "без сценарію") for p_, _i in plan)
+            return "🧾 Готую…", (f"🤖 <b>Бот обрав:</b> {esc(names)}\nСтатті й матеріали прийдуть окремо.", [[("🧾 Зведення", self.cb("dg"))]])
+        sc = next((s_ for s_ in self.scenarios() if s_["id"] == sid), None)
+        if sc and not has:
+            sc = {**sc, "force_plain": True}
+        self._bg(self.make_from_collected(chat, tid, sc or ""))
+        return "🧾 Готую…", ("🧾 <b>Готую зведення</b>" + (f" · {esc(sc['label'])}" if sc else "")
+                            + (" — звичайним дописом, без «ТУТ»" if sc and sc.get("force_plain") else "") + ".", [[("🧾 Зведення", self.cb("dg"))]])
+
+    async def links_text(self, chat, data, text):
+        """Посилання на статті сайту для добірки: кожне — у зібране, далі готуємо добірку з «ТУТ👈🏻»."""
+        import re as _re
+        mode, tid, sid = (str(data).split("|") + ["", "", ""])[:3]
+        urls = _re.findall(r"https?://\S+", text or "")
+        for ln in (text or "").splitlines():
+            m = _re.search(r"https?://\S+", ln)
+            if m:
+                title = ln.replace(m.group(0), "").strip(" -—:·|")
+                self.add_collected(chat, "link", title or "Стаття GreenPost", "сайт GreenPost", m.group(0))
+        if not urls:
+            return "Посилань не знайшов", self.links_ask_screen(mode, tid, sid)
+        return self._links_go(chat, mode, tid, sid, has=True)
+
     @staticmethod
     def auto_plan(items):
         """🤖 Який формат обрати: [(id сценарію, [id матеріалів] | None)]. Енергетики багато — окремим зведенням (так краще)."""
@@ -331,14 +384,19 @@ class DigestMode:
         war_re = _re.compile(r"обстріл|удар|атак|ракет|дрон|шахед|бпла|каб|окупант|рашист|орк|загибл|поранен|вибух|московит", _re.I)
         en_re = _re.compile(r"енерг|світл|знеструм|відключен|підстанці|лЕП|укренерго|ДТЕК|газопостач|тролейбус|трамва|укрзалізниц|струм", _re.I)
         wx_re = _re.compile(r"погод|температур|мороз|опади|снігопад|синоптик|°", _re.I)
+        ev_re = _re.compile(r"заборон\w* (вилов|полюван|рубк)|вилов|браконьєр|забрудн|вирубк|сміттєзвалищ|штраф\w* за|екоінспекц|довкілл|збитк\w* довкіл", _re.I)
         ag_re = _re.compile(r"город|сад[уі]?\b|врожа|посів|сіяти|добрив|агро|фермер|дерев[ао] плодов|кущ", _re.I)
         pk_re = _re.compile(r"нацпарк|національн\w* (природн\w* )?парк|заповідн|заказник|біосферн", _re.I)
         ds_re = _re.compile(r"стихі|циклон|ураган|тайфун|торнадо|землетрус|повін|паводок|цунамі|виверж|вулкан|лісов\w* пожеж|смерч|зсув", _re.I)
-        war, en, wx, ds, ag, pk = [], [], [], [], [], []
+        war, en, wx, ds, ag, pk, ev = [], [], [], [], [], [], []
+        unknown = []
         for it in items:
             t = it.get("text") or ""
             w, e, x, z = len(war_re.findall(t)), len(en_re.findall(t)), len(wx_re.findall(t)), len(ds_re.findall(t))
-            a_, p_ = len(ag_re.findall(t)), len(pk_re.findall(t))
+            a_, p_, v_ = len(ag_re.findall(t)), len(pk_re.findall(t)), len(ev_re.findall(t))
+            if v_ and v_ >= max(w, e):
+                ev.append(it)
+                continue
             if p_ and p_ >= max(w, e):
                 pk.append(it)
                 continue
@@ -353,8 +411,13 @@ class DigestMode:
                 en.append(it)
             elif w:
                 war.append(it)
+            elif e or x:
+                (en if e else wx).append(it)
             else:
-                (en if e else wx if x else war).append(it)
+                unknown.append(it)  # без ключових слів (напр. посилання на статті) — до найбільшої групи
+        if unknown:
+            hl = [hp for hp in (ag, war, en, wx, ds, pk, ev) if hp]
+            (max(hl, key=len) if hl else war).extend(unknown)
         en_chars = sum(len(it.get("text") or "") for it in en)
         plan = []
         war_chars = sum(len(it.get("text") or "") for it in war)
@@ -373,6 +436,8 @@ class DigestMode:
             plan.append(("gp_agro", [it["id"] for it in ag]))  # з кнопками «ТУТ» — лише якщо статей сайту кілька (див. make_from_collected)
         if pk:
             plan.append(("gp_park", [it["id"] for it in pk]))
+        if ev:
+            plan.append(("gp_env", [it["id"] for it in ev]))
         return plan or [("gp_war", None)]
 
     async def make_from_collected(self, chat, tid, scenario="", only_ids=None):
@@ -380,7 +445,7 @@ class DigestMode:
         items = self.collected(chat)
         if only_ids is not None:
             items = [it for it in items if it["id"] in set(only_ids)]
-        if isinstance(scenario, dict) and scenario.get("links") and site_articles(items) < 2:
+        if isinstance(scenario, dict) and scenario.get("links") and (scenario.get("force_plain") or site_articles(items) < 2):
             # кнопки «ТУТ👈🏻» ведуть на статті сайту — лише коли їх кілька; інакше звичайний допис
             scenario = {**scenario, "prompt": NO_LINKS + " Тема й тон — як у форматі: " + scenario["prompt"][:300], "example": ""}
         if not t:
@@ -492,8 +557,18 @@ class DigestMode:
             if not self.collected(chat):
                 return "Нічого не зібрано", self.digest_screen(chat)
             return None, self.scenario_pick_screen(x)
+        if a in ("cly", "cln", "cll"):  # 🔗 відповідь: чи є кілька статей сайту для добірки з «ТУТ👈🏻»
+            tid, _, sid = (y or "").partition("|")
+            if a == "cll":
+                self.ask(chat, "cll", f"{x}|{tid}|{sid}")
+                return None, ("🔗 Надішліть посилання на статті сайту на цю тему — кожне з нового рядка (можна з короткою назвою).",
+                              [[("✖️ Скасувати", self.cb("dg"))]])
+            return self._links_go(chat, x, tid, sid, has=(a == "cly"))
         if a == "csa":  # 🤖 бот сам обирає формат (і чи робити енергетику окремим зведенням)
             plan = self.auto_plan(self.collected(chat))
+            if any(next((s_ for s_ in self.scenarios() if s_["id"] == sid and s_.get("links")), None) for sid, _ids in plan) \
+                    and not self.__dict__.get("_links_ok", {}).get(chat):
+                return None, self.links_ask_screen("auto", x, "")
             for sid, ids in plan:
                 sc = next((s_ for s_ in self.scenarios() if s_["id"] == sid), None)
                 self._bg(self.make_from_collected(chat, x, sc or "", only_ids=ids))
@@ -501,6 +576,8 @@ class DigestMode:
             return "🧾 Готую…", (f"🤖 <b>Бот обрав:</b> {esc(names)}\nСтатті й матеріали прийдуть окремо.", [[("🧾 Зведення", self.cb("dg"))]])
         if a == "csg":
             sc = next((s_ for s_ in self.scenarios() if s_["id"] == y), None)
+            if sc and sc.get("links"):  # добірка з «ТУТ👈🏻» — спершу питаємо про статті сайту
+                return None, self.links_ask_screen("one", x, y)
             self._bg(self.make_from_collected(chat, x, sc or ""))
             return "🧾 Готую…", ("🧾 <b>Готую зведення</b>" + (f" · {esc(sc['label'])}" if sc else "")
                                 + " — стаття й матеріали прийдуть окремо (або підуть адресату з шаблону).", [[("🧾 Зведення", self.cb("dg"))]])
@@ -547,6 +624,8 @@ class DigestMode:
 
     async def digest_text(self, chat, key, data, text):
         t = text.strip()
+        if key == "cll":  # 🔗 посилання на статті сайту для добірки
+            return await self.links_text(chat, data, t)
         if key == "csp":
             self._bg(self.make_from_collected(chat, data, t[:2000]))
             return "🧾 Готую…", ("🧾 <b>Готую зведення за вашим промтом</b> — результат прийде окремо.", [[("🧾 Зведення", self.cb("dg"))]])
