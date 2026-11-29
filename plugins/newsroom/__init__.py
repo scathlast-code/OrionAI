@@ -1404,7 +1404,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
                  "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obsec", "obce", "obcd", "obca", "obcw", "obcx", "obcu"):
             return await self.obs_route(chat, a, x, y)
         if a in ("dg", "cgo", "cls", "cpop", "cclr", "cday", "cmk", "ctp", "cte", "ctd", "ctn", "ctx", "ctc", "ctl", "cti", "ctz",
-                 "csg", "csp", "csl", "csd", "csn", "cse", "cdt"):
+                 "csg", "csa", "csp", "csl", "csd", "csn", "cse", "cdt"):
             return await self.digest_route(chat, a, x, y)
         if a == "dgo":
             self._bg(self._make_digest(chat, int(x)))
