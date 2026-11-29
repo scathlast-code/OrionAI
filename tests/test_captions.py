@@ -117,3 +117,27 @@ def test_logo_width_from_editorial_templates():
     assert C.logo_width(1170, 1540) == 203 and C.logo_width(1080, 1920) == 245 and C.logo_width(1170, 824) == 195
     assert 180 <= C.logo_width(1080, 1080) <= 200
     assert C.logo_width(720, 1280) == int(245 * 720 / 1080)
+
+
+def test_found_items_edit_delete_and_windows():
+    groups = [{"box": (0.2, 0.7, 0.5, 0.06), "text": "СТАРИЙ", "kind": "title", "a": 0.0, "b": 3.2},
+              {"box": (0.6, 0.1, 0.2, 0.02), "text": "AUTHOR", "kind": "author", "a": 1.0, "b": 5.0}]
+    t = C.found_template(groups)
+    assert [e.get("found") for e in t["els"]] == [0, 1] and t["els"][0]["upper"] is True
+    empty = C.layer(1080, 1920, C.tpl_cfg({}, t))
+    assert not empty.getbbox()  # незмінене не малюємо — лишається в кадрі як було
+    t["els"][0].update(dirty=True, txt="Новий")
+    cfg = C.tpl_cfg({}, t)
+    assert C.windows(cfg) == [(0.0, 3.2)]
+    vf, size, last = C.tpl_video_filter_multi({"fmt": "orig"}, 1080, 1920, C.windows(cfg))
+    assert "between(t,0.0,3.2)" in vf and last == "o1"
+    assert C.layer(1080, 1920, cfg, window=(0.0, 3.2)).getbbox()
+
+
+def test_custom_canvas_no_fill():
+    src = _img(1600, 900, (200, 30, 30))
+    out = Image.open(io.BytesIO(C.tpl_image(src, {}, {"fmt": "custom", "size": [720, 900], "els": []}))).convert("RGB")
+    assert out.size == (720, 900)
+    for px in ((0, 0), (719, 899), (0, 899), (719, 0)):
+        assert out.getpixel(px)[0] > 150
+    assert set(C.FITS) == {"crop"}

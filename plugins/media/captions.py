@@ -44,7 +44,7 @@ FORMATS = {  # розмір полотна; None — як у джерела
     "wide": ("🌄 1170×824", "горизонтальне: сайт, Facebook", (1170, 824)),
     "orig": ("🎞 як у джерела", "без зміни розміру", None),
 }
-FITS = {"crop": "обрізати під розмір (як у редакції)", "blur": "вписати на розмите тло", "pad": "вписати з темними полями"}
+FITS = {"crop": "полотно потрібного розміру, кадр заповнює його повністю (без полів і тла)"}
 SCALE_MIN, SCALE_MAX = 0.3, 4.0
 
 
@@ -397,7 +397,7 @@ def tpl_size(tpl, w, h):
 def fit_filter(tpl, w, h):
     """ffmpeg: джерело -> полотно шаблону ([v]); звичайне масштабування й обрізання, без ШІ."""
     W, H = tpl_size(tpl, w, h)
-    fit = tpl.get("fit", "crop")
+    fit = "crop"  # лише зміна розміру полотна: кадр заповнює його повністю, жодних полів чи заливки тлом
     if _canvas(tpl) is None:
         return f"[0:v]scale={W}:{H},setsar=1[v]", (W, H)
     if fit == "blur":
@@ -419,6 +419,7 @@ def fit_image(img, tpl):
     W, H = tpl_size(tpl, *img.size)
     if _canvas(tpl) is None:
         return img
+    return ImageOps.fit(img, (W, H), Image.LANCZOS)  # лише зміна розміру полотна — без полів і заливки
     fit = tpl.get("fit", "crop")
     if fit == "crop":
         return ImageOps.fit(img, (W, H), Image.LANCZOS)
@@ -483,7 +484,7 @@ def found_template(groups, orig=None, orig_bg=None, patches=None):
         f = field.get(g["kind"], "")
         ink = (orig or {}).get(i) or (orig or {}).get(f)
         bg = (orig_bg or {}).get(i) or (orig_bg or {}).get(f)
-        el = {**T("", txt=g["text"], upper=False, color="orig" if ink else "white", bg="orig_bg" if bg else "", shape="soft",
+        el = {**T("", txt=g["text"], upper=bool(g["text"]) and g["text"] == g["text"].upper(), color="orig" if ink else "white", bg="orig_bg" if bg else "", shape="soft",
                   icon=""), "fit": list(g["box"]), "found": i, "dirty": False, "en": en, "kind": g["kind"], "fkey": str(i)}
         els.append(el)
     return {"id": "rep", "name": "✏️ Зміни в кадрі", "fmt": "orig", "fit": "crop", "dur": "3", "els": els}

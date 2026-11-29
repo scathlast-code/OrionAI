@@ -1791,8 +1791,23 @@ async def separate(path, work, progress=None):
     if progress:
         await progress("🗣 Відокремлюю оригінальний звук від музики (ШІ на процесорі, ≈1–2 хв на хвилину звуку)…")
     out = work / "sep"
-    await run(sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs", "--segment", "7", "-j", "1",
-              "-o", out, wav, timeout=3600)
+    from .common import PROGRESS, run_stream
+    sink = PROGRESS.get()
+    if sink:  # 📊 Demucs друкує відсотки — показуємо їх
+        import time as _t
+        t0 = _t.monotonic()
+
+        async def line(ln):
+            m = re.search(r"(\d{1,3})%\|", ln)
+            if m:
+                frac = int(m.group(1)) / 100
+                el = _t.monotonic() - t0
+                await sink(frac, el / frac - el if frac > 0.03 else None)
+        await run_stream(sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs", "--segment", "7", "-j", "1",
+                         "-o", out, wav, on_line=line, timeout=3600)
+    else:
+        await run(sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs", "--segment", "7", "-j", "1",
+                  "-o", out, wav, timeout=3600)
     found = list(out.rglob("vocals.wav")), list(out.rglob("no_vocals.wav"))
     if not found[0] or not found[1]:
         raise JobError("Розділювач звуку не повернув результат.")

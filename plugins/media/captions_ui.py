@@ -128,7 +128,7 @@ class CaptionUI(T.TextRemover):
         rows.append([("✏️ Свій розмір", self.cb("cpz", "own"))])
         rows.append([("« До написів", self.cb("cap"))])
         txt = ("💾 <b>У якому розмірі зберегти очищене?</b>\n" + "\n".join(f"{v[0]} — {v[1]}" for v in C.FORMATS.values())
-               + "\n\nІнші пропорції — кадр обрізається під розмір (без полів). Накладень і лого не буде — лише прибране.")
+               + "\n\nЗмінюється розмір самого полотна: кадр заповнює його повністю, без полів і заливки тлом. Накладень і лого не буде — лише прибране.")
         return txt, rows
 
     async def clean_size_text(self, chat, text):
@@ -194,13 +194,11 @@ class CaptionUI(T.TextRemover):
             return self.tpl_screen(chat)
         fm = C.FORMATS.get(t.get("fmt"), C.FORMATS["orig"])
         txt = (f"✏️ <b>Шаблон «{self._esc(t['name'])}»</b>\n\n📐 Розмір: <b>{fm[0]}</b> — {fm[1]}\n"
-               f"✂️ Інші пропорції: <b>{C.FITS.get(t.get('fit', 'crop'))}</b>\n⏱ На відео: <b>{C.DURATIONS.get(str(t.get('dur', '3')))}</b>\n"
+               f"✂️ Інші пропорції: полотно потрібного розміру, кадр заповнює його повністю — без полів і тла\n⏱ На відео: <b>{C.DURATIONS.get(str(t.get('dur', '3')))}</b>\n"
                "🧩 Елементи (від заднього плану до переднього): " + ", ".join(C.el_label(e) for e in t.get("els") or []))
         cb = lambda k, v: self.cb("tpx", tid, k, v)  # noqa: E731
         fmts = list(C.FORMATS.items())
         rows = [[(("✅ " if t.get("fmt") == k else "") + v[0], cb("fmt", k)) for k, v in fmts[i:i + 2]] for i in range(0, len(fmts), 2)]
-        rows.append([(("✅ " if t.get("fit", "crop") == k else "") + {"crop": "✂️ обрізати", "blur": "🌫 розмите тло", "pad": "⬛ поля"}[k],
-                      cb("fit", k)) for k in C.FITS])
         rows.append([(f"⏱ {C.DURATIONS.get(str(t.get('dur', '3')))}", cb("dur", "1")), (f"🧩 Елементи · {len(t.get('els') or [])}", self.cb("tel", tid))])
         rows.append([("👁 Перегляд", self.cb("tpv", tid)), ("✏️ Назва", cb("name", "1"))])
         rows.append([("📄 Копія", cb("copy", "1")), ("🗑 Видалити", cb("del", "1"))])
@@ -788,6 +786,12 @@ class CaptionUI(T.TextRemover):
             tps = [t for t in (self.tpl_get(chat, i) for i in ids) if t]
         title = "👁 Перегляд" if preview else ("💾 Очищене" if clean_only else "✅ Шаблони")
         status = await self._status(chat, None, f"{title}: отримую файл…", [[("⏹ Зупинити", self.cb("stop"))]])
+        from .common import PROGRESS, bar as _bar
+
+        async def _prog(frac, left):  # 📊 будь-яка інша обробка (підготовка файлу тощо)
+            await self._status(chat, status, f"{title}: обробляю…\n{_bar(frac)} {int(frac * 100)} %"
+                               + (f" · лишилось ≈{self.mmss(left)}" if left is not None else " · рахую час…"), [[("⏹ Зупинити", self.cb("stop"))]])
+        PROGRESS.set(_prog)
         back = [[("📐 До шаблонів", self.cb("tpl")), ("✍️ До написів", self.cb("cap"))]]
         if only:
             back.insert(0, [("🧩 До елементів", self.cb("tel", only))])
