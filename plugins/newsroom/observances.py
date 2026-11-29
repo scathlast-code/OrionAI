@@ -1258,7 +1258,7 @@ class ObservancesUI:
                 pick[i] = f
         return head + "".join("\n" + p for p in pick if p is not None) + tail
 
-    def obs_home(self, chat=None, open_="", weather=""):
+    def obs_home(self, chat=None, open_="", weather="", only=None):
         """Зведення дня: дні й погода першими, далі згорнуті списки; ✍️ теми, 📝 списки й ⚙️ меню — «гармоніками».
         Джерело кожного рядка — гіперпосиланням одразу після нього."""
         d = self.today()
@@ -1281,6 +1281,8 @@ class ObservancesUI:
         order = ["days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → прикмети, городникам, небо, традиції
         secs = sorted(secs + ([("wx", "", [weather])] if weather else []),
                       key=lambda s_: order.index(s_[0]) if s_[0] in order else len(order))
+        if only:  # коротке зведення (напр. для /start): лише дні й погода
+            secs = [x for x in secs if x[0] in only]
         parts = []
         for key, title, lines in secs:
             link = self.jump_link(key, d)
@@ -1298,7 +1300,7 @@ class ObservancesUI:
                     parts.append((full_, full_, 0))
                 else:
                     parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>", 3))
-        up = self.upcoming(chat, 30)
+        up = self.upcoming(chat, 30) if not only else []
         tail = ""
         if up:
             more = (f"\n… ще {len(up) - 10} · " if len(up) > 10 else "\n↗️ ") + self.jump_link("up", d)
@@ -1317,6 +1319,8 @@ class ObservancesUI:
                  f" · джерела: Вікіпедія, канали, ваші записи · 📚 {cov}/366{'' if cov >= 366 else ' вантажиться'}"
                  f" · ⏰ {hm if on else 'вимк.'}</i>")
         notes.cur = []
+        if only:
+            return self.fit(head, parts, ""), []
         text = self.fit(head, parts, tail)
         open_ = open_ or ""
         t_open, m_open, l_open = "t" in open_, "m" in open_, "l" in open_
@@ -1391,7 +1395,7 @@ class ObservancesUI:
             self.store.set("obs_verify", cache)
             await asyncio.sleep(0.5)
 
-    async def obs_digest(self, chat):
+    async def obs_digest(self, chat, only=None):
         """Ранкове зведення: як головний екран, але з погодою одразу після днів і з довантаженими прикметами/порадами."""
         d = self.today()
         wx_text = ""
@@ -1414,7 +1418,7 @@ class ObservancesUI:
         await self.ensure_garden(d)
         self.verify_bg(d)  # перевірка джерелами — у фоні, щоб зведення відкривалось одразу
         self.extras_bg(d)  # традиції, астрономія, астрологія — теж у фоні
-        return self.obs_home(chat, weather=wx_text)
+        return self.obs_home(chat, weather=wx_text, only=only)
 
     def verify_bg(self, d):
         t = getattr(self, "_verify_task", None)
