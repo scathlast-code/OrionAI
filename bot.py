@@ -4672,7 +4672,7 @@ def scr_member(user_id):
         rows.append([(f"💬 Розмови з ШІ · {n}", f"m:mdl:{user_id}")])
     rows += punish_rows(user_id)
     rows += [
-        [("🚫 Забрати доступ", f"m:accno:{user_id}"), ("🗑 Видалити зі списку", f"m:accrm:{user_id}")],
+        [("🚫 Забрати доступ", f"m:accrm:{user_id}")],  # одна дія: доступ закрито, людина зникає зі списку (повторно — лише за заявкою; назавжди — «Забанити»)
         [("« Доступ", "m:acc"), HOME],
     ]
     return text, rows
@@ -10028,7 +10028,11 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             except Exception:  # noqa: BLE001
                 pass
         else:
-            toast = "Видалено зі списку"
+            toast = "🚫 Доступ забрано"
+            try:
+                await ctx.bot.send_message(uid, "Доступ до бота й застосунку закрито.")
+            except Exception:  # noqa: BLE001
+                pass
         screen = scr_access()
     elif a in EDITOR_ACTIONS:
         prompts = []
