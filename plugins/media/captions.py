@@ -35,7 +35,7 @@ COLOR_BTN = {"white": "⚪ білий", "light": "🟩 світло-зел.", "g
 SHAPES = {"pill": "заокруглена", "soft": "м'які кути", "rect": "прямокутна"}
 ICONS = {"": "без значка", "pin": "📍", "cam": "📹"}
 FIELDS = {"head": "📰 Заголовок", "loc": "📍 Місце", "who": "🎥 Автор відео"}
-TYPES = {"text": "✏️ Текст", "box": "▭ Плашка", "logo": "🏷 Лого", "arrows": "⋙ Стрілки", "emoji": "😀 Емодзі"}
+TYPES = {"text": "✏️ Текст", "box": "▭ Плашка", "logo": "🏷 Лого", "arrows": "⋙ Стрілки", "emoji": "😀 Емодзі", "patch": "🔷 Знак із кадру"}
 DURATIONS = {"3": "перші 3 с", "5": "перші 5 с", "10": "перші 10 с", "all": "увесь час"}
 FORMATS = {  # розмір полотна; None — як у джерела
     "story": ("📱 1080×1920", "Reels, TikTok, Shorts, сторіс", (1080, 1920)),
@@ -115,7 +115,9 @@ def el_label(e):
         return FIELDS.get(e.get("src"), "✏️ «" + (e.get("txt") or "")[:14] + "»")
     if e["t"] == "emoji":
         return "😀 " + (e.get("txt") or "")
-    return TYPES[e["t"]]
+    if e["t"] == "patch":
+        return "🔷 " + (e.get("label") or "знак")[:20]
+    return TYPES.get(e["t"], "🧩 Елемент")
 
 
 def color_name(key):
@@ -242,8 +244,9 @@ def _text_el(out, e, cfg, W, H):
     bg = e.get("bg") or ""
     if box:
         bw, bh = box[2] * W, box[3] * H
-        size = int(bh / 1.64) if bg else int(bh * (1.1 if src == "head" else 0.95))
-        if src == "head":
+        multi = src == "head" or e.get("kind") in ("title", "caption", "subtitle", "watermark")
+        size = int(bh / 1.64) if bg else int(bh * (1.1 if multi else 0.95))
+        if multi:
             while size > 10:
                 fnt = font(size, e.get("italic"))
                 ls = [ln for p in text.splitlines() for ln in (wrap(d, p, fnt, size, int(bw * 1.08)) or [""])]
@@ -251,7 +254,7 @@ def _text_el(out, e, cfg, W, H):
                     break
                 size -= 2
         size = max(8, int(size * e.get("scale", 1.0)))
-        maxw = int(bw * 1.12) if src == "head" else W
+        maxw = int(bw * 1.12) if multi else W
     else:
         size = max(8, int(50 * s * e.get("scale", 1.0)))
         maxw = int(W * e.get("w", 0.82))
@@ -263,7 +266,7 @@ def _text_el(out, e, cfg, W, H):
     bw_ = max(widths) + 2 * padx
     bh_ = len(lines) * lh - (lh - size) + 2 * pady
     if box:
-        align = {"head": "c", "loc": "l", "who": "r"}.get(src, "c")
+        align = {"head": "c", "loc": "l", "who": "r"}.get(src) or {"location": "l", "author": "r"}.get(e.get("kind"), "c")
         x0 = int(box[0] * W if align == "l" else (box[0] + box[2]) * W - bw_ if align == "r" else (box[0] + box[2] / 2) * W - bw_ / 2)
         y0 = int((box[1] + box[3] / 2) * H - bh_ / 2)
         x0 += int(e.get("dx", 0) * W)
@@ -272,9 +275,10 @@ def _text_el(out, e, cfg, W, H):
         align = e.get("ax", "c")
         x0 = _anchor_x(e, W, bw_)
         y0 = int(e.get("y", 0.8) * H - bh_ / 2)
-    ink = _rgb(cfg, e.get("color", "white"), src)
+    key = e.get("fkey") or src
+    ink = _rgb(cfg, e.get("color", "white"), key)
     if bg:
-        bgc = _rgb(cfg, bg, src)
+        bgc = _rgb(cfg, bg, key)
         ImageDraw.Draw(out).rounded_rectangle((x0, y0, x0 + bw_, y0 + bh_), _radius(e.get("shape", "pill"), min(bh_, int(size * 1.9))),
                                               fill=tuple(bgc) + (255,))
     inner = bw_ - 2 * padx
@@ -316,17 +320,43 @@ def _el(out, e, cfg, W, H):
             x = x0 + i * int(size * 0.62)
             d.polygon([(x, yc - size // 2), (x + int(size * 0.32), yc - size // 2), (x + int(size * 0.72), yc),
                        (x + int(size * 0.32), yc + size // 2), (x, yc + size // 2), (x + int(size * 0.4), yc)], fill=ink)
+    elif t == "patch":  # знак / рамка / символ із самого кадру — вирізаний і поставлений знову (можна посунути чи змінити розмір)
+        p = Path(e.get("img") or "")
+        if not p.is_file():
+            return
+        im = Image.open(p).convert("RGBA")
+        bx = e.get("fit") or [0.4, 0.4, 0.2, 0.2]
+        k = e.get("scale", 1.0)
+        bw, bh = max(2, int(bx[2] * W * k)), max(2, int(bx[3] * H * k))
+        im = im.resize((bw, bh), Image.LANCZOS)
+        cx, cy = (bx[0] + bx[2] / 2 + e.get("dx", 0)) * W, (bx[1] + bx[3] / 2 + e.get("dy", 0)) * H
+        out.alpha_composite(im, (int(cx - bw / 2), int(cy - bh / 2)))
     elif t == "emoji":
         im = _emoji_img(e.get("txt") or "😀", int(64 * s * e.get("scale", 1.0)))
         if im:
             out.alpha_composite(im, (_anchor_x(e, W, im.width), int(e.get("y", 0.5) * H - im.height / 2)))
 
 
-def layer(W, H, cfg):
-    """-> RGBA-шар W×H: елементи cfg["els"] по черзі (перший — найглибше, останній — спереду)."""
+def el_window(e, dur="3"):
+    """У які секунди відео показувати елемент: свій проміжок (знайдений у кадрі) або тривалість шаблону."""
+    if e.get("en"):
+        return (round(float(e["en"][0]), 2), round(float(e["en"][1]), 2))
+    return ("all",) if not str(dur).isdigit() else (0.0, float(dur))
+
+
+def visible(e):
+    """Знайдений у кадрі елемент малюємо лише якщо його змінили (незмінений — лишається в кадрі як був)."""
+    return "found" not in e or e.get("dirty")
+
+
+def layer(W, H, cfg, window=None):
+    """-> RGBA-шар W×H: елементи cfg["els"] по черзі (перший — найглибше, останній — спереду);
+    window — лише елементи з цим проміжком часу (для відео з кількома проміжками)."""
     import logging
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     for e in cfg.get("els") or []:
+        if not visible(e) or (window is not None and el_window(e, cfg.get("dur", "3")) != window):
+            continue
         try:
             _el(out, e, cfg, W, H)
         except Exception:  # noqa: BLE001 — один зіпсований елемент не ламає решту
@@ -353,8 +383,14 @@ def video_filter(dur="3"):
 
 
 # ================================================================ шаблони: розмір кадру
+def _canvas(tpl):
+    if tpl.get("size"):
+        return tuple(tpl["size"])
+    return FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2]
+
+
 def tpl_size(tpl, w, h):
-    f = FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2]
+    f = _canvas(tpl)
     return f if f else (w - w % 2, h - h % 2)
 
 
@@ -362,7 +398,7 @@ def fit_filter(tpl, w, h):
     """ffmpeg: джерело -> полотно шаблону ([v]); звичайне масштабування й обрізання, без ШІ."""
     W, H = tpl_size(tpl, w, h)
     fit = tpl.get("fit", "crop")
-    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
+    if _canvas(tpl) is None:
         return f"[0:v]scale={W}:{H},setsar=1[v]", (W, H)
     if fit == "blur":
         return (f"[0:v]split[s1][s2];[s1]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
@@ -381,7 +417,7 @@ def tpl_video_filter(tpl, w, h, dur="3"):
 
 def fit_image(img, tpl):
     W, H = tpl_size(tpl, *img.size)
-    if FORMATS.get(tpl.get("fmt"), FORMATS["orig"])[2] is None:
+    if _canvas(tpl) is None:
         return img
     fit = tpl.get("fit", "crop")
     if fit == "crop":
@@ -408,6 +444,49 @@ def tpl_image(data, cfg, tpl):
     buf = io.BytesIO()
     img.convert("RGB").save(buf, "JPEG", quality=94)
     return buf.getvalue()
+
+
+def windows(cfg):
+    """Різні проміжки часу елементів (порядок — як у шарах)."""
+    seen = []
+    for e in cfg.get("els") or []:
+        if visible(e):
+            w = el_window(e, cfg.get("dur", "3"))
+            if w not in seen:
+                seen.append(w)
+    return seen
+
+
+def tpl_video_filter_multi(tpl, w, h, wins):
+    """Полотно шаблону + кілька шарів (входи 1..N), кожен у свої секунди."""
+    base, size = fit_filter(tpl, w, h)
+    chain, cur = base, "v"
+    for i, win in enumerate(wins, 1):
+        when = "" if win == ("all",) else f":enable='between(t,{win[0]},{win[1]})'"
+        nxt = f"o{i}"
+        chain += f";[{cur}][{i}:v]overlay=0:0{when}[{nxt}]"
+        cur = nxt
+    return chain, size, cur
+
+
+def found_template(groups, orig=None, orig_bg=None, patches=None):
+    """«✏️ Зміни в кадрі»: кожен знайдений напис чи знак — елемент на своєму місці й у свої секунди.
+    Незмінений лишається в кадрі як був; змінений — старий прибирається, новий малюється; видалений — прибирається."""
+    field = {"title": "head", "location": "loc", "author": "who"}
+    els = []
+    for i, g in enumerate(groups):
+        en = [g.get("a", 0.0), g.get("b", 99999.0)]
+        if g["kind"] == "shape":
+            els.append({"t": "patch", "img": (patches or {}).get(i, ""), "fit": list(g["box"]), "found": i, "dirty": False,
+                        "en": en, "scale": 1.0, "label": g.get("text") or "знак"})
+            continue
+        f = field.get(g["kind"], "")
+        ink = (orig or {}).get(i) or (orig or {}).get(f)
+        bg = (orig_bg or {}).get(i) or (orig_bg or {}).get(f)
+        el = {**T("", txt=g["text"], upper=False, color="orig" if ink else "white", bg="orig_bg" if bg else "", shape="soft",
+                  icon=""), "fit": list(g["box"]), "found": i, "dirty": False, "en": en, "kind": g["kind"], "fkey": str(i)}
+        els.append(el)
+    return {"id": "rep", "name": "✏️ Зміни в кадрі", "fmt": "orig", "fit": "crop", "dur": "3", "els": els}
 
 
 def replace_template(boxes, orig, orig_bg, logo=False):
