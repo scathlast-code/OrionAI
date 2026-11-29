@@ -49,3 +49,9 @@ def test_agro_park_formats():
     assert {"gp_agro", "gp_park", "gp_day"} <= ids
     assert D.DigestMode.auto_plan([{"id": 1, "text": "Національний природний парк «Черемоський» запрошує"}])[0][0] == "gp_park"
     assert D.DigestMode.auto_plan([{"id": 2, "text": "Як вдобрювати город і коли сіяти моркву, врожай"}])[0][0] == "gp_agro"
+
+
+def test_links_formats_need_several_site_articles():
+    assert D.site_articles([{"url": "https://greenpost.ua/news/a", "text": ""}, {"url": "https://x.com", "text": ""}]) == 1
+    h = next(s for s in D.DEFAULT_SCENARIOS if s["id"] == "gp_health")
+    assert h.get("links") and "ТУТ" in D.scenario_example(h)
