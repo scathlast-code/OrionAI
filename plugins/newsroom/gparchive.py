@@ -337,7 +337,27 @@ class GPArchiveUI:
         return ("СХОЖІ ДАВНІШІ ДОПИСИ GREENPOST — лише зразок тону й будови, НЕ джерело фактів:\n"
                 + "\n---\n".join(out))
 
+    def gp_prompt(self):
+        f = Path(__file__).parent / "formats" / "gp_prompt.txt"
+        return f.read_text(encoding="utf-8").strip() if f.exists() else ""
+
+    async def gp_prompt_file(self, chat):
+        bot = self.host.bot()
+        if not bot:
+            return
+        import io
+        from telegram import InputFile
+        await bot.send_document(chat, InputFile(io.BytesIO(self.gp_prompt().encode("utf-8")), filename="GreenPost_prompt.txt"),
+                                caption="📥 Промт GreenPost для соцмереж — тон, наративи, стиль, будова дописів.")
+
     async def gp_route(self, chat, a, x, y):
+        if a == "gpp":  # 📥 промт GreenPost: текст одним блоком (торкніться — скопіюється) + файл
+            await self.gp_prompt_file(chat)
+            return None, (f"<pre>{esc(self.gp_prompt())}</pre>"[:4096],
+                          [[("📄 Ще раз файлом", self.cb("gppf"))], [("« Налаштування новинарні", self.cb("H2"))]])
+        if a == "gppf":
+            await self.gp_prompt_file(chat)
+            return "📄 Надіслано файлом", None
         if a == "gps":
             return None, self.gp_screen(chat)
         if a == "gpq":
