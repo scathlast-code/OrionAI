@@ -45,3 +45,17 @@ def test_import_search_days_and_channel(tmp_path, monkeypatch):
     assert run(p.gp_channel_post(Post)) is True
     assert p.store.get("gp_last_id") == 200
     assert p.gp_search("ліси Полісся")[1][0]["url"].endswith("/200")
+
+
+def test_prompt_button(tmp_path):
+    host, bot, _ = make_host(tmp_path, lambda p, n: "{}")
+    sent = []
+
+    async def send_document(chat, doc, caption=""):
+        sent.append(caption)
+    bot.send_document = send_document
+    p = News(host)
+    text, rows = p.hub_H2(1)
+    assert any(d == p.cb("gpp") for r in rows for _t, d in r)
+    toast, (body, rows2) = run(p.gp_route(1, "gpp", None, None))
+    assert body.startswith("<pre>") and "GREENPOST" in body and len(body) <= 4096 and sent

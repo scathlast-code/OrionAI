@@ -954,6 +954,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
         rows = [[("📤 Публікація", self.cb("set")), ("✍️ Як писати", self.cb("H3"))],
                 [("🛡 Фільтри", self.cb("H4")), ("🔔 Сповіщення", self.cb("H6"))],
                 [("🧩 Робота з новинами", self.cb("H7"))],
+                [("📥 Скачати промт GreenPost", self.cb("gpp"))],
                 [("« Новинарня", self.cb())]]
         return text, rows
 
@@ -1258,7 +1259,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             return await self.al_route(chat, a, x, y)
         if a in ("ow", "owa", "ows", "owq"):
             return await self.ow_route(chat, a, x, y)
-        if a in ("gps", "gpq", "gpa", "gpc", "gpr"):
+        if a in ("gps", "gpq", "gpa", "gpc", "gpr", "gpp", "gppf"):
             return await self.gp_route(chat, a, x, y)
         if a in ("sty", "styfix", "styd", "stydi", "stydx"):
             return await self.sty_route(chat, a, x, y)
