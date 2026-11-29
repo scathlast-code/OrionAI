@@ -37,3 +37,15 @@ def test_disaster_format_and_auto():
     assert "gp_disaster" in ids
     plan = D.DigestMode.auto_plan([{"id": 5, "text": "Циклон Арнаб приніс повінь в Індії"}])
     assert plan[0][0] == "gp_disaster"
+
+
+def test_day_format_style():
+    st = D.format_style("gp_day")
+    assert "ФОРМАТ РЕДАКЦІЇ" in st and "День дикої їжі" in st and "Диктант" in st
+
+
+def test_agro_park_formats():
+    ids = {s["id"] for s in D.DEFAULT_SCENARIOS}
+    assert {"gp_agro", "gp_park", "gp_day"} <= ids
+    assert D.DigestMode.auto_plan([{"id": 1, "text": "Національний природний парк «Черемоський» запрошує"}])[0][0] == "gp_park"
+    assert D.DigestMode.auto_plan([{"id": 2, "text": "Як вдобрювати город і коли сіяти моркву, врожай"}])[0][0] == "gp_agro"
