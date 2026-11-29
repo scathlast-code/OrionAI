@@ -1828,6 +1828,11 @@ class ObservancesUI:
     # ----- фон
     async def _obs_loop(self):
         __import__("notify").KIND.set("morning")  # 🔔 тип сповіщень для режимів людини
+        try:  # ранкова розсилка — завжди справжнім ботом у чат, ніколи не «перехоплювачем» Mini App
+            import miniapp
+            miniapp.CAPTURE.set(None)
+        except Exception:  # noqa: BLE001
+            pass
         await asyncio.sleep(50)
         sent_day = None
         while True:
@@ -1878,8 +1883,16 @@ class ObservancesUI:
                         else:
                             text, rows = await self.obs_digest(uid)
                             text = "🌅 " + text
-                        await self.host.notify(uid, text, rows)
-                        log.info("ранкове зведення надіслано %s", uid)
+                        sent = await self.host.notify(uid, text, rows)
+                        mid = getattr(sent, "message_id", None)
+                        real = type(sent).__name__ == "Message"
+                        log.info("ранкове зведення надіслано %s: повідомлення %s (%s)", uid, mid, "Telegram" if real else type(sent).__name__)
+                        if not real:  # не дійшло в чат (перехоплено чи бот недоступний) — повтор напряму
+                            import miniapp
+                            miniapp.CAPTURE.set(None)
+                            sent = await self.host.notify(uid, text, rows)
+                            log.warning("ранкове зведення: повторне надсилання %s -> %s", uid, getattr(sent, "message_id", None))
+                        self.store.set(f"obs_sent_msg:{uid}", [self.today().isoformat(), mid])
                     else:
                         log.info("ранкове зведення: %s вимкнув ранкові сповіщення", uid)
                 with notify.kind("warn"):

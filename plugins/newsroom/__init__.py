@@ -40,6 +40,7 @@ from .pubqueue import QueueUI
 from .cards import CardsUI
 from .styleguide import StyleUI
 from .ourswrote import OursWroteUI
+from .gparchive import GPArchiveUI
 from .alerts import AlertsUI
 from .weekstats import WeekStatsUI
 from .tools import ToolsUI
@@ -124,7 +125,7 @@ def src_links(sources, sep=" · "):
     return sep.join(f'<a href="{esc(s)}">{esc(_dom(s))}</a>' if str(s).startswith("http") else esc(s) for s in sources)
 
 
-class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, StyleUI, CardsUI, QueueUI, CrosspostUI, ReportUI, ObservancesUI, DigestMode, ActionsUI, DeskUI, ListsUI, Base):
+class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, OursWroteUI, StyleUI, CardsUI, QueueUI, CrosspostUI, ReportUI, ObservancesUI, DigestMode, ActionsUI, DeskUI, ListsUI, Base):
     id = "news"
     icon = "✍️"
     title = "Публікації"
@@ -134,7 +135,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
                "переписує за правилами редакції на моделях Оріона, тримає точну довжину, готує зведення за добу й "
                "публікує в канал лише після вашого схвалення.\n\n"
                "Автоматичний рерайт — не фактчек: перед публікацією звіряйте цифри й імена (кнопка «🔎 Звірити» допомагає, але не замінює редактора).")
-    VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
+    VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
              "L", "Lo", "Ls", "Lsort", "Lbulk", "Le", "Lacc", "Lhelp", "Elst", "Lmerge",
              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "D", "Dm", "Fl", "Fo", "Ff", "Fi", "Fmv", "Fbl", "Tg", "Tgi", "Tp", "Bk", "Bkl",
              "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm"}
@@ -358,7 +359,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
         loop = asyncio.get_running_loop()
         self._tasks = [loop.create_task(self._worker()), loop.create_task(self._rss_loop()),
                        loop.create_task(self._lists_loop()), loop.create_task(self._mt_loop()), loop.create_task(self._tags_loop()), loop.create_task(self._sched_loop()), loop.create_task(self._pq_loop()), loop.create_task(self._ws_loop()), loop.create_task(self._mz_loop()), loop.create_task(self._obs_loop()), loop.create_task(self.cplan_watch()),
-                       loop.create_task(self._report_loop())]
+                       loop.create_task(self._report_loop()), loop.create_task(self._gp_boot())]
         await asyncio.gather(*self._tasks)
 
     def status_line(self):
@@ -460,6 +461,8 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
         post = update.channel_post or (update.message if update.message and update.message.chat.type in ("group", "supergroup") else None)
         if not post:
             return
+        if update.channel_post and await self.gp_channel_post(post):
+            return  # наш канал GreenPost: лише в архів, не як джерело новин
         ch = post.chat
         if str(ch.id) == str(self.store.get("publish_chat") or ""):
             return  # власний канал публікацій не моніторимо — інакше цикл
@@ -859,7 +862,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
             [(f"📥 Нові чернетки · {s['new']}", self.cb("ls", "new"))],
             [("🔎 Знайти й написати", self.cb("D"))],
             [(f"🗓 Черга публікацій · {sum(1 for r in self.pq() if r['st'] in ('wait', 'pause'))}", self.cb("pql")),
-             ("🔎 Пошук у наших", self.cb("ows"))],
+             ("🔎 Перевірити в архіві", self.cb("gps"))],
             [("⚡ Термінові сповіщення" + (" ✅" if self.al_cfg()["on"] else ""), self.cb("al")), ("📈 Статистика тижня", self.cb("ws"))],
             [("🧰 Інструменти редакції", self.cb("tl"))],
             [("📡 Джерела", self.cb("H1")), ("⚙️ Налаштування новинарні", self.cb("H2"))],
@@ -1073,7 +1076,8 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
                     + [("🖼 Картка", self.cb("cd", i))] + ([("🗓 Запланувати", self.cb("pq", i))] if d["status"] == "approved" else []))
         ow = self.ow_find(i)
         if ow:
-            rows.append([(f"🗂 Ми вже про це писали · {len(ow)}", self.cb("ow", i))])
+            rows.append([(f"🗂 Тема вже була · {len(ow)}", self.cb("ow", i))])
+            text = text[:3800] + f"\n\n🗂 <i>Ми вже писали на цю тему: {len(ow)} схожих, востаннє {datetime.fromtimestamp(max(r['at'] for r in ow)):%d.%m.%Y}.</i>"
         rows.append([("🌐 Переклад", self.cb("tr", i)), ("⋯ Ще", self.cb("more", i)), ("« Чернетки", self.cb("ls", "new"))])
         return text, rows
 
@@ -1254,6 +1258,8 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
             return await self.al_route(chat, a, x, y)
         if a in ("ow", "owa", "ows", "owq"):
             return await self.ow_route(chat, a, x, y)
+        if a in ("gps", "gpq", "gpa", "gpc", "gpr"):
+            return await self.gp_route(chat, a, x, y)
         if a in ("sty", "styfix", "styd", "stydi", "stydx"):
             return await self.sty_route(chat, a, x, y)
         if a in ("cd", "cdv", "cda", "cdtone", "cdx", "cdp", "cdr", "cdu", "cdl", "cdlx", "cdn", "cdf", "cds", "cdc", "cdz", "cdb"):
@@ -1501,6 +1507,8 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
             return await self.al_text_in(chat, key, data, text)
         if key == "owq":
             return await self.ow_text(chat, key, data, text)
+        if key == "gpq":
+            return await self.gp_text(chat, key, data, text)
         if key == "styd":
             return await self.sty_text(chat, key, data, text)
         if key in ("pqi", "pqh"):

@@ -198,6 +198,12 @@ class DeskUI:
         prompt = compose_prompt(items, size if size in ("short", "news", "big") else "news", custom, self.media_topics(), ours_ctx)
         if style:  # формат редакції (напр. «📅 Тема дня») — пріоритетний
             prompt += "\n\n" + style
+        try:  # 🌱 тон GreenPost: схожі давніші дописи каналу
+            ex = self.gp_examples(" ".join((i.get("title") or "") + " " + (i.get("text") or "")[:800] for i in items))
+        except Exception:  # noqa: BLE001
+            ex = ""
+        if ex:
+            prompt += "\n\n" + ex
         sysp = system_prompt(self.store.get("rules") or "")
         # запам'ятовуємо промт: його можна скопіювати в будь-який інший ШІ або повторити іншою моделлю
         self.store.set(f"lastcomp:{chat}", json.dumps({"finds": [dict(f) for f in finds[:5]], "size": size, "tkey": tkey, "note": extra_note,

@@ -343,6 +343,17 @@ class Registry:
                 log.exception("plugin %s intercept failed", p.id)
         return False
 
+    async def on_my_chat_member(self, update, ctx):
+        """Бота додали в канал / групу або змінили йому права."""
+        for p in self.active():
+            fn = getattr(p, "on_my_chat_member", None)
+            if not fn:
+                continue
+            try:
+                await fn(update, ctx)
+            except Exception:  # noqa: BLE001
+                log.exception("plugin %s my_chat_member failed", p.id)
+
     async def on_channel_post(self, update, ctx):
         for p in self.active():
             try:

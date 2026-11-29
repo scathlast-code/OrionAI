@@ -31,8 +31,21 @@ JSON_SPEC = """Відповідай ЛИШЕ одним JSON-об'єктом б�
 Якщо матеріал — не новина (реклама, привітання, розіграш, порожній текст), поверни {"skip": true, "notes": "чому"}."""
 
 
+_VOICE = None
+
+
+def gp_voice() -> str:
+    """Голос GreenPost з архіву каналу (formats/gp_voice.txt)."""
+    global _VOICE
+    if _VOICE is None:
+        from pathlib import Path
+        f = Path(__file__).parent / "formats" / "gp_voice.txt"
+        _VOICE = f.read_text(encoding="utf-8").strip() if f.exists() else ""
+    return _VOICE
+
+
 def system_prompt(custom_rules: str = "") -> str:
-    s = RULES
+    s = RULES + ("\n\n" + gp_voice() if gp_voice() else "")
     if custom_rules.strip():
         s += "\n\nДодаткові правила редакції (пріоритетні):\n" + custom_rules.strip()
     return s
