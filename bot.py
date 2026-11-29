@@ -6999,6 +6999,8 @@ def ac_offer(chat_id, text, photo=None, fwd=False):
         rows = [[("🔗 UTM-мітка для соцмереж", f"m:ac:{tok}:utm"), ("📰 Рерайт новини", f"m:ac:{tok}:rw")],
                 [("⬇️ Завантажити медіа", f"m:ac:{tok}:dl"), ("📝 Нотаткою", f"m:ac:{tok}:note")],
                 [("🛡 Куди веде й чи безпечне", f"m:ac:{tok}:chk"), ("🔳 QR-код", f"m:ac:{tok}:qr")]]
+        if re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?[A-Za-z]\w{3,}", url) and PLUGINS.get("news"):  # 📡 канал — у моніторинг
+            rows.insert(0, [("📡 Моніторити цей канал", f"m:ac:{tok}:mon")])
     elif kind == "task":
         rows = [[("✅ Записати завданням", f"m:ac:{tok}:task"), ("📝 Нотаткою", f"m:ac:{tok}:note")]]
     elif kind == "photo":
@@ -8869,7 +8871,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
-VIEW_ACTIONS = {"errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
+VIEW_ACTIONS = {"share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
                 "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
 
 
@@ -8950,6 +8952,7 @@ HUBS = {
         ("📖 Довідка: усі теми з прикладами", "help:main", 0, "open"),
         ("🧪 Пісочниця", "m:sbx", 2, "all"),
         ("🐞 Помилки й ідеї", "m:imp", 2, "all"),
+        ("📤 Запросити людину", "m:share", 2, "all"),
     ]),
 }
 HUB_BUILDING = contextvars.ContextVar("hub_building", default=False)
@@ -9753,6 +9756,23 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                 toast, screen = med.start_quick(chat_id, url, _rel.parse_instr(src["text"])) or "⬇️ Завантажую — стан і файл прийдуть сюди", None
             else:
                 toast, screen = "Завантаження вимкнене", None
+        elif act == "mon":  # 📡 канал за посиланням — у джерела новинарні для регулярного моніторингу
+            news_ = PLUGINS.get("news")
+            m_ = re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z]\w{3,})", src["text"] or "")
+            if not news_ or not m_:
+                toast, screen = "Тут немає посилання на канал", None
+            else:
+                from plugins.newsroom.lists import parse_text as _pt
+                groups, _errs = _pt("@" + m_.group(1))
+                items = [i for _g, its in groups for i in its]
+                name = "📡 Додані з чату"
+                lid = next((x["id"] for x in news_.lists.lists() if x["name"] == name), None) or news_.lists.create_list(name)
+                news_.lists.add_entries(lid, items)
+                toast = f"📡 @{m_.group(1)} — у моніторингу"
+                screen = (f"📡 <b>@{esc(m_.group(1))}</b> додано до джерел новинарні (список «{name}»).\n\n"
+                          "Бот перевірятиме канал регулярно: публічний — через його вебсторінку, без вступу в канал; "
+                          "закритий — потрібен службовий акаунт або бот у каналі. Нові дописи стануть матеріалами в новинарні.",
+                          [[("📋 Відкрити список", news_.cb("Lo", lid))], [HOME]])
         elif act in ("chk", "qr"):  # 🛡 куди веде посилання / 🔳 QR-код
             import linktools as LT
             url = TS.URL_RE.search(src["text"] or "")
@@ -10824,6 +10844,11 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             r_ = RL().rec(uid)
             RL().set(uid, vis="lock" if r_["vis"] == "hide" else "hide")
             screen = member_card(uid)
+    elif a == "share":  # 📤 будь-хто з доступом може поділитися посиланням-заявкою; доступ схвалює власник
+        link = request_link()
+        screen = ("📤 <b>Запросити людину</b>\n\nНадішліть це посилання — людина відкриє бот і попросить доступ, "
+                  f"а власник схвалить чи відхилить:\n{link_html(link)}",
+                  [[("📤 Надіслати", "url:" + share_url(link)), ("📋 Скопіювати", "copy:" + link)], [HOME]])
     elif a == "mst" and arg:
         screen = scr_member_stats(int(arg))
     elif a == "mstall":

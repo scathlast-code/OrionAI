@@ -407,7 +407,7 @@ class ObservancesUI:
             mark = "ˣ" if len(kinds) == 3 else "".join(kinds)
             imp = IMP_MARK if any(self.db_imp_title(i.get("title")) for i in its) else ""
             suf = (imp + mark)[:2]
-            label = (f"▸{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + suf
+            label = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + suf
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
             if len(week) == 7:
                 rows.append(week)
@@ -419,7 +419,7 @@ class ObservancesUI:
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
-                 "(екологія, здоров'я, агро, енергетика, свята) · ▸ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
+                 "(екологія, здоров'я, агро, енергетика, свята) · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️ {k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
