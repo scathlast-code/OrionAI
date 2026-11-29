@@ -8728,12 +8728,22 @@ def why_key(data):
     return None
 
 
+def _chat_scope_needed():
+    """Кнопка в чаті: історія «Назад» — саме цього повідомлення. Лише запит із Mini App має свою («app»);
+    застарілий «app», що просочився в контекст, більше не підміняє історію повідомлень чату."""
+    import miniapp
+    cur = L_SCOPE.get()
+    if miniapp.CAPTURE.get() is not None:
+        return not cur
+    return not cur or cur == "app"
+
+
 async def open_data(update, ctx, data, edit=True, record=True):
     """Відкриває екран за даними кнопки (m:… або help:…)."""
     chat = update.effective_chat.id
     SCREEN.set(data)
     q0 = getattr(update, "callback_query", None)
-    if q0 is not None and getattr(q0, "message", None) is not None and not L_SCOPE.get():
+    if q0 is not None and getattr(q0, "message", None) is not None and _chat_scope_needed():
         L_SCOPE.set(f"m{q0.message.message_id}")  # «Назад» — в межах саме цього повідомлення
     if data.startswith("help:"):
         if record:
@@ -8748,7 +8758,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
     q = update.callback_query
     if q is not None:
         LAST_CB[chat_id] = time.time()  # натиснули кнопку — блимання підказки зупиняється й не затирає новий екран
-    if q is not None and getattr(q, "message", None) is not None and not L_SCOPE.get():
+    if q is not None and getattr(q, "message", None) is not None and _chat_scope_needed():
         L_SCOPE.set(f"m{q.message.message_id}")  # «Назад» — в межах саме цього повідомлення (так само, як в open_data)
     parts = data.split(":")
     a = parts[1] if len(parts) > 1 else "home"
@@ -8769,8 +8779,16 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         if arg == "home":
             L.visit(chat_id, "m:home")
             target = "m:home"
+        elif arg == "back":
+            on_screen = L._shown.get((chat_id, L_SCOPE.get()))
+            if on_screen == "m:clean":  # 📋 «чистий текст» → назад на той самий розділ
+                target = L.current(chat_id) or "m:home"
+            else:
+                target = L.back(chat_id)
+                if target == on_screen and target != "m:home":  # «Назад» не має лишати той самий екран
+                    target = L.back(chat_id)
         else:
-            target = L.back(chat_id) if arg == "back" else L.fwd(chat_id)
+            target = L.fwd(chat_id)
         if q:
             await q.answer()
         orion_plugins.NAV_REPLAY.set(True)  # повтор кнопки через навігацію: плагіни не запускають дій заново
@@ -10957,6 +10975,16 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "👋 Привіт! Пишіть питання або надсилайте фото.",
         reply_markup=menu_kb(chat_id),
     )
+    # після «Привіт»: спершу завдання (якщо є), далі — згорнуте зведення «🌅 Сьогодні», в кінці — меню
+    try:
+        if tasks_open(chat_id=chat_id):
+            await show(update, *scr_tasks(chat_id), edit=False, nav=False)
+    except Exception:  # noqa: BLE001
+        log.exception("/start: завдання")
+    try:
+        await show(update, *(await scr_today(chat_id)), edit=False, nav=False)
+    except Exception:  # noqa: BLE001
+        log.exception("/start: зведення дня")
     L.visit(chat_id, "m:home")
     await show(update, *scr_home(chat_id), edit=False, nav=True)
 

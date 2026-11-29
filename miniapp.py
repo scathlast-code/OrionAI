@@ -427,9 +427,10 @@ async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
     if op == "menu":
         return menu(B, uid)
     getattr(B, "COPY_CARDS", {}).pop(uid, None)  # картки лише від цієї дії
+    scope_tok = None
     try:
         import uilayout
-        uilayout.SCOPE.set("app")  # у застосунку своя історія «Назад», окремо від чату
+        scope_tok = (uilayout, uilayout.SCOPE.set("app"))  # у застосунку своя історія «Назад», окремо від чату
     except Exception:  # noqa: BLE001
         pass
     sink = _Sink()
@@ -475,6 +476,11 @@ async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
             await (B.open_data if (data or "").startswith("help:") else B.route)(upd, _Ctx(capbot or tbot), data or "m:home", edit=True, record=False)
     finally:
         CAPTURE.reset(token)
+        if scope_tok:  # не лишаємо «app» у контексті — інакше кнопки чату брали б історію застосунку
+            try:
+                scope_tok[0].SCOPE.reset(scope_tok[1])
+            except ValueError:
+                pass
     text_out, rows = sink.screen or ("", [])
     replies = [t for t in (capbot.msgs.values() if capbot else []) if t and not t.startswith(("⏳", "🕒", "💭"))]
     import button_hints
