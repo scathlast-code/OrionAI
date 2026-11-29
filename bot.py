@@ -12291,6 +12291,11 @@ if TELEGRAM_TOKEN:
     tg_app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE, on_plugin_private), group=-4)
     tg_app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST | (filters.ChatType.GROUPS & filters.UpdateType.MESSAGE),
                                       on_plugin_channel), group=-3)
+    from telegram.ext import ChatMemberHandler as _CMH
+
+    async def on_plugin_member(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        await PLUGINS.on_my_chat_member(update, ctx)  # бота додали в канал — сповіщаємо одразу, не чекаючи допису
+    tg_app.add_handler(_CMH(on_plugin_member, _CMH.MY_CHAT_MEMBER), group=-3)
     tg_app.add_handler(MessageHandler(filters.Sticker.ALL & filters.ChatType.PRIVATE, on_plugin_sticker))
     tg_app.add_handler(CallbackQueryHandler(on_sticker_button, pattern=r"^stk:"))
 

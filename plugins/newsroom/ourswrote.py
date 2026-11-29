@@ -50,11 +50,14 @@ class OursWroteUI:
         key = f"ow:{did}:{d.get('version')}"
         ids = self.store.get(key)
         if ids is None:
-            import time
             mine = stems(d["headline"] + " " + d["body"][:1500])
             head = stems(d["headline"])
             scored = []
-            for r in self.desk.q("SELECT id,title,text FROM ours_posts WHERE at>? ORDER BY id DESC LIMIT 4000", (time.time() - 730 * 86400,)):
+            # уся база (з архівом GreenPost від 2020): спершу SQL-відбір за найзмістовнішими словами, далі — оцінка за темою
+            keys = sorted(head or mine, key=len, reverse=True)[:6] or sorted(mine, key=len, reverse=True)[:6]
+            from .gparchive import like_any
+            cond, args = like_any("(title||' '||text)", keys)
+            for r in self.desk.q(f"SELECT id,title,text FROM ours_posts WHERE {cond} ORDER BY at DESC LIMIT 4000", args):
                 theirs = stems((r["title"] or "") + " " + r["text"][:1500])
                 n, frac = topic_score(mine, theirs)
                 hn = len(head & theirs)
@@ -83,7 +86,7 @@ class OursWroteUI:
         lines = [f"🗂 <b>Ми вже про це писали? · #{did}</b>", f"<b>{esc(d['headline'])}</b>", ""]
         rows = []
         if not rows_:
-            lines.append("Схожих наших публікацій за 2 роки не знайдено. Бот звіряє з тим, що зібрано в «🏠 Наші ресурси», "
+            lines.append("Схожих наших публікацій не знайдено (тема, схоже, нова). Бот звіряє з тим, що зібрано в «🏠 Наші ресурси», "
                          f"і з опублікованим з бота (зараз у базі {self.desk.ours_count()}).")
         else:
             lines.append("Схожі наші матеріали (найсхожіші вгорі):")
@@ -98,8 +101,9 @@ class OursWroteUI:
         ws = words(q)
         if not ws:
             return []
-        cond = " OR ".join("lower(title||' '||text) LIKE ?" for _ in ws)
-        rows = self.desk.q(f"SELECT * FROM ours_posts WHERE {cond} ORDER BY at DESC LIMIT 400", tuple(f"%{stem(w)}%" for w in ws))
+        from .gparchive import like_any
+        cond, args = like_any("(title||' '||text)", [stem(w) for w in ws])
+        rows = self.desk.q(f"SELECT * FROM ours_posts WHERE {cond} ORDER BY at DESC LIMIT 1500", args)
         scored = []
         for r in rows:
             low = (r["title"] + " " + r["text"]).lower()
