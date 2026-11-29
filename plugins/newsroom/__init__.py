@@ -1404,7 +1404,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
                  "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obsec", "obce", "obcd", "obca", "obcw", "obcx", "obcu"):
             return await self.obs_route(chat, a, x, y)
         if a in ("dg", "cgo", "cls", "cpop", "cclr", "cday", "cmk", "ctp", "cte", "ctd", "ctn", "ctx", "ctc", "ctl", "cti", "ctz",
-                 "csg", "csa", "csp", "csl", "csd", "csn", "cse", "cdt"):
+                 "csg", "csa", "cly", "cln", "cll", "csp", "csl", "csd", "csn", "cse", "cdt"):
             return await self.digest_route(chat, a, x, y)
         if a == "dgo":
             self._bg(self._make_digest(chat, int(x)))
@@ -1510,7 +1510,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, OursWroteUI, Styl
             return "Збережено", self.echo_screen()
         if key in ("obm", "oba", "obe", "oby", "obn", "obce", "obcu"):
             return await self.obs_text(chat, key, data, text)
-        if key in ("ctl", "cti", "ctz", "csp", "csn", "cse"):
+        if key in ("ctl", "cti", "ctz", "csp", "csn", "cse", "cll"):
             return await self.digest_text(chat, key, data, text)
         if key in ("fldnew", "actchat", "aclabel", "sadd"):
             return await self.actions_text(chat, key, data, text)
