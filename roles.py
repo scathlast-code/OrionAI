@@ -83,6 +83,40 @@ class Roles:
                 uniq.append(s)
         return uniq
 
+    TOP_EXTRA = (("m:today", "🌅 Сьогодні"), ("m:dl", "💬 Розмови з ШІ"))
+
+    def children(self, code=""):
+        """[(код, назва)] — що всередині розділу: головне меню → розділи → частини → окремі функції (з підказок кнопок)."""
+        import re
+        import button_hints
+        if not code:
+            out = list(self.TOP_EXTRA)
+            for key, (title, _i, _p) in self.hubs().items():
+                out.append((f"m:hub:{key}", re.sub(r"<[^>]+>", "", title)))
+            return out
+        if code.startswith("m:hub:"):
+            parts = (self.hubs().get(code[6:]) or ("", "", []))[2]
+            return [(d, re.sub(r"<[^>]+>", "", h)) for h, d, _n, _m in parts if not d.startswith("help:")]
+        out, seen = [], set()
+        for d, hint in button_hints.H.items():
+            if d != code and d.startswith(code + ":") and not re.search(r":\d", d) and d not in seen and len(d) <= 44:
+                rest = d[len(code) + 1:]
+                if ":" in rest and any(x[0] == code + ":" + rest.split(":")[0] for x in out):
+                    continue  # глибші — всередині свого підпункту
+                seen.add(d)
+                out.append((d, hint.split(":")[0].split(" — ")[0][:38]))
+        return out[:40]
+
+    def parent(self, code):
+        if not code or code.startswith("m:hub:") or code in dict(self.TOP_EXTRA):
+            return ""
+        hub = self._hub_of(code)
+        for key, (_t, _i, parts) in self.hubs().items():
+            if any(d == code for _h, d, _n, _m in parts):
+                return f"m:hub:{key}"
+        p = code.rsplit(":", 1)[0]
+        return p if p.count(":") >= 1 and p != "m" else (hub or "")
+
     def _hub_of(self, data):
         for key, (_t, _i, parts) in self.hubs().items():
             for _h, d, _n, _m in parts:
@@ -108,19 +142,22 @@ class Roles:
         return best or "full"
 
     def section_state(self, uid, code):
+        """Власний стан пункту; якщо не задано — успадкований від розділу (показується як у розділу)."""
         r = self.rec(uid)
-        if not r["gp"] and any(code == p or code.startswith(p + ":") for p in GP_PREFIXES):
-            return "deny"
-        return r["rules"].get(code, "full")
+        if code in r["rules"]:
+            return r["rules"][code]
+        return self.perm(uid, code)
 
     def cycle(self, uid, code):
+        """✅ → ⚠️ → 🚫 → ✅ від того, що людина бачить зараз; збіг з успадкованим — окреме правило не потрібне."""
+        st = NEXT[self.section_state(uid, code)]
         r = self.rec(uid)
-        st = NEXT[r["rules"].get(code, "full")]
-        if st == "full":
-            r["rules"].pop(code, None)
-        else:
-            r["rules"][code] = st
+        r["rules"].pop(code, None)
         self.save(uid, r)
+        inherited = self.perm(uid, code)
+        if st != inherited:
+            r["rules"][code] = st
+            self.save(uid, r)
         return st
 
     # ----- команди
@@ -141,6 +178,14 @@ class Roles:
             r["cmds"].append(cmd)
         self.save(uid, r)
         return cmd not in r["cmds"]
+
+    def move(self, old_key, uid):
+        """Права, призначені заздалегідь (за @ніком чи ID до схвалення), переходять до людини."""
+        d = self._all()
+        rec = d.pop(str(old_key).lower(), None) or d.pop(str(old_key), None)
+        if rec and str(uid) not in d:
+            d[str(uid)] = rec
+            self.kv_set("roles", json.dumps(d, ensure_ascii=False))
 
     def can_edit(self, editor, target):
         """Хто кого може обмежувати: власник і співвласники — усіх, крім власника; адміністратори — лише користувачів."""
