@@ -83,6 +83,11 @@ class Plugin(GreetUI, Base):
     summary = ("Новини, завдання, рішення й обговорення з редакційних чатів — списками з посиланнями на повідомлення й відповідальними; "
                "завдання з контент-плану з виконавцями. У чати бот сам нічого не пише.")
     VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg", "gr"}
+
+    def is_view(self, args):
+        if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
+            return len(args) == 1 or args[1] == "p"
+        return not args or args[0] in self.VIEWS
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
     def __init__(self, host):
@@ -916,19 +921,19 @@ class Plugin(GreetUI, Base):
         y = args[2] if len(args) > 2 else None
         if a == "l":
             return None, self.list_screen(chat, x or "task", y or 0, args[3] if len(args) > 3 else None)
-        if a == "gr":
-            return None, self.greet_screen(chat)
-        if a == "grm" and x:
+        if a == "gr" and x == "m" and y:  # усі дії привітань — під «gr», щоб їх закривав/обмежував один пункт доступу
             c = self.gcfg()
-            c["main_chat"] = int(x)
+            c["main_chat"] = int(y)
             self.gsave(c)
             return "🎉 Головний чат обрано", self.greet_screen(chat)
-        if a == "gron":
+        if a == "gr" and x == "on":
             c = self.gcfg()
             c["on"] = not c["on"]
             self.gsave(c)
             return None, self.greet_screen(chat)
-        if a == "grp":
+        if a == "gr" and not x:
+            return None, self.greet_screen(chat)
+        if a == "gr" and x == "p":
             msgs = await self.greet_today(dry=True)
             return None, (("👁 <b>Сьогодні буде:</b>\n\n" + "\n\n".join(msgs)) if msgs else "👁 Сьогодні привітань немає.", [[("« Привітання", self.cb("gr"))]])
         if a == "me":
