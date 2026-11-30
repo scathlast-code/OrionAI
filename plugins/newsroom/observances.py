@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS daybook_md ON daybook(md, cat);
 CREATE TABLE IF NOT EXISTS obs_fav (user INTEGER NOT NULL, oid INTEGER NOT NULL, PRIMARY KEY(user, oid));
 """
 FETCH_V = 2  # 2 — разом зі святами беремо й події, народились/померли, іменини, народний календар
-WARN_DEFAULT = {"1": [1], "2": [4]}  # за скільки днів попереджати: важливі — за 1, дуже важливі — за 4
+WARN_DEFAULT = {"1": [], "2": []}  # попередження про важливі дні — типово вимкнені (власник, 30.11); вмикаються вручну
 
 # Вбудоване: лише те, що стабільне з року в рік (дні беруться з Вікіпедії). Позначено «перевірте» там, де варто звірити.
 SEED = [
@@ -1701,6 +1701,8 @@ class ObservancesUI:
 
     def warn_cfg(self, chat):
         c = self.store.get(f"obs_warn:{chat}") or {}
+        if c.get("v") != 2:  # 30.11: старі (типові) налаштування скинуто — тепер усе вимкнено, доки не ввімкнете
+            c = {}
         return {k: list(c.get(k, v)) for k, v in WARN_DEFAULT.items()}
 
     def obs_warn_screen(self, chat):
@@ -2030,7 +2032,7 @@ class ObservancesUI:
             c = self.warn_cfg(chat)
             n = int(y or 0)
             c[x] = sorted(set(c.get(x, [])) ^ {n})
-            self.store.set(f"obs_warn:{chat}", c)
+            self.store.set(f"obs_warn:{chat}", dict(c, v=2))
             return None, self.obs_warn_screen(chat)
         if a == "obw":
             self._bg(self.write_observance(chat, int(x), y))

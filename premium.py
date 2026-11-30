@@ -59,7 +59,7 @@ def has(chat, tz=None):
     """True / False / None (людина ще не казала). «Є до дати» після цієї дати — уже False."""
     s = state(chat)
     if s.get("has") is None:
-        return None
+        return True  # типово — Premium (власник, 30.11): довгі дописи без обрізання; змінюється в «⭐ Telegram Premium»
     if s.get("has") and s.get("until"):
         try:
             return dt.date.fromisoformat(s["until"]) >= today(tz)
@@ -88,8 +88,8 @@ def set_ask(chat, **kw):
 def status_line(chat, tz=None):
     h = has(chat, tz)
     s = state(chat)
-    if h is None:
-        return "не вказано"
+    if s.get("has") is None:
+        return "є (типово)"
     if h and s.get("until"):
         d = dt.date.fromisoformat(s["until"])
         return f"є, до {d.strftime('%d.%m.%Y')}"
