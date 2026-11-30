@@ -3432,6 +3432,9 @@ async def show(update: Update, text, rows, edit=True, nav=True):
         CLEAN_SRC[chat] = text  # 📋 «чистий текст» цього екрана — без посилань і технічних приписок
         rows = [list(r) for r in rows] or [[]]
         rows[-1].append(("📋 Чистий текст", "m:clean") if miniapp.CAPTURE.get() is not None else ("📋", "m:clean"))
+    if rows and wants_save_button(chat, rows) and not any(d == "m:saveset" for r in rows for _t, d in r):
+        rows = [list(r) for r in rows]
+        rows.insert(max(0, len(rows) - 1), [("💾 Зберегти налаштування", "m:saveset")])
     if rows and not RL().is_staff(chat):  # 👑 закрите для людини — сховати або позначити 🔒
         vis = RL().rec(chat)["vis"]
         out_ = []
@@ -4653,8 +4656,15 @@ def scr_access():
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
         rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("⚙️ права", f"m:mem:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
+    red_ = PLUGINS.get("red")
+
+    def _names(uid):  # до яких людей (імен у планах і завданнях) прив'язаний акаунт
+        try:
+            return ", ".join(red_.my_names(uid)) if red_ else ""
+        except Exception:  # noqa: BLE001
+            return ""
     rows += [[(f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
-               + f" · {m['user_id']}", f"m:mem:{m['user_id']}")] for m in approved]  # і нікнейм, і ID — доступ тримається за ID
+               + f" · {m['user_id']}" + (f" → {_names(m['user_id'])}" if _names(m['user_id']) else ""), f"m:mem:{m['user_id']}")] for m in approved]
     rows += [[(f"🚫 Скасувати запрошення …{inv['code'][-4:]}", f"m:invx:{inv['code']}")] for inv in invites]
     lines.append("\n👑 Ролі: власник і співвласники — усі права й усі сповіщення; адміністратори й користувачі — лише те, "
                  "що ви їм відкрили. Натисніть на людину, щоб змінити роль і доступи.")
@@ -4701,6 +4711,12 @@ def scr_member(user_id):
         + f"ID: <code>{user_id}</code>\nСтатус: {'✅ має доступ' if m['status'] == 'approved' else m['status']}\n"
         + (f"Доступ з: {datetime.fromtimestamp(m['approved_at'], TZ).strftime('%d.%m.%Y')}" if m.get("approved_at") else "")
     )
+    try:
+        red_ = PLUGINS.get("red")
+        nm_ = red_.my_names(user_id) if red_ else []
+    except Exception:  # noqa: BLE001
+        nm_ = []
+    text += "\n🔗 У планах і завданнях: " + (esc(", ".join(nm_)) if nm_ else "не прив'язано (прив'язати — у 👥 Люди редакції)")
     n = len(member_dialogs(user_id))
     rows = []
     me = CHAT.get()
@@ -7491,6 +7507,39 @@ def people_fix_once():
         log.exception("люди: виправлення не вдалося")
 
 
+def people_dedupe():
+    """Одна людина — один запис акаунта: рядки «з ніком» і «без ніка» того самого імені зливаються (ID + нік разом)."""
+    red = PLUGINS.get("red")
+    if not red:
+        return 0
+    n = 0
+    try:
+        with closing(red.db()) as con, con:
+            rows = [dict(r) for r in con.execute("SELECT id, name, uid, username FROM accounts ORDER BY id")]
+            by = {}
+            for r in rows:
+                by.setdefault(r["name"].upper(), []).append(r)
+            for _name, rs in by.items():
+                if len(rs) < 2:
+                    continue
+                keep = next((r for r in rs if r["uid"] and r["username"]), None) or next((r for r in rs if r["uid"]), rs[0])
+                for r in rs:
+                    if r is keep:
+                        continue
+                    same = (not r["uid"] or not keep["uid"] or r["uid"] == keep["uid"]) and \
+                           (not r["username"] or not keep["username"] or r["username"].lower() == keep["username"].lower())
+                    if not same:
+                        continue  # справді інший акаунт тієї ж людини — лишаємо
+                    keep["uid"] = keep["uid"] or r["uid"]
+                    keep["username"] = keep["username"] or r["username"]
+                    con.execute("UPDATE accounts SET uid=?, username=? WHERE id=?", (keep["uid"], keep["username"] or "", keep["id"]))
+                    con.execute("DELETE FROM accounts WHERE id=?", (r["id"],))
+                    n += 1
+    except Exception:  # noqa: BLE001
+        log.exception("люди: злиття дублів не вдалося")
+    return n
+
+
 async def silent_refresh_all(bot):
     """Після оновлення — непомітно для людей: синя кнопка застосунку й меню команд оновлюються всім, хто має доступ."""
     ver = bot_version()
@@ -9024,6 +9073,20 @@ def is_view(data):
 
 
 SCREEN = contextvars.ContextVar("screen", default="")
+SAVE_CTX = contextvars.ContextVar("save_ctx", default=None)  # (дія, налаштування до неї) — для кнопки «💾 Зберегти налаштування»
+TOGGLE_MARKS = ("● ", "✅", "🟢", "⚪️", "☑️", "🔘", "✔️")
+
+
+def wants_save_button(chat, rows):
+    """Кнопка «💾 Зберегти» — лише після зміни налаштувань: змінились параметри людини або це перемикач на екрані з перемикачами."""
+    ctx_ = SAVE_CTX.get()
+    if not ctx_ or not rows:
+        return False
+    data, before = ctx_
+    if json.dumps(prefs(chat), sort_keys=True, default=str) != before:
+        return True
+    labels = [t for r in rows for t, d in r if isinstance(d, str)]
+    return data.startswith("m:") and sum(1 for t in labels if t.startswith(TOGGLE_MARKS) or "🟢" in t or "⚪️" in t) >= 2
 L.view_check = lambda d: is_view(d) or d.startswith("m:hub:")  # «Назад/Вперед» ходять лише екранами, не діями
 
 
@@ -9260,6 +9323,15 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
     arg = parts[2] if len(parts) > 2 else None
     toast = None
     screen = None
+    SAVE_CTX.set(None)
+    if q is not None and not is_view(data) and a not in ("nav", "saveset", "noop", "dismiss"):
+        SAVE_CTX.set((data, json.dumps(prefs(chat_id), sort_keys=True, default=str)))  # 💾 що було до зміни
+    if a == "saveset":  # 💾 «Зберегти налаштування»: зміни вже записані — підтверджуємо й повертаємось
+        if q:
+            await q.answer("✅ Налаштування збережено", show_alert=False)
+        set_pref(chat_id, "saved_at", int(time.time()))
+        orion_plugins.NAV_REPLAY.set(True)
+        return await open_data(update, ctx, L.current(chat_id) or "m:home", edit=edit, record=False)
     if a not in ("nav", "noop", "more", "home", "cancel", "fmai", "why", "clean") and not RL().is_staff(chat_id):  # 👑 доступи
         pm = RL().perm(chat_id, data)
         if pm == "deny" or (pm == "limit" and not is_view(data)):
@@ -13652,6 +13724,7 @@ async def main():
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
         asyncio.create_task(silent_refresh_all(tg_app.bot))  # 🆕 оновлення доходить до всіх без /start
         people_fix_once()
+        people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
             import health

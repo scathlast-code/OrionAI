@@ -495,8 +495,12 @@ class Desk:
     # ----- знахідки
     def add_find(self, origin, ref, c, score=None, prio=None):
         key = "f:" + (c.get("url") or normalize(c["title"])[:200])
-        if self.q("SELECT 1 FROM finds WHERE key=?", (key,)):
-            return None
+        old = self.q("SELECT id, status FROM finds WHERE key=?", (key,))
+        if old:  # 🗄 уже знайдене раніше — не губимо: показуємо й у цьому пошуку (видалене вручну — лишається видаленим)
+            if old[0]["status"] == "deleted":
+                return None
+            self.x("UPDATE finds SET origin=?, ref=? WHERE id=?", (origin, str(ref), old[0]["id"]))
+            return old[0]["id"]
         sid, _ = self.assign_story(c["title"], c.get("snippet", ""), (score or {}).get("topic", ""))
         cur = self.x("INSERT INTO finds(origin,ref,title,url,source,author,published,snippet,score,priority,story_id,found,key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (origin, str(ref), c["title"][:300], c.get("url", "")[:600], c.get("source", "")[:120], c.get("author", "")[:120],
