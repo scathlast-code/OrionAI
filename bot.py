@@ -7279,11 +7279,15 @@ async def lifeboat_make(bot, reason="щоденна", force=False):
     stamp = f"{datetime.now(TZ):%d.%m %H:%M}"
     sent = set()
     if force or fp != kv_get("lifeboat_hash"):
-        name, data = await asyncio.to_thread(BK.make_format, "zip", "data")
+        # 🛟 повна: дані, увесь код і документи бота (GitHub), Railway без секретів, правила й черга від Claude (docs/)
+        name, data = await asyncio.to_thread(BK.make_format, "zip", "full")
+        if len(data) > 49 * 1024 * 1024:
+            name, data = await asyncio.to_thread(BK.make_format, "zip", "data")
         name = "lifeboat-" + name
         if len(data) > 49 * 1024 * 1024:
             return f"копія завелика для Telegram ({len(data) // 1048576} МБ)"
         cap = (f"🛟 Рятувальна копія ({reason}) · {stamp} · {len(data) // 1024} КБ\n"
+               "Усе: дані, код бота з GitHub, налаштування Railway (без ключів), правила й черга робіт.\n"
                "Приходить тихо й лише коли щось змінилось. Не відкріплюйте: якщо після оновлення бот прокинеться "
                "з порожніми даними, він сам відновиться з неї.")
         for uid in dict.fromkeys(admin_ids()):
