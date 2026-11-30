@@ -16,11 +16,17 @@ import random
 
 from plugins import esc
 
-HOLIDAYS = {  # MM-DD → назва
+HOLIDAYS = {  # MM-DD → назва (о 09:00, якщо не вказано інакше в HOL_TIMES)
     "12-06": "День Святого Миколая", "12-24": "Святвечір", "12-25": "Різдво Христове", "12-31": "Щедрий вечір",
-    "01-01": "Новий рік і День Святого Василя Великого", "01-07": "Водохреще", "03-08": "8 Березня",
+    "01-01": "День Святого Василя Великого", "01-01@": "Новий рік", "01-07": "Водохреще", "03-08": "8 Березня",
     "06-06": "День журналіста",
 }
+# свої години (власник, 30.11.2026): Святвечір і Щедрий вечір — о 17:00, Новий рік — о 00:00 (+ нагадування про ДН Олександра)
+HOL_TIMES = {"12-24": "17:00", "12-31": "17:00", "01-01@": "00:00"}
+HOL_HINTS = {"01-01": "Згадай засівання й посівання (засіванки та посіванки) — щедрих зерен, добра й урожаю.",
+             "12-24": "Вечір, кутя, перша зірка, родинне тепло.", "12-31": "Щедрівки, щедрий вечір, добрий вечір.",
+             "01-01@": "Опівнічне привітання з Новим роком."}
+AUTHOR_SLOT = "00:00"  # нагадування про ДН Олександра — разом із новорічним опівнічним
 WOMEN_ONLY = {"03-08"}
 SEED_BDAYS = {"НАДЯ": "02-10", "РАДИМ": "03-15", "ЛІЛЯ": "08-08", "АТАНАЙЯ": "05-08", "ЛАРИСА": "11-27", "АЛЬОНА": "04-12",
               "КАТЕРИНА": "06-18", "ВАЛЕНТИН": "06-06", "ОЛЕКСАНДР": "01-01"}
@@ -39,14 +45,26 @@ def easter(year):
     return dt.date(year, month, day) + dt.timedelta(days=13)
 
 
-def holidays_on(day):
+def holidays_on(day, slot=None, default="09:00"):
+    """-> [(ключ, назва, година, підказка)]; slot — лише свята цієї години."""
     out = []
     k = day.strftime("%m-%d")
-    if k in HOLIDAYS:
-        out.append((k, HOLIDAYS[k]))
+    for key in (k, k + "@"):
+        if key in HOLIDAYS:
+            out.append((key, HOLIDAYS[key], HOL_TIMES.get(key, default), HOL_HINTS.get(key, "")))
     if day == easter(day.year):
-        out.append(("easter", "Великдень"))
-    return out
+        out.append(("easter", "Великдень", default, ""))
+    return [h for h in out if slot is None or h[2] == slot]
+
+
+def slots_on(day, bday_keys=(), author_bday=False, default="09:00"):
+    """Години, о яких цього дня є що надіслати."""
+    t = {h[2] for h in holidays_on(day, default=default)}
+    if bday_keys:
+        t.add(default)
+    if author_bday:
+        t.add(AUTHOR_SLOT if day.strftime("%m-%d") == "01-01" else default)
+    return sorted(t)
 
 
 class GreetUI:
@@ -130,20 +148,37 @@ class GreetUI:
             ])
         return f"вітаємо з {who}! 💚 Тепла, спокою й світла — редакція GreenPost і Олександр."
 
-    async def greet_today(self, day=None, dry=False):
-        """-> [повідомлення]. dry=True — лише показати (власнику), не надсилати в чат."""
+    def day_slots(self, day):
+        c = self.gcfg()
+        k = day.strftime("%m-%d")
+        gone = self.gone_people()
+        from names import canon
+        bd = [n for n, md in c["bdays"].items() if md == k and canon(n) not in gone and canon(n) != AUTHOR]
+        return slots_on(day, bd, c["bdays"].get(AUTHOR) == k and AUTHOR not in gone, c["hm"])
+
+    async def greet_today(self, day=None, dry=False, slot=None):
+        """-> [повідомлення]. slot — година ("09:00", "17:00", "00:00"); None — усі години дня (для перегляду).
+        dry=True — лише показати (власнику), не надсилати в чат."""
         from names import canon
         c = self.gcfg()
         chat = c.get("main_chat")
         day = day or dt.datetime.now(self.tz()).date()
+        if slot is None:
+            out = []
+            for t in self.day_slots(day):
+                ms = await self.greet_today(day, dry, t)
+                out += [f"🕘 <b>{t}</b>\n{m}" for m in ms] if dry else ms
+            return out
         k = day.strftime("%m-%d")
+        main = slot == c["hm"]
+        author_here = slot == (AUTHOR_SLOT if k == "01-01" else c["hm"])
         gone = self.gone_people()
         msgs = []
         people = sorted(set(self.people()) | set(c["bdays"]))
         # 🎂 дні народження — кожному окремо
         for name, md in c["bdays"].items():
             cn = canon(name)
-            if md != k or cn in gone:
+            if md != k or cn in gone or not main:
                 continue
             if cn == AUTHOR:
                 continue
@@ -154,7 +189,7 @@ class GreetUI:
             tagname = self.tag(pres[0][0], cn.title()) if pres else f"<b>{esc(cn.title())}</b>"
             msgs.append(f"🎂 {tagname}, {esc(body)}")
         # 🎄 свята — разом в одному повідомленні
-        hol = holidays_on(day)
+        hol = holidays_on(day, slot, c["hm"])
         if hol:
             women = all(h[0] in WOMEN_ONLY for h in hol)
             tags = []
@@ -166,15 +201,17 @@ class GreetUI:
                 if pres:
                     tags.append(self.tag(pres[0][0], cn.title()))
             names_ = " і ".join(h[1] for h in hol)
-            body = await self.ai_greet("hol", names_, "Звертайся до всіх у чаті." + (" Лише до жінок." if women else ""))
+            hints = " ".join(h[3] for h in hol if h[3])
+            body = await self.ai_greet("hol", names_, "Звертайся до всіх у чаті. " + hints + (" Лише до жінок." if women else ""))
             extra = ""
-            if canon(AUTHOR) not in gone and c["bdays"].get(AUTHOR) == k:
+            if author_here and canon(AUTHOR) not in gone and c["bdays"].get(AUTHOR) == k:
                 extra = "\n\n🎈 До речі, сьогодні день народження Олександра — автора цього бота. Не забудьте привітати! 😉"
             msgs.append(f"🎉 <b>{esc(names_)}</b>\n" + (" ".join(dict.fromkeys(tags)) + "\n" if tags else "") + esc(body) + extra)
-        elif c["bdays"].get(AUTHOR) == k and AUTHOR not in gone:
+        elif author_here and c["bdays"].get(AUTHOR) == k and AUTHOR not in gone:
             msgs.append("🎈 Сьогодні день народження Олександра — автора цього бота. Не забудьте привітати! 😉")
         if dry or not chat or not msgs:
             return msgs
+        c = self.gcfg()
         sent = set(c["sent"].get(day.isoformat(), []))
         bot = self.host.bot()
         for m in msgs:
@@ -192,21 +229,25 @@ class GreetUI:
         return msgs
 
     async def greet_loop(self):
-        await asyncio.sleep(120)
+        """Кожну хвилину: чи настала година привітання (09:00; Святвечір і Щедрий вечір — 17:00; Новий рік — 00:00)."""
+        await asyncio.sleep(60)
         while True:
             try:
                 c = self.gcfg()
                 now = dt.datetime.now(self.tz())
-                if c["on"] and c["main_chat"] and now.strftime("%H:%M") >= c["hm"] and not c["sent"].get(now.date().isoformat() + ":done"):
-                    await self.greet_today(now.date())
-                    c = self.gcfg()
-                    c["sent"][now.date().isoformat() + ":done"] = [1]
-                    self.gsave(c)
+                if c["on"] and c["main_chat"]:
+                    for t in self.day_slots(now.date()):
+                        key = f"{now.date().isoformat()}:{t}:done"
+                        if now.strftime("%H:%M") >= t and not c["sent"].get(key):
+                            await self.greet_today(now.date(), slot=t)
+                            c = self.gcfg()
+                            c["sent"][key] = [1]
+                            self.gsave(c)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
                 pass
-            await asyncio.sleep(300)
+            await asyncio.sleep(60)
 
     # ---------------------------------------------------------------- екран
     def greet_screen(self, chat):
@@ -223,7 +264,7 @@ class GreetUI:
         for name, md in sorted(c["bdays"].items(), key=lambda x: x[1]):
             st = "🗄 в архіві — не вітаємо" if canon(name) in gone else ("лише нагадування іншим (автор бота)" if canon(name) == AUTHOR else "")
             L.append(f"• {md[3:]}.{md[:2]} — {esc(name.title())}" + (f" · {st}" if st else ""))
-        L += ["", "<b>🎄 Свята</b>"] + [f"• {k[3:]}.{k[:2]} — {v}" + (" (лише жінки)" if k in WOMEN_ONLY else "") for k, v in sorted(HOLIDAYS.items())]
+        L += ["", "<b>🎄 Свята</b>"] + [f"• {k[3:5]}.{k[:2]} {HOL_TIMES.get(k, c['hm'])} — {v}" + (" (лише жінки)" if k in WOMEN_ONLY else "") for k, v in sorted(HOLIDAYS.items(), key=lambda x: (x[0][:5], HOL_TIMES.get(x[0], c['hm'])))] + ["• Великдень (щороку свій день) " + c["hm"]]
         L.append(f"• {easter(dt.date.today().year):%d.%m} — Великдень (щороку інша дата)")
         rows = [[(("● " if i == c["main_chat"] else "") + (t or str(i))[:30], self.cb("grm", i))] for i, t in chats[:8]]
         rows.append([("🟢 Увімкнено" if c["on"] else "⚪️ Вимкнено", self.cb("gron")), ("👁 Що буде сьогодні", self.cb("grp"))])

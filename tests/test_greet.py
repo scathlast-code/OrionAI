@@ -6,5 +6,11 @@ from plugins.editorial.greet import easter, holidays_on
 def test_easter_and_holidays():
     assert easter(2026) == dt.date(2026, 4, 12) and easter(2027) == dt.date(2027, 5, 2)
     assert holidays_on(dt.date(2026, 12, 25))[0][1] == "Різдво Христове"
-    assert holidays_on(dt.date(2026, 4, 12)) == [("easter", "Великдень")]
-    assert "Новий рік" in holidays_on(dt.date(2027, 1, 1))[0][1]
+    assert holidays_on(dt.date(2026, 4, 12))[0][:3] == ("easter", "Великдень", "09:00")
+    ny = holidays_on(dt.date(2027, 1, 1))
+    assert {(h[1], h[2]) for h in ny} == {("День Святого Василя Великого", "09:00"), ("Новий рік", "00:00")}
+    assert holidays_on(dt.date(2026, 12, 24))[0][2] == "17:00" and holidays_on(dt.date(2026, 12, 31))[0][2] == "17:00"
+    assert "засів" in holidays_on(dt.date(2027, 1, 1), "09:00")[0][3]
+    from plugins.editorial.greet import slots_on
+    assert slots_on(dt.date(2027, 1, 1), (), True) == ["00:00", "09:00"]
+    assert slots_on(dt.date(2026, 12, 24)) == ["17:00"]

@@ -127,7 +127,12 @@ class Plugin(GreetUI, Base):
         with closing(self.db()) as con:
             return sorted(r[0] for r in con.execute("SELECT name FROM people WHERE src=?", (src,)))
 
+    OWNER = "ОЛЕКСАНДР"  # власник і розробник бота (Саша, Василіск, itescvh): ніколи не видаляється й не архівується
+
     def set_person(self, name, src):
+        from names import canon
+        if src in ("removed", "archived") and canon(name) == self.OWNER:
+            return
         with closing(self.db()) as con, con:
             con.execute("INSERT INTO people(name,src,added) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET src=excluded.src", (name, src, time.time()))
             if src == "removed":  # помилково додане — прибираємо прив'язки й з усіх завдань

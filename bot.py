@@ -7696,6 +7696,25 @@ def people_fix_3():
         log.exception("люди: оновлення 3 не вдалося")
 
 
+def people_fix_4():
+    """Повернути власника: «Саша» потрапила у «Видалені» ще до того, як Саша = Олександр, і разом із нею сховався весь Олександр."""
+    red = PLUGINS.get("red")
+    if not red or kv_get("people_fix4") == "1":
+        return
+    try:
+        from names import canon
+        with closing(red.db()) as con, con:
+            for (n,) in con.execute("SELECT name FROM people WHERE src IN ('removed','archived')").fetchall():
+                if canon(n) == "ОЛЕКСАНДР":
+                    con.execute("DELETE FROM people WHERE name=?", (n,))
+            con.execute("INSERT INTO people(name,src,added) VALUES('ОЛЕКСАНДР','manual',?) ON CONFLICT(name) DO UPDATE SET src='manual'", (time.time(),))
+        red.add_account("ОЛЕКСАНДР", uid_of("@itescvh"), "itescvh")
+        kv_set("people_fix4", "1")
+        log.info("люди: Олександра (власника) повернуто")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: повернення Олександра не вдалося")
+
+
 def people_dedupe():
     """Одна людина — один запис акаунта: рядки «з ніком» і «без ніка» того самого імені зливаються (ID + нік разом)."""
     red = PLUGINS.get("red")
@@ -14066,6 +14085,7 @@ async def main():
         people_fix_once()
         people_fix_2()
         people_fix_3()
+        people_fix_4()
         people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
