@@ -963,10 +963,7 @@ class Plugin(GreetUI, Base):
                 sctx = ctxf(key) if ctxf else {}
             except Exception:  # noqa: BLE001
                 sctx = {}
-            text = S.render_pretty(rep, S.key_label(key), sctx)
-            if S.visible_len(text) > 3800:  # усе не влазить в одне повідомлення — UTM, канал і поради окремою кнопкою
-                text = S.render_pretty(rep, S.key_label(key), sctx, extras=False)
-                rows.append([("🔎 UTM, канал і 💡 поради", self.cb("rep", "x", key))])
+            text = S.render_fit(rep, S.key_label(key), sctx, 3780)  # усе в одному повідомленні, «поруч» і поради — згорнуті внизу
             text = text + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
                                                      "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")
         months = sorted(h, reverse=True)

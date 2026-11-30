@@ -379,7 +379,21 @@ def bar(part, total, width=10):
     return "▰" * n + "▱" * (width - n)
 
 
-def render_pretty(rep, label, ctx=None, extras=True):
+def render_pretty(rep, label, ctx=None, extras=True, compact=0):
+    """compact: 0 — повний; 1 — без «мети» в дужках; 2 — ще без смужок частки; 3 — ще коротші поради й блок «поруч»."""
+    return _render_pretty(rep, label, ctx, extras, compact)
+
+
+def render_fit(rep, label, ctx=None, limit=3900):
+    """Усе в одному повідомленні (Telegram — до 4096 знаків): якщо не влазить — стискаємо другорядне, а не ховаємо в кнопку."""
+    for c in range(4):
+        t = _render_pretty(rep, label, ctx, True, c)
+        if visible_len(t) <= limit:
+            return t
+    return t
+
+
+def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
     """Наочний звіт: головне зверху, мережі одним рядком, деталі — у розгортаних блоках, частки — смужками."""
     title = re.sub(r"\s+(за|—|-)\s+.*$", "", rep.get("title") or "Звіт по SMM")
     L = [f"📊 <b>{esc(title)}</b> · {esc(label)}"]
@@ -416,7 +430,7 @@ def render_pretty(rep, label, ctx=None, extras=True):
             L.append(f"⚠️ Просіло найбільше: <b>{esc(mv[0][1].title())}</b> {pct(100, 100 + mv[0][0])}")
     # частки охоплення
     reach = [(rr["reach"]["end"] or 0, n["name"]) for n, rr in per if "reach" in rr]
-    if len(reach) > 1 and tot["reach"][1]:
+    if len(reach) > 1 and tot["reach"][1] and compact < 2:
         L += ["", "📶 <b>Частка охоплення</b>"]
         for v, nm in sorted(reach, reverse=True):
             L.append(f"<code>{bar(v, tot['reach'][1])}</code> {icon(nm)} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
@@ -434,7 +448,7 @@ def render_pretty(rep, label, ctx=None, extras=True):
         det = []
         for r in n["rows"]:
             nm = r["type"] or r["goal"]
-            det.append(f"{esc(nm)}" + (f" ({esc(r['goal'])})" if r["goal"] and r["type"] else "")
+            det.append(f"{esc(nm)}" + (f" ({esc(r['goal'])})" if r["goal"] and r["type"] and compact < 1 else "")
                        + f": {fmt(r['start'])} → <b>{fmt(r['end'])}</b> {delta(r['start'], r['end'])}"
                        + (f"\n   ➕ {fmt(r['sub'])} підписалось · ➖ {fmt(r['unsub'])} відписалось" if r.get("sub") is not None or r.get("unsub") is not None else ""))
         rr_ = rr
@@ -442,11 +456,13 @@ def render_pretty(rep, label, ctx=None, extras=True):
             det.append(f"Залученість: {rr_['eng']['end'] / rr_['reach']['end'] * 100:.1f}%".replace(".", ","))
         L.append("<blockquote>" + "\n".join(det) + "</blockquote>")  # деталі мереж — одразу повністю, без згортання
     extra = context_block(ctx) if extras else []
+    if compact >= 3:
+        extra = [x for x in extra if not x.startswith("• 🔝")]
     if extra:
         L += ["", "🔎 <b>Поруч зі звітом</b>", "<blockquote expandable>" + "\n".join(x for x in extra if x).replace("<b>", "").replace("</b>", "") + "</blockquote>"]
     tips = advice(rep, ctx) if extras else []
     if tips:
-        L += ["", "💡 <b>Що робити далі</b>", "<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"]
+        L += ["", "💡 <b>Що робити далі</b>", "<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:(10 if compact < 3 else 5)]) + "</blockquote>"]
     return "\n".join(L)
 
 
