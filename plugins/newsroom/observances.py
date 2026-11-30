@@ -1339,6 +1339,14 @@ class ObservancesUI:
             rows.append([(f"✍️ Написати на тему · {len(topics)} {'▾' if t_open else '▸'}", self.cb("obh", flip("t")))])
             if t_open:
                 rows += [[(f"✍️ {clean_title(r['title'])}", self.cb("ob", r["id"]))] for r in topics]  # скорочує kb() розумно
+        auth = {}
+        for it in (self.store.get("cplan_data") or {}).get(self.today().isoformat(), []):
+            a_ = str(it.get("author") or "").strip()
+            if a_:
+                auth[a_.upper()] = a_
+        if auth:  # ✍️ виконавці дня — натиснути й побачити їхні найближчі завдання
+            btns = [(f"✍️ {k.title()}", self.cb("obau", k[:40])) for k, n in sorted(auth.items())]
+            rows += [btns[i:i + 3] for i in range(0, len(btns), 3)]
         rows.append([(f"📝 Списки дня {'▾' if l_open else '▸'}", self.cb("obh", flip("l")))])
         if l_open:
             ymd = d.strftime("%Y%m%d")
@@ -1930,7 +1938,38 @@ class ObservancesUI:
         cat, _, ymd = (x or "").partition(".")
         return cat or "days", ymd or dt.date.today().strftime("%Y%m%d")
 
+    def author_screen(self, name, days=45):
+        """✍️ Найближчі завдання виконавця з контент-плану (сьогодні й далі) + що вже було за тиждень."""
+        data = self.store.get("cplan_data") or {}
+        today = self.today()
+        up, past = [], []
+        for d, items in sorted(data.items()):
+            try:
+                day = dt.date.fromisoformat(d)
+            except ValueError:
+                continue
+            for it in items:
+                if str(it.get("author") or "").strip().upper() != name.upper():
+                    continue
+                if today <= day <= today + dt.timedelta(days=days):
+                    up.append((day, it))
+                elif today - dt.timedelta(days=7) <= day < today:
+                    past.append((day, it))
+        wd = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"]
+        L = [f"✍️ {DB.person(name)} · найближчі завдання з контент-плану", ""]
+        if up:
+            L.append(f"<b>Далі · {len(up)}</b> (на {days} днів)")
+            L += [f"• {d:%d.%m} {wd[d.weekday()]} — {esc(clean_title(it.get('title') or ''))}"
+                  + (f" ({esc(it['where'])})" if it.get("where") else "") for d, it in up[:30]]
+        else:
+            L.append(f"Найближчі {days} днів завдань у плані немає.")
+        if past:
+            L += ["", f"<b>За минулий тиждень · {len(past)}</b>"] + [f"• {d:%d.%m} — {esc(clean_title(it.get('title') or ''))}" for d, it in past[-10:]]
+        return "\n".join(L)[:4000], [[("« Сьогодні", "m:today"), ("🏠", "m:home")]]
+
     async def obs_route(self, chat, a, x, y):
+        if a == "obau" and x:
+            return None, self.author_screen(x)
         if a == "obh":
             return None, self.obs_home(chat, "" if x in ("", "-") else x)
         if a == "obt":
