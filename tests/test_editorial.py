@@ -207,3 +207,11 @@ def test_top_posts_table_into_report(tmp_path):
     assert "2" in toast and "Найпопулярніші" in text and text.index("Перший") < text.index("Другий")
     t2, _ = p.report_screen(1)
     assert "Перший" in t2  # не губиться після повторного читання звіту
+
+
+def test_meta_business_blocks_kept():
+    from plugins.editorial import smmreport as S
+    r = S.parse("Звіт|FACEBOOK|Охоплення|В|10|20|➕|TELEGRAM|457|440|➖ 17|FACEBOOK|Охоплення|В|100|200|➕|TELEGRAM|457|449|➖ 8".split("|"))
+    names = [n["name"] for n in r["nets"]]
+    assert names == ["FACEBOOK", "TELEGRAM", "FACEBOOK · META BUSINESS"] and r["nets"][1]["rows"][0]["end"] == 449
+    assert "Meta Facebook" in S.render_pretty(r, "Листопад 2026", {})
