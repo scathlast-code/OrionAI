@@ -58,3 +58,12 @@ def test_official_names_and_queue(tmp_path):
     assert p.gcfg()["queue"][0]["st"] == "ok"
     t, _ = asyncio.run(p.greet_action(5, "ok", q[0]["id"]))
     assert "🔒" in t
+
+
+def test_team_rules_apply_to_members():
+    import json
+    import roles
+    store = {"roles": json.dumps({"team0": {"rules": {"m:pl:red": "deny"}, "cmds": ["utm"]}, "7": {"rules": {"m:pl:red:gr": "full"}}})}
+    R = roles.Roles(lambda k: store.get(k), lambda k, v: store.__setitem__(k, v), lambda: [1], lambda: {}, teams=lambda u: ["team0"])
+    assert R.perm(5, "m:pl:red:l") == "deny" and R.perm(7, "m:pl:red:gr") == "full" and R.perm(1, "m:pl:red") == "full"
+    assert not R.cmd_allowed(5, "utm") and R.cmd_allowed(5, "start")

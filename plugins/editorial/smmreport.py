@@ -44,12 +44,14 @@ def is_numeric(line):
 
 def parse(lines):
     """Рядки звіту (усі слайди підряд) → {"title", "period": (рік, місяць) | None, "nets": [{"name", "rows": [...]}]}."""
-    lines = [" ".join(str(x).split()) for x in lines if str(x).strip()]
-    title = next((x for x in lines if not is_net(x) and not is_numeric(x)), "Звіт по SMM")
+    lines = [" ".join(str(x).split()) for x in lines]  # номер рядка = номер абзацу в презентації (для правок)
+    title = next((x for x in lines if x and not is_net(x) and not is_numeric(x)), "Звіт по SMM")
     out = {"title": title, "period": period_of(" ".join(lines)), "nets": []}
     cur = None
     row = None
-    for ln in lines:
+    for li, ln in enumerate(lines):
+        if not ln:
+            continue
         if not re.search(r"[\wА-Яа-яІіЇїЄєҐґ]", ln):  # лише значки (➖, —) — пропускаємо
             continue
         if is_net(ln) and not any(ln.lower().startswith(w) for w in HEAD_WORDS):
@@ -64,7 +66,7 @@ def parse(lines):
                 row = {"type": "", "goal": "", "nums": []}
                 cur["rows"].append(row)
             sign = -1 if ln.strip()[:1] in "➖-−–—" else 1
-            row["nums"].append((num(ln), sign, "%" in ln))
+            row["nums"].append((num(ln), sign, "%" in ln, li))
             continue
         # текст: новий рядок (тип), якщо в попередньому вже є числа; інакше — мета
         if row is None or row["nums"]:
@@ -80,11 +82,19 @@ def parse(lines):
             if len(plain) < 2:
                 continue
             start, end = plain[0][0], plain[1][0]
-            rest = vals[2:]
-            rest = [v for v in rest if not v[2]] if any(v[2] for v in vals[2:3]) else rest[1:]  # пропускаємо «ріст/падіння (х%)»
-            sub = next((v[0] for v in rest if v[1] > 0), None)
-            uns = next((v[0] for v in rest if v[1] < 0), None)
-            rows.append({"type": r["type"], "goal": r["goal"], "start": start, "end": end, "sub": sub, "unsub": uns})
+            idx = {"start": plain[0][3], "end": plain[1][3]}
+            rest = [v for v in vals if v[3] > plain[1][3]]
+            if rest:  # перше після «на кінець» — «ріст/падіння»
+                idx["delta"] = rest[0][3]
+                rest = rest[1:]
+            sv = next((v for v in rest if v[1] > 0), None)
+            uv = next((v for v in rest if v[1] < 0), None)
+            if sv:
+                idx["sub"] = sv[3]
+            if uv:
+                idx["unsub"] = uv[3]
+            rows.append({"type": r["type"], "goal": r["goal"], "start": start, "end": end, "sub": sv[0] if sv else None,
+                         "unsub": uv[0] if uv else None, "idx": idx})
         n["rows"] = rows
     nets = [n for n in out["nets"] if n["rows"]]
     for n in nets:  # рядок без «Типу» (об'єднана клітинка) — це підписники
@@ -422,3 +432,35 @@ def render_pretty(rep, label, ctx=None):
     if tips:
         L += ["", "💡 <b>Що робити далі</b>", "<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"]
     return "\n".join(L)
+
+
+def plain(v):
+    return f"{int(v):,}".replace(",", " ") if float(v).is_integer() else str(v).replace(".", ",")
+
+
+FIELDS = {"start": "на початку", "end": "на кінець", "sub": "підписалось", "unsub": "відписалось"}
+
+
+def delta_text(a, b):
+    """Як у презентації: «➖ 13 705 (5%)»."""
+    d = b - a
+    p = abs(d) / a * 100 if a else 0
+    ps = f"{p:.0f}" if p >= 1 else f"{p:.2f}".replace(".", ",")
+    return f"{'➕' if d > 0 else '➖' if d < 0 else ''} {plain(abs(d))} ({ps}%)".strip()
+
+
+def cell_text(field, v):
+    return (("➕ " if field == "sub" else "➖ ") + plain(v)) if field in ("sub", "unsub") else plain(v)
+
+
+def changes_for(row, field, value):
+    """Які абзаци змінити: саме поле і, якщо змінились початок/кінець, — «ріст/падіння»."""
+    idx = row.get("idx") or {}
+    if field not in idx:
+        return {}
+    ch = {idx[field]: cell_text(field, value)}
+    if field in ("start", "end") and "delta" in idx:
+        a = value if field == "start" else row["start"]
+        b = value if field == "end" else row["end"]
+        ch[idx["delta"]] = delta_text(a, b)
+    return ch

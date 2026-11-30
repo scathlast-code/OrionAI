@@ -175,3 +175,21 @@ def test_smm_report_duplicate_net_keeps_latest():
     assert r["older"][0]["rows"][0]["end"] == 440
     t = S.render_pretty(r, "Листопад 2026", {})
     assert "Головне" in t and t.count("Telegram") >= 1
+
+
+def test_pptx_set_paragraphs_roundtrip():
+    import io
+    import zipfile
+    from plugins.editorial import Plugin
+    from plugins.editorial import gdrive as D
+    from plugins.editorial import smmreport as S
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", "<p:sld>" + "".join(f"<a:p><a:r><a:rPr b=\"1\"/><a:t>{t}</a:t></a:r></a:p>" for t in
+                   ["Звіт", "FACEBOOK", "Охоплення", "Впізнаваність", "274 994", "261 289", "➖ 13 705 (5%)"]) + "<a:p></a:p></p:sld>")
+    lines = [x for sl in Plugin.parse_pptx(b.getvalue()) for x in sl]
+    row = S.parse(lines)["nets"][0]["rows"][0]
+    new = D.set_paragraphs(b.getvalue(), S.changes_for(row, "end", 250000))
+    lines2 = [x for sl in Plugin.parse_pptx(new) for x in sl]
+    assert lines2[5] == "250 000" and lines2[6] == "➖ 24 994 (9%)" and lines2[4] == "274 994"
+    assert '<a:rPr b="1"/>' in zipfile.ZipFile(io.BytesIO(new)).read("ppt/slides/slide1.xml").decode()
