@@ -135,7 +135,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
                "переписує за правилами редакції на моделях Оріона, тримає точну довжину, готує зведення за добу й "
                "публікує в канал лише після вашого схвалення.\n\n"
                "Автоматичний рерайт — не фактчек: перед публікацією звіряйте цифри й імена (кнопка «🔎 Звірити» допомагає, але не замінює редактора).")
-    VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
+    VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "fs", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
              "L", "Lo", "Ls", "Lsort", "Lbulk", "Le", "Lacc", "Lhelp", "Elst", "Lmerge",
              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "D", "Dm", "Fl", "Fo", "Ff", "Fi", "Fmv", "Fbl", "Tg", "Tgi", "Tp", "Bk", "Bkl",
              "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm"}
@@ -863,6 +863,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             [("🔎 Знайти й написати", self.cb("D"))],
             [(f"🗓 Черга публікацій · {sum(1 for r in self.pq() if r['st'] in ('wait', 'pause'))}", self.cb("pql")),
              ("🔎 Перевірити в архіві", self.cb("gps"))],
+            [("🗄 Знайдене моніторингом (рік)", self.cb("fs"))],
             [("⚡ Термінові сповіщення" + (" ✅" if self.al_cfg()["on"] else ""), self.cb("al")), ("📈 Статистика тижня", self.cb("ws"))],
             [("🧰 Інструменти редакції", self.cb("tl"))],
             [("📡 Джерела", self.cb("H1")), ("⚙️ Налаштування новинарні", self.cb("H2"))],
@@ -1259,7 +1260,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             return await self.al_route(chat, a, x, y)
         if a in ("ow", "owa", "ows", "owq"):
             return await self.ow_route(chat, a, x, y)
-        if a in ("gps", "gpq", "gpa", "gpc", "gpr", "gpp", "gppf"):
+        if a in ("gps", "gpq", "gpa", "gpc", "gpr", "gpp", "gppf", "fs", "fsg", "fsq"):
             return await self.gp_route(chat, a, x, y)
         if a in ("sty", "styfix", "styd", "stydi", "stydx"):
             return await self.sty_route(chat, a, x, y)
@@ -1508,7 +1509,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             return await self.al_text_in(chat, key, data, text)
         if key == "owq":
             return await self.ow_text(chat, key, data, text)
-        if key == "gpq":
+        if key in ("gpq", "fsq"):
             return await self.gp_text(chat, key, data, text)
         if key == "styd":
             return await self.sty_text(chat, key, data, text)

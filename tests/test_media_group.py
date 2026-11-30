@@ -29,14 +29,14 @@ def test_pending_limit(tmp_path):
     p.pend_seen, p.cur_url, p.jobs, p.gctx = {}, {}, {}, {}
     from plugins.media import related as R
     p.hist = R.History(tmp_path / "h.json")
-    msg = p.pend_add(1, [(f"https://x.com/a/{i}", None) for i in range(48)])
+    msg = p.pend_add(1, [(f"https://x.com/a/{i}", None) for i in range(198)])
     assert "майже повна" in msg
     msg = p.pend_add(1, [(f"https://x.com/b/{i}", None) for i in range(5)])
-    assert "найдавніші 3" in msg and len(p.pend_list(1)) == 50 and p.pend_list(1)[0]["url"] == "https://x.com/a/3"
+    assert "найдавніші 3" in msg and len(p.pend_list(1)) == 200 and p.pend_list(1)[0]["url"] == "https://x.com/a/3"
     p.pend_add(1, [("https://x.com/b/0", None)])  # дубль не додається
-    assert len(p.pend_list(1)) == 50
+    assert len(p.pend_list(1)) == 200
     p.pend_done(1, "https://x.com/b/0")
-    assert len(p.pend_list(1)) == 49
+    assert len(p.pend_list(1)) == 199
 
 
 def test_bad_links_limit(tmp_path):

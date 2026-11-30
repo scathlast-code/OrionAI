@@ -350,7 +350,48 @@ class GPArchiveUI:
         await bot.send_document(chat, InputFile(io.BytesIO(self.gp_prompt().encode("utf-8")), filename="GreenPost_prompt.txt"),
                                 caption="📥 Промт GreenPost для соцмереж — тон, наративи, стиль, будова дописів.")
 
+    # ----------------------------------------------------------- 🗄 знайдене моніторингом (рік)
+    FS_RANGES = (("7", "🆕 7 днів", 7), ("30", "📅 Місяць", 30), ("365", "🗄 Рік", 380))
+
+    def fs_screen(self, chat, q=""):
+        rng = self.store.get(f"fsr:{chat}") or "30"
+        days = next((d for k, _l, d in self.FS_RANGES if k == rng), 30)
+        L = ["🗄 <b>Знайдене моніторингом</b>", "Усе, що бот знайшов у джерелах, зберігається щонайменше рік — шукайте, "
+             "щоб не моніторити заново.", ""]
+        rows = [[(("● " if k == rng else "") + lab, self.cb("fsg", k)) for k, lab, _d in self.FS_RANGES]]
+        if q:
+            ws = words(q)
+            cond, args = like_any("raw_text", [gstem(w) for w in ws]) if ws else ("1", ())
+            items = self.store_rows(f"SELECT id, created, source_name, source_url, raw_text FROM items WHERE created>? AND ({cond}) "
+                                    "ORDER BY id DESC LIMIT 15", (time.time() - days * 86400, *args))
+            L.append(f"За «{esc(q)}» · {len(items)}" + (" (показано 15)" if len(items) == 15 else ""))
+            for r in items:
+                t = esc((r["raw_text"] or "").strip().split("\n")[0][:100])
+                link = f'<a href="{esc(r["source_url"])}">{t}</a>' if r["source_url"] else t
+                L.append(f"• {dt.datetime.fromtimestamp(r['created']):%d.%m.%y} · {esc(r['source_name'] or '')[:30]} · {link}")
+            if not items:
+                L.append("Нічого — спробуйте ширший період.")
+        else:
+            L.append("Надішліть тему чи слова для пошуку.")
+        self.store.set(f"fsq:{chat}", q)
+        rows += [[("✍️ Що шукати", self.cb("fsq"))], [("« Новинарня", self.cb())]]
+        return "\n".join(L)[:4000], rows
+
+    def store_rows(self, sql, args):
+        import sqlite3
+        with closing(self.store.db()) as con:
+            con.row_factory = sqlite3.Row
+            return [dict(r) for r in con.execute(sql, args).fetchall()]
+
     async def gp_route(self, chat, a, x, y):
+        if a == "fs":
+            return None, self.fs_screen(chat, self.store.get(f"fsq:{chat}") or "")
+        if a == "fsg":
+            self.store.set(f"fsr:{chat}", x)
+            return None, self.fs_screen(chat, self.store.get(f"fsq:{chat}") or "")
+        if a == "fsq":
+            self.ask(chat, "fsq")
+            return None, ("🗄 Що шукати у знайденому моніторингом?", [[("✖️ Скасувати", "m:cancel")]])
         if a == "gpp":  # 📥 промт GreenPost: текст одним блоком (торкніться — скопіюється) + файл
             await self.gp_prompt_file(chat)
             return None, (f"<pre>{esc(self.gp_prompt())}</pre>"[:4096],
@@ -381,4 +422,6 @@ class GPArchiveUI:
         return None, self.gp_screen(chat, q)
 
     async def gp_text(self, chat, key, data, text):
+        if key == "fsq":
+            return None, self.fs_screen(chat, text.strip()[:120])
         return None, self.gp_screen(chat, text.strip()[:120])

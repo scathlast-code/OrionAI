@@ -7410,6 +7410,100 @@ def forget_strangers():
     ACTLOG.keep_only(is_allowed_id)
 
 
+def bot_version():
+    """Версія бота = коміт розгортання (Railway), інакше дата файлу."""
+    v = os.environ.get("RAILWAY_GIT_COMMIT_SHA") or os.environ.get("RAILWAY_DEPLOYMENT_ID")
+    if v:
+        return v[:12]
+    try:
+        return str(int(os.path.getmtime(__file__)))
+    except OSError:
+        return "dev"
+
+
+def whatsnew_items(limit=6):
+    """Що нового — заголовки з журналу змін (docs/31-zhurnal.md), найновіші першими."""
+    try:
+        txt = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "31-zhurnal.md"), encoding="utf-8").read()
+    except OSError:
+        return []
+    heads = re.findall(r"^## (\d\d\.\d\d\.\d{4}) — (.+)$", txt, re.M)
+    return [f"{d[:5]} · {t}" for d, t in heads[::-1][:limit]]
+
+
+def scr_whatsnew():
+    items = whatsnew_items(12)
+    text = "🆕 <b>Що нового в боті</b>\n\n" + ("\n".join(f"• {esc(x)}" for x in items) or "Поки нічого.") + \
+           "\n\nКнопки в старих повідомленнях працюють як і раніше — натискати /start не обов'язково."
+    return text, [[("📖 Довідка", "help:main")], [HOME]]
+
+
+async def whatsnew_maybe(bot, uid):
+    """Після оновлення: людина отримує одну тиху згадку «що нового» при першій своїй дії (без /start).
+    Якщо людина ще не користувалась ботом після оновлення — згадка додається до ранкового зведення чи копії (див. notify)."""
+    ver = bot_version()
+    if prefs(uid).get("seen_ver") == ver:
+        return
+    first = not prefs(uid).get("seen_ver")
+    set_pref(uid, "seen_ver", ver)
+    if first:
+        return  # нова людина — їй усе нове, окрема згадка не потрібна
+    items = whatsnew_items(3)
+    if not items:
+        return
+    try:
+        await bot.send_message(uid, "🆕 <b>Бот оновився.</b> Головне:\n" + "\n".join(f"• {esc(x)}" for x in items),
+                               parse_mode=ParseMode.HTML, disable_notification=True,
+                               reply_markup=kb([[("🆕 Усе нове", "m:news"), ("✖️", "m:dismiss")]]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+PEOPLE_FIX = {  # 30.11: хто є хто (вказав власник): ім'я в планах і завданнях → акаунти
+    "ЛЮДА": ["radchenko_lyudmyla", "радченко людмила"], "ЛАРИСА": ["laranikos"], "ВАЛЕНТИН": ["valentinbezpeka"],
+    "ОЛЕКСАНДР": ["itescvh"],
+}
+
+
+def people_fix_once():
+    """Разове виправлення людей: Саша = Олександр (itescvh, Василіск), зайві «Саша» й «Алена» — прибрати, «Катерина» — додати;
+    прив'язки ніків до імен. Нічого не стирає з історії: завдання «Саша» переходять на «Олександр»."""
+    red = PLUGINS.get("red")
+    if not red or kv_get("people_fix") == "1130":
+        return
+    try:
+        with closing(red.db()) as con, con:
+            con.execute("UPDATE items SET who='ОЛЕКСАНДР' WHERE upper(who) IN ('САША','ОЛЕКСАНДР')")
+            con.execute("UPDATE accounts SET name='ОЛЕКСАНДР' WHERE upper(name)='САША'")
+            con.execute("INSERT INTO people(name,src,added) VALUES('КАТЕРИНА','manual',?) ON CONFLICT(name) DO UPDATE SET src='manual'", (time.time(),))
+        for extra in ("САША", "Саша", "АЛЕНА", "Алена", "АЛЬОНА"):
+            red.set_person(extra, "removed")
+        for name, nicks in PEOPLE_FIX.items():
+            with closing(red.db()) as con, con:
+                con.execute("INSERT INTO people(name,src,added) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING", (name, "manual", time.time()))
+            for nick in nicks:
+                if " " in nick:
+                    continue
+                red.add_account(name, uid_of("@" + nick), nick)
+        kv_set("people_fix", "1130")
+        log.info("люди: виправлено (Олександр/Саша, Катерина, прив'язки ніків)")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: виправлення не вдалося")
+
+
+async def silent_refresh_all(bot):
+    """Після оновлення — непомітно для людей: синя кнопка застосунку й меню команд оновлюються всім, хто має доступ."""
+    ver = bot_version()
+    if kv_get("refreshed_ver") == ver:
+        return
+    kv_set("refreshed_ver", ver)
+    ids = list(dict.fromkeys(list(ALLOWED_USERS) + [m["user_id"] for m in members_list("approved")]))
+    for uid in ids:
+        if prefs(uid).get("menu_button") == "app" or uid not in ALLOWED_USERS:
+            await open_app_for(bot, uid)
+        await asyncio.sleep(0.2)
+
+
 async def log_activity(update: Update, ctx):
     """🧾 Кожна дія в боті — у журнал (секретні введення приховуються)."""
     u = update.effective_user
@@ -7419,6 +7513,8 @@ async def log_activity(update: Update, ctx):
         uname_remember(u.username, u.id)
     if not u or not is_allowed_id(u.id):
         return  # незнайомих не записуємо
+    if update.effective_chat and update.effective_chat.type == "private":
+        asyncio.create_task(whatsnew_maybe(ctx.bot, u.id))  # 🆕 бот оновився — коротка тиха згадка, раз на версію
     mrow = member_get(u.id)
     if mrow and not mrow.get("name"):
         with closing(db()) as con, con:
@@ -8909,7 +9005,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
-VIEW_ACTIONS = {"share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
+VIEW_ACTIONS = {"news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
                 "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
 
 
@@ -8928,6 +9024,7 @@ def is_view(data):
 
 
 SCREEN = contextvars.ContextVar("screen", default="")
+L.view_check = lambda d: is_view(d) or d.startswith("m:hub:")  # «Назад/Вперед» ходять лише екранами, не діями
 
 
 # ---------------------------------------------------------------- об'єднані розділи
@@ -9177,6 +9274,14 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
 
     if a == "noop":
         return await q.answer() if q else None
+    if a == "dismiss":  # ✖️ прибрати службову згадку з чату
+        if q:
+            await q.answer()
+            try:
+                await q.message.delete()
+            except Exception:  # noqa: BLE001
+                pass
+        return None
     if a == "fmai":  # 🧭 «Ні, просто відповісти» — побажання йде до ШІ як звичайне повідомлення
         txt = FM_LAST.pop(chat_id, "")
         if q:
@@ -10882,6 +10987,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             r_ = RL().rec(uid)
             RL().set(uid, vis="lock" if r_["vis"] == "hide" else "hide")
             screen = member_card(uid)
+    elif a == "news":
+        screen = scr_whatsnew()
     elif a == "share":  # 📤 будь-хто з доступом може поділитися посиланням-заявкою; доступ схвалює власник
         link = request_link()
         screen = ("📤 <b>Запросити людину</b>\n\nНадішліть це посилання — людина відкриє бот і попросить доступ, "
@@ -13543,6 +13650,8 @@ async def main():
         BACKGROUND.add(asyncio.create_task(premium_loop()))
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
+        asyncio.create_task(silent_refresh_all(tg_app.bot))  # 🆕 оновлення доходить до всіх без /start
+        people_fix_once()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
             import health
