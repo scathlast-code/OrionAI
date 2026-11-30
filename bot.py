@@ -4419,6 +4419,7 @@ def scr_settings(chat_id):
             (("🧾 " if p["footer"] else "▫️ ") + "Підпис моделі", "m:set:footer:toggle"),
         ],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
+        *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
         [("🏭 Скинути", "m:fr"), ("ℹ️", "help:g:settings")],
     ]
@@ -7468,6 +7469,67 @@ async def premium_loop():
         except Exception:  # noqa: BLE001
             log.exception("premium loop")
         await asyncio.sleep(60)
+
+
+PAY_DEFAULT = [{"name": "Railway (сервер бота)", "day": 0, "on": True}, {"name": "Canva", "day": 29, "on": True},
+               {"name": "Claude", "day": 4, "on": True}, {"name": "Telegram Premium", "day": 18, "on": True},
+               {"name": "YouTube", "day": 6, "on": True}, {"name": "Київстар (основний)", "day": 18, "on": True}]  # day 0 — дата ще не вказана (власник, 30.11)
+
+
+def pay_list():
+    try:
+        v = json.loads(kv_get("pay_reminders") or "null")
+    except ValueError:
+        v = None
+    return v if isinstance(v, list) else [dict(x) for x in PAY_DEFAULT]
+
+
+def pay_save(v):
+    kv_set("pay_reminders", json.dumps(v, ensure_ascii=False))
+
+
+def scr_pay():
+    import calendar as _cal
+    L = ["💳 <b>Нагадування про оплату</b>", "Щомісяця о 10:00 у вказане число бот нагадає власнику. Число змінюється кнопкою ✏️. "
+         "Якщо в місяці немає такого числа (напр. 29 лютого) — нагадаю в останній день місяця.", ""]
+    rows = []
+    for i, x in enumerate(pay_list()):
+        d = f"{x['day']} число" if x.get("day") else "дата не вказана"
+        L.append(f"{'🟢' if x.get('on') else '⚪️'} {esc(x['name'])} — {d}")
+        rows.append([(("🟢 " if x.get("on") else "⚪️ ") + x["name"][:24], f"m:pay:t:{i}"), (f"✏️ {x['day'] or '?'}", f"m:pay:d:{i}"),
+                     ("🗑", f"m:pay:x:{i}")])
+    if any(not x.get("day") for x in pay_list()):
+        L += ["", "⚠️ Для Railway вкажіть число, коли списується оплата (видно в Railway → Billing)."]
+    rows.append([("➕ Додати нагадування", "m:pay:add")])
+    rows.append([HOME])
+    return "\n".join(L), rows
+
+
+async def pay_loop():
+    """💳 Щомісячні нагадування про оплату сервісів — власнику, о 10:00 у вказане число."""
+    import calendar as _cal
+    await asyncio.sleep(120)
+    while True:
+        try:
+            if tg_app and NODE.active:
+                now = datetime.now(TZ)
+                last_day = _cal.monthrange(now.year, now.month)[1]
+                if now.strftime("%H:%M") >= "10:00":
+                    for x in pay_list():
+                        day = min(int(x.get("day") or 0), last_day)
+                        key = f"pay_sent:{x['name']}:{now:%Y-%m}"
+                        if x.get("on") and day and now.day == day and not kv_get(key):
+                            kv_set(key, "1")
+                            for uid in ENV_OWNERS[:1]:  # 💳 особисті нагадування — лише власнику
+                                try:
+                                    await tg_app.bot.send_message(uid, f"💳 <b>Сьогодні оплата: {esc(x['name'])}</b>\nЩомісячне нагадування — "
+                                                                  f"{day} число. Змінити дату чи вимкнути — «💳 Оплати».",
+                                                                  parse_mode=ParseMode.HTML, reply_markup=kb([[("💳 Оплати", "m:pay")]]))
+                                except Exception:  # noqa: BLE001
+                                    log.info("pay: не вдалося нагадати")
+        except Exception:  # noqa: BLE001
+            log.exception("pay loop")
+        await asyncio.sleep(300)
 
 
 def lifeboat_time():
@@ -10870,7 +10932,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp", "acct", "rltm", "uinf") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp", "acct", "rltm", "uinf", "pay") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -11674,6 +11736,26 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
         lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
         screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
+    elif a == "pay" and chat_id not in ENV_OWNERS[:1]:
+        toast, screen = "🔒 Це особисті нагадування власника", None
+    elif a == "pay":
+        sub = parts[2] if len(parts) > 2 else ""
+        idx = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else -1
+        v = pay_list()
+        if sub == "t" and 0 <= idx < len(v):
+            v[idx]["on"] = not v[idx].get("on")
+            pay_save(v)
+        elif sub == "x" and 0 <= idx < len(v):
+            toast = "🗑 Прибрано: " + v.pop(idx)["name"][:40]
+            pay_save(v)
+        if sub == "d" and 0 <= idx < len(v):
+            ask_input(chat_id, "payday", idx)
+            screen = (f"✏️ Якого числа нагадувати про «{esc(v[idx]['name'])}»? Напишіть число 1–31.", [CANCEL_ROW])
+        elif sub == "add":
+            ask_input(chat_id, "payadd", None)
+            screen = ("➕ Напишіть назву й число, напр.: <code>Google One 12</code>", [CANCEL_ROW])
+        else:
+            screen = scr_pay()
     elif a == "uinf" and arg:
         inf = await user_info(arg)
         toast = "👤 " + (inf.get("name") or "не вдалося визначити")[:60]
@@ -12254,6 +12336,24 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         tips_save(t_)
         tt, rr = scr_tips(max(0, (len(t_) - 1) // 10))
         return await reply_html(update, "✅ Пораду додано\n\n" + tt, kb(rr))
+    if action in ("payday", "payadd"):
+        v = pay_list()
+        m_ = re.search(r"(\d{1,2})\s*$", text.strip())
+        day = int(m_.group(1)) if m_ else 0
+        if not 1 <= day <= 31:
+            ask_input(update.effective_chat.id, action, data)
+            return await reply("Потрібне число від 1 до 31.")
+        if action == "payday" and data is not None and 0 <= int(data) < len(v):
+            v[int(data)]["day"] = day
+        else:
+            name = text.strip()[:m_.start()].strip(" -—:") if m_ else ""
+            if not name:
+                ask_input(update.effective_chat.id, action, data)
+                return await reply("Потрібна назва й число, напр.: Google One 12")
+            v.append({"name": name[:40], "day": day, "on": True})
+        pay_save(v)
+        t, r = scr_pay()
+        return await reply_html(update, "✅ Збережено\n\n" + t, kb(r))
     if action == "teamnew":
         name_ = " ".join(text.split())[:40]
         if not name_:
@@ -14509,6 +14609,7 @@ async def main():
             log.info("🛟 стан у пам'яті повернуто: %s частин", n_state)
         BACKGROUND.add(asyncio.create_task(lifeboat_loop()))
         BACKGROUND.add(asyncio.create_task(premium_loop()))
+        BACKGROUND.add(asyncio.create_task(pay_loop()))
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
         asyncio.create_task(silent_refresh_all(tg_app.bot))  # 🆕 оновлення доходить до всіх без /start

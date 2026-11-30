@@ -926,7 +926,11 @@ class Plugin(GreetUI, Base):
         h = self.report_hist()
         changed = False
         if rep["nets"] and (h.get(key) or {}).get("nets") != rep["nets"]:
-            h[key] = dict(h.get(key) or {}, title=rep["title"], nets=rep["nets"], t=d.get("t"))  # 🔝 топ-дописи місяця зберігаються
+            old = h.get(key) or {}
+            vers = list(old.get("versions") or [])
+            if old.get("nets"):  # 🗄 попередні цифри місяця не губляться, навіть якщо в презентації їх стерли й записали нові
+                vers.append({"t": old.get("t"), "nets": old["nets"]})
+            h[key] = dict(old, title=rep["title"], nets=rep["nets"], t=d.get("t"), versions=vers[-24:])  # 🔝 топ-дописи місяця зберігаються
             changed = True
         if rep.get("older"):  # застаріла верхня частина звіту — це минулий місяць: доповнюємо його історію
             y, m = map(int, key.split("-"))
@@ -969,9 +973,12 @@ class Plugin(GreetUI, Base):
                 sctx = ctxf(key) if ctxf else {}
             except Exception:  # noqa: BLE001
                 sctx = {}
-            text = S.render_pretty(rep, S.key_label(key), sctx)  # «поруч» і поради — згорнуті внизу
+            y_, m_ = map(int, key.split("-"))
+            pk = f"{y_ - (m_ == 1)}-{(m_ - 2) % 12 + 1:02d}"
+            prev = h.get(pk) if (h.get(pk) or {}).get("nets") else None
+            text = S.render_pretty(rep, S.key_label(key), sctx, prev=prev, prev_label=S.key_label(pk).lower())  # «поруч» і поради — згорнуті внизу
             if S.visible_len(text) > 3780:  # лише коли справді не влазить у повідомлення Telegram — UTM, канал і поради кнопкою
-                text = S.render_pretty(rep, S.key_label(key), sctx, extras=False)
+                text = S.render_pretty(rep, S.key_label(key), sctx, extras=False, prev=prev, prev_label=S.key_label(pk).lower())
                 rows.append([("🔎 UTM, канал і 💡 поради", self.cb("rep", "x", key))])
             text = text + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
                                                      "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")

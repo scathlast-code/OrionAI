@@ -34,6 +34,7 @@ from .desk_ui import DeskUI
 from .actions import ActionsUI
 from .digestmode import DigestMode
 from .observances import ObservancesUI
+from .slogans import SlogansUI
 from .report import ReportUI
 from .crosspost import CrosspostUI
 from .pubqueue import QueueUI
@@ -125,7 +126,7 @@ def src_links(sources, sep=" · "):
     return sep.join(f'<a href="{esc(s)}">{esc(_dom(s))}</a>' if str(s).startswith("http") else esc(s) for s in sources)
 
 
-class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, OursWroteUI, StyleUI, CardsUI, QueueUI, CrosspostUI, ReportUI, ObservancesUI, DigestMode, ActionsUI, DeskUI, ListsUI, Base):
+class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, OursWroteUI, StyleUI, CardsUI, QueueUI, CrosspostUI, ReportUI, ObservancesUI, DigestMode, ActionsUI, DeskUI, ListsUI, Base):
     id = "news"
     icon = "✍️"
     title = "Публікації"
@@ -1505,6 +1506,12 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
 
     async def on_text(self, update, ctx, chat, key, data, text):
         st = self.store
+        if key == "slgpick":
+            return self.slg_pick(chat, text)
+        if key == "slgrm":
+            return self.slg_pick(chat, text, remove=True)
+        if key == "slgown":
+            return "💬 Придумую…", await self.slg_gen(chat, "✍️ " + text.strip()[:60])
         if key[:1] in ("L", "E"):
             return await self.lists_text(chat, key, data, text)
         if key == "xpr":

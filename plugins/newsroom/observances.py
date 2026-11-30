@@ -404,6 +404,7 @@ class ObservancesUI:
         rows = [[("◀️ План: " + MONTHS[int(prev[4:]) - 1].lower(), self.cb("obcp", prev)),  # місяці — нагорі, щоб не ховались під «Показати ще»
                  (f"📆 {MONTHS[m - 1]} {y} ▾", self.cb("obcm", y)),
                  ("План: " + MONTHS[int(nxt[4:]) - 1].lower() + " ▶️", self.cb("obcp", nxt))],
+                [("💬 Гасла до свят і сезонів", self.cb("slg"))],
                 [(w, "m:noop") for w in WD]]
         week = [(" ", "m:noop")] * dt.date(y, m, 1).weekday()
         summary = []
@@ -2004,6 +2005,8 @@ class ObservancesUI:
             return None, self.obs_upcoming(chat)
         if a == "obdy":
             return None, self.obs_days(chat, x or None)
+        if a == "slg":
+            return await self.slg_route(chat, x, y)
         if a == "obcp":
             return None, self.cplan_screen(chat, x)
         if a == "obcm":
