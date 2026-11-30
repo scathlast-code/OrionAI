@@ -225,10 +225,10 @@ def score_prompt(cands, media_topics):
     return ("Оціни кандидатів у новини для медіа. Тематика медіа: " + media_topics + ".\n"
             "Для кожного: importance 1–10 (суспільна вага), fit 1–10 (наскільки пасує тематиці), urgency urgent|normal|low, "
             "credibility official|media|blog|anon|unknown (за джерелом), spam true/false (реклама, клікбейт, фейк-маркетинг), "
-            "topic — одне-два слова, why — до 12 слів. Не вигадуй фактів. Поранення, госпіталізація й лікування через обстріли — "
+            "topic — одне-два слова, region — область України, «Україна» або «Світ» (де відбувається), why — до 12 слів. Не вигадуй фактів. Поранення, госпіталізація й лікування через обстріли — "
             "тема «війна», не «здоров'я»; ураження струмом — «енергетика», не «здоров'я».\n"
             "Відповідай ЛИШЕ JSON: {\"items\": [{\"n\": 1, \"importance\": 7, \"fit\": 8, \"urgency\": \"normal\", "
-            "\"credibility\": \"media\", \"spam\": false, \"topic\": \"…\", \"why\": \"…\"}]}\n\nКАНДИДАТИ:\n" + "\n".join(lines))
+            "\"credibility\": \"media\", \"spam\": false, \"topic\": \"…\", \"region\": \"…\", \"why\": \"…\"}]}\n\nКАНДИДАТИ:\n" + "\n".join(lines))
 
 
 CRED = {"official": 2.0, "media": 1.0, "blog": 0.3, "anon": -1.0, "unknown": 0.0}
@@ -538,7 +538,9 @@ class Desk:
             q += " AND folder=?"
             a.append(folder)
         q += {"prio": " ORDER BY priority DESC, published DESC", "time": " ORDER BY published DESC, id DESC",
-              "source": " ORDER BY source, published DESC"}.get(sort, " ORDER BY id DESC") + " LIMIT ? OFFSET ?"
+              "source": " ORDER BY source, published DESC", "story": " ORDER BY story_id DESC, priority DESC",
+              "topic": " ORDER BY json_extract(score,'$.topic'), priority DESC",
+              "region": " ORDER BY json_extract(score,'$.region'), priority DESC"}.get(sort, " ORDER BY id DESC") + " LIMIT ? OFFSET ?"
         a += [limit, offset]
         return [self.find(r["id"]) for r in self.q(q, a)]
 
