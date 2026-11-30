@@ -88,7 +88,7 @@ class Plugin(GreetUI, Base):
         if args and args[0] == "rep":
             return len(args) < 2 or args[1] != "ai"
         if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
-            return len(args) == 1 or args[1] == "p"
+            return len(args) == 1 or args[1] in ("p", "q")
         return not args or args[0] in self.VIEWS
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
@@ -999,6 +999,11 @@ class Plugin(GreetUI, Base):
             return None, self.greet_screen(chat)
         if a == "gr" and not x:
             return None, self.greet_screen(chat)
+        if a == "gr" and x == "q" and y:
+            _c, q = self.q_get(y)
+            return None, ((self.q_text(q), self.q_rows(q)) if q else self.greet_screen(chat))
+        if a == "gr" and x in ("ok", "no", "now", "lt", "tm", "ed") and y:
+            return await self.greet_action(chat, x, y, args[3] if len(args) > 3 else None)
         if a == "gr" and x == "p":
             msgs = await self.greet_today(dry=True)
             return None, (("👁 <b>Сьогодні буде:</b>\n\n" + "\n\n".join(msgs)) if msgs else "👁 Сьогодні привітань немає.", [[("« Привітання", self.cb("gr"))]])
@@ -1219,6 +1224,8 @@ class Plugin(GreetUI, Base):
 
     async def on_text(self, update, ctx, chat, key, data, text):
         t = text.strip()
+        if key in ("gred", "grtm"):
+            return self.greet_text_input(chat, key, data, t)
         if key == "remind":
             m = re.search(r"(\d{1,2})[:.](\d{2})", t)
             if t in ("0", "-", "ні", "вимкнути"):

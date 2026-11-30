@@ -20,10 +20,41 @@ def test_names_many_and_namesake_excluded():
     import names as N
     old = dict(N.ALIASES)
     try:
-        c = N.set_names("Катя", ["Катя", "Катерина", "Катруся"])
-        assert c == "КАТЕРИНА" and N.canon("катруся") == "КАТЕРИНА"
+        c = N.set_names("Катя", ["Катя", "Катерина"])
+        assert c == "КАТЕРИНА" and N.canon("катя") == "КАТЕРИНА"
         assert N.canon("SMM") == "ОЛЕКСАНДР" and N.canon("Василіск") == "ОЛЕКСАНДР"
         assert N.canon("Олександр сисадмін") != "ОЛЕКСАНДР" and N.excluded("олександр  сисадмін")
         assert "ITESCVH" not in N.label("Саша") and "ВАСИЛІСК" in N.label("Саша")
     finally:
         N.load(old)
+
+
+def test_official_names_and_queue(tmp_path):
+    import asyncio
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    from plugins.editorial.greet import has_name_forms, official
+    assert official("ЛЮДА") == "Людмила" and official("ОЛЕКСАНДР") == "Олександр"
+    assert has_name_forms("Вітаємо, Катю!") and has_name_forms("Сашко молодець") and not has_name_forms("Вітаємо зі святом!")
+    sent = []
+
+    async def notify(uid, text, rows=None):
+        sent.append((text, rows))
+
+    h = H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True)
+    h.notify = notify
+    p = Plugin(h)
+    p.host.notify_admins = lambda text, rows=None: notify(1, text, rows)
+
+    async def present(chat, name):
+        return [(100 + len(name), "")]
+    p.present = present
+    c = p.gcfg(); c["main_chat"] = -100; p.gsave(c)
+    day = dt.date(2026, 11, 27)  # ДН Лариси
+    asyncio.run(p.greet_prepare(day))
+    q = p.gcfg()["queue"]
+    assert len(q) == 1 and q[0]["st"] == "wait" and "Лариса" in p.compose(q[0]) and "Затвердити" in str(sent[-1][1])
+    t, _ = asyncio.run(p.greet_action(1, "ok", q[0]["id"]))
+    assert p.gcfg()["queue"][0]["st"] == "ok"
+    t, _ = asyncio.run(p.greet_action(5, "ok", q[0]["id"]))
+    assert "🔒" in t

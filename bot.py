@@ -7760,11 +7760,15 @@ def names_load():
     except ValueError:
         pass
     if kv_get("names_fix5") != "1":  # 30.11: Олександр ще й SMM; «Олександр сисадмін» — інша людина
-        N.set_names("ОЛЕКСАНДР", list(N.all_names("ОЛЕКСАНДР")) + ["САША", "АЛЕКСАНДР", "ВАСИЛІСК", "СММ", "SMM"])
+        N.set_names("ОЛЕКСАНДР", list(N.all_names("ОЛЕКСАНДР")) + ["САША", "ВАСИЛІСК", "СММ", "SMM"])
         for x in list(N.ALIASES):
             if N.excluded(x):
                 N.ALIASES.pop(x, None)
         kv_set("names_fix5", "1")
+    if kv_get("names_fix6") != "1":  # 30.11: прибрати Катруся, Радченко, Людочка, Александр; СММ = SMM
+        N.drop_forms()
+        N.set_names("ОЛЕКСАНДР", list(N.all_names("ОЛЕКСАНДР")) + ["СММ", "SMM"])
+        kv_set("names_fix6", "1")
 
 
 def people_fix_2():
