@@ -820,9 +820,101 @@ async def uid_resolve(key):
     return None
 
 
+def uinfo_get(key):
+    """Збережене «хто це»: {"uid", "name", "username", "phone", "how", "t"} за ID чи @ніком."""
+    try:
+        d = json.loads(kv_get("uinfo") or "{}")
+    except ValueError:
+        d = {}
+    uid = uid_of(key)
+    return d.get(str(uid)) if uid else None
+
+
+async def user_info(key):
+    """👤 Хто це: ім'я, нік, телефон (якщо Telegram його показує) — через бота, спільні з ботом чати й службовий акаунт.
+    Telegram не дає ботам дивитись людей за ID, якщо людина не писала боту й не має спільних з ним чатів."""
+    uid = await uid_resolve(key)
+    raw = str(key).strip()
+    info = {"uid": uid, "name": "", "username": raw.lstrip("@") if not raw.isdigit() else "", "phone": "", "how": "", "t": time.time()}
+    tried = []
+    bot = tg_app.bot
+    if uid:
+        try:
+            ch = await bot.get_chat(uid)
+            info.update(name=" ".join(x for x in (ch.first_name, ch.last_name) if x) or ch.title or "", username=ch.username or info["username"],
+                        how="людина писала боту")
+        except Exception:  # noqa: BLE001
+            tried.append("бот (людина ще не писала боту)")
+    if uid and not info["name"]:
+        chats = []
+        for pid in ("red", "inb"):
+            p_ = PLUGINS.get(pid)
+            try:
+                with closing(p_.db()) as con:
+                    chats += [r[0] for r in con.execute("SELECT id FROM chats" if pid == "red" else "SELECT chat FROM chats")]
+            except Exception:  # noqa: BLE001
+                continue
+        for c in list(dict.fromkeys(chats))[:40]:
+            try:
+                m = await bot.get_chat_member(c, uid)
+                if m.status not in ("left", "kicked"):
+                    u = m.user
+                    info.update(name=u.full_name, username=u.username or info["username"], how="спільний з ботом чат")
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if not info["name"]:
+            tried.append(f"спільні чати бота ({len(set(chats))})")
+    news_ = PLUGINS.get("news")
+    mt = getattr(news_, "mt", None)
+    if (uid or info["username"]) and mt is not None and getattr(mt, "ready", False):
+        try:
+            ent = await mt.client.get_entity(uid or info["username"])
+            nm = " ".join(x for x in (getattr(ent, "first_name", ""), getattr(ent, "last_name", "")) if x)
+            info.update(name=info["name"] or nm, username=getattr(ent, "username", "") or info["username"],
+                        phone=("+" + ent.phone) if getattr(ent, "phone", None) else "", how=info["how"] or "службовий акаунт")
+            info["uid"] = info["uid"] or getattr(ent, "id", None)
+        except Exception:  # noqa: BLE001
+            tried.append("службовий акаунт")
+    info["tried"] = tried
+    if info["uid"] and (info["name"] or info["username"]):
+        try:
+            d = json.loads(kv_get("uinfo") or "{}")
+        except ValueError:
+            d = {}
+        d[str(info["uid"])] = {k: v for k, v in info.items() if k != "tried"}
+        kv_set("uinfo", json.dumps(dict(list(d.items())[-500:]), ensure_ascii=False))
+        if info["username"]:
+            uname_remember(info["username"], int(info["uid"]))
+    return info
+
+
+def uinfo_html(info, key=""):
+    """Рядок «хто це» для екрана: ім'я, нік, ID, телефон; посилання на профіль у Telegram."""
+    uid = (info or {}).get("uid") or uid_of(key)
+    if not info or not (info.get("name") or info.get("username") and uid):
+        return ("⚠️ <b>Не вдалося перевірити, хто це.</b> Перевірено: " + esc(", ".join((info or {}).get("tried") or ["—"])) + ". "
+                "Telegram не показує ботам людей за ID, доки людина не напише боту або не буде в спільному з ботом чаті. "
+                + (f'Перевірте самі: <a href="tg://user?id={uid}">відкрити профіль ID {uid}</a> (відкриється, якщо ваш Telegram знає цю людину).' if uid else ""))
+    parts = [f"👤 <b>{esc(info.get('name') or '(без імені)')}</b>"]
+    if info.get("username"):
+        parts.append("@" + esc(info["username"]))
+    if uid:
+        parts.append(f"ID <code>{uid}</code>")
+    if info.get("phone"):
+        parts.append("📞 " + esc(info["phone"]))
+    link = f'\n<a href="tg://user?id={uid}">Відкрити профіль у Telegram</a>' if uid else ""
+    return " · ".join(parts) + (f" <i>({esc(info['how'])})</i>" if info.get("how") else "") + link + (
+        "" if info.get("phone") else "\n<i>Телефон Telegram боту не показує — лише якщо людина сама поділиться контактом.</i>")
+
+
 def id_label(key):
     uid = uid_of(key)
-    return f"{key} · ID {uid}" if uid and not str(key).strip().isdigit() else str(key)
+    inf = uinfo_get(key) if uid else None
+    nm = (inf or {}).get("name") or ""
+    if str(key).strip().isdigit():
+        return f"{nm} · ID {key}" if nm else str(key)
+    return (f"{nm} · " if nm else "") + (f"{key} · ID {uid}" if uid else str(key))
 
 
 def preinvites_list():
@@ -4879,9 +4971,9 @@ def scr_prerights(key):
     if isinstance(k, int) and member_get(k):
         return scr_member(k)
     me = CHAT.get()
-    text = (f"<b>⏳ {esc(id_label(str(key)))}</b>\nДоступ відкриється, щойно людина натисне «Старт».\n"
-            f"{RL().summary(k)}\n\nПрава можна налаштувати вже зараз — вони діятимуть з першого входу.")
-    rows = []
+    text = (f"<b>⏳ {esc(id_label(str(key)))}</b>\nДоступ відкриється, щойно людина натисне «Старт».\n\n"
+            + uinfo_html(uinfo_get(key), str(key)) + f"\n\n{RL().summary(k)}\n\nПрава можна налаштувати вже зараз — вони діятимуть з першого входу.")
+    rows = [[("🔄 Перевірити, хто це", f"m:uinf:{key}")]]
     if RL().can_set_role(me, k):
         cur = RL().role(k)
         rows.append([(("● " if cur == r else "") + lab, f"m:rlr:{k}:{r}") for r, lab in
@@ -7918,6 +8010,30 @@ def teams_fix_1():
         log.exception("команди: розподіл не вдався")
 
 
+async def uinfo_warm():
+    """Тихо визначити, хто є хто: дозволені заздалегідь і прив'язані до людей редакції акаунти."""
+    await asyncio.sleep(30)
+    keys = [x["key"] for x in preinvites_list() if x.get("key")] + ["7822359299"]
+    for k in dict.fromkeys(keys):
+        try:
+            await user_info(k)
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(1)
+
+
+def people_fix_5():
+    """30.11: Атанайя — Telegram ID 7822359299 (вказав власник)."""
+    red_ = PLUGINS.get("red")
+    if not red_ or kv_get("people_fix5") == "1":
+        return
+    try:
+        red_.add_account("АТАНАЙЯ", 7822359299, "")
+        kv_set("people_fix5", "1")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: Атанайя")
+
+
 def people_dedupe():
     """Одна людина — один запис акаунта: рядки «з ніком» і «без ніка» того самого імені зливаються (ID + нік разом)."""
     red = PLUGINS.get("red")
@@ -10735,7 +10851,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp", "acct", "rltm") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp", "acct", "rltm", "uinf") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -11539,6 +11655,10 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
         lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
         screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
+    elif a == "uinf" and arg:
+        inf = await user_info(arg)
+        toast = "👤 " + (inf.get("name") or "не вдалося визначити")[:60]
+        screen = scr_prerights(arg.lower()) if not (str(arg).isdigit() and member_get(int(arg))) else scr_member(int(arg))
     elif a == "acct" and arg is not None and str(arg).isdigit():
         screen = scr_team(int(arg))
     elif a == "rltm" and arg:
@@ -12136,15 +12256,15 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
             ask_input(chat_id, "addmem")
             return await reply("Потрібен @username (латиницею) або числовий ID. Спробуйте ще раз.")
         key = preinvite_add(text)
-        await uid_resolve(key)  # 🆔 спробувати визначити ID одразу
+        who_ = uinfo_html(await user_info(key), key)  # 👤 одразу видно, кого додали (або що перевірити не вдалося)
         link = f"https://t.me/{BOT_USERNAME}" if BOT_USERNAME else "бот у пошуку Telegram"
         if await push_invite(ctx.bot, key):
             note = f"✅ {esc(key)} — ця людина вже натискала «Старт», тож доступ відкрито одразу й вона вже отримала привітання."
         else:
             note = (f"✅ {esc(key)} додано. Бот поки не може написати цій людині першим (Telegram дозволяє це лише після «Старт»). "
                     f"Надішліть їй {esc(link)} — щойно вона натисне «Старт», доступ відкриється сам, без жодних підтверджень.")
-        t, r = scr_access()
-        return await reply_html(update, note + "\n\n" + t, kb(r))
+        t, r = scr_prerights(key)
+        return await reply_html(update, note + "\n\n" + who_ + "\n\n" + t, kb(r))
     if action == "nadd":
         nid = add_note_db(text, "", "telegram")
         t, r = scr_notes(chat_id)
@@ -14379,6 +14499,8 @@ async def main():
         people_fix_3()
         people_fix_4()
         teams_fix_1()
+        people_fix_5()
+        asyncio.create_task(uinfo_warm())  # 👤 імена людей, доданих за ID чи ніком
         people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
