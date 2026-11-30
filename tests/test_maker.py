@@ -1,0 +1,25 @@
+import io
+
+from PIL import Image
+
+from plugins.media.maker import COVERS, make_avatar, make_cover
+
+
+def _bg():
+    b = io.BytesIO()
+    Image.new("RGB", (1200, 800), (30, 90, 40)).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_avatar_sizes():
+    for variant in ("base", "ny"):
+        assert Image.open(io.BytesIO(make_avatar(variant, 400))).size == (400, 400)
+
+
+def test_cover_sizes_safe_default_and_toggles():
+    for k, c in COVERS.items():
+        img, warn = make_cover(k, _bg(), {"text": "Земля щедра до дбайливих людей", "pos": {}, "plate": 1, "txt": 1, "logo": 1})
+        assert Image.open(io.BytesIO(img)).size == c["size"]
+        assert warn is False  # типове місце — не під аватаркою й кнопками
+    img, _w = make_cover("x", _bg(), {"text": "", "pos": {"x": ("c", "m")}, "plate": 0, "txt": 0, "logo": 0})
+    assert Image.open(io.BytesIO(img)).size == (1500, 500)

@@ -36,6 +36,7 @@ from .common import JobError, TELEGRAM_IN, TELEGRAM_OUT, run, safe_name
 from .metadata import REPORT_ONLY, clean, report, suffix
 from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
+from .maker import MakerUI
 from .captions_ui import CaptionUI
 
 log = logging.getLogger("orion.plugins.media")
@@ -130,7 +131,7 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
-class Plugin(CaptionUI, StudioUI, Base):
+class Plugin(MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1110,6 +1111,8 @@ class Plugin(CaptionUI, StudioUI, Base):
 
     # ================================================================ екрани
     def home(self, chat):
+        if self.armed.get(chat) in ("mkv", "covbg"):  # вийшли з «Зробити відео» чи обкладинок — фото знову йдуть звичайним шляхом
+            self.armed.pop(chat, None)
         busy = self.busy(chat)
         t = ("📥 <b>Медіа</b>\n<blockquote expandable>ℹ️ Що вміє\n" + esc(self.summary) +
              "\n\nПосилання можна просто надіслати в чат — бот одразу завантажить відео (до 1080p) і надішле файл. "
@@ -1120,7 +1123,8 @@ class Plugin(CaptionUI, StudioUI, Base):
         if busy:
             t += "\n\n⏳ Зараз виконується ваше завдання."
         rows = [[("🔗 Завантажити за посиланням", self.cb("url"))], [("🧽 Метадані файлу: звіт і очищення", self.cb("clean"))],
-                [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))]]
+                [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))],
+                [("🎬 Зробити відео", self.cb("mkv")), ("🖼 Аватарки й обкладинки", self.cb("brand"))]]
         if busy:
             rows.insert(0, [("⏹ Зупинити завдання", self.cb("stop"))])
         if chat in self.jobs:
@@ -1242,6 +1246,12 @@ class Plugin(CaptionUI, StudioUI, Base):
         if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx", "cpi", "cpr", "cpa", "cps", "cpz",
                  "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv", "tel", "tea", "teo", "ee"):  # ✍️ написи й 📐 шаблони
             return await self.cap_route(chat, a, x, y, ":".join([y] + list(args[3:])).strip(":"))
+        if a == "mkv":
+            return await self.mkv_route(chat, x, y)
+        if a == "brand":
+            return await self.brand_route(chat, x, y)
+        if a == "cov":
+            return await self.cov_route(chat, x, y)
         if a == "url":
             self.ask(chat, "url")
             return None, ("🔗 <b>Надішліть посилання</b> на відео, допис, альбом, плейлист, ефір чи файл.", [[("✖️ Скасувати", "m:cancel")]])
@@ -1687,6 +1697,10 @@ class Plugin(CaptionUI, StudioUI, Base):
         return None, self.job_screen(chat)
 
     async def on_text(self, update, ctx, chat, key, data, text):
+        if key == "covtxt":  # 🖼 гасло обкладинки
+            self.cov_state(chat)["text"] = text.strip()[:120]
+            await self.cov_send(chat)
+            return "✏️ Гасло змінено", None
         if key == "fnd":
             return None, self.find_screen(chat, text)
         if key == "cpt":  # ✍️ текст напису
@@ -1837,6 +1851,10 @@ class Plugin(CaptionUI, StudioUI, Base):
         mode = self.armed.get(chat)
         if not mode:
             return False
+        if mode == "mkv":  # 🎬 збираємо фото й аудіо для відео — режим лишається, доки не зберемо
+            return await self.mkv_file(msg)
+        if mode == "covbg":  # 🖼 фон обкладинки
+            return await self.cov_file(msg)
         self.armed.pop(chat, None)
         if mode.startswith("cookie:"):
             site = mode.split(":", 1)[1]
