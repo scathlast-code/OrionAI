@@ -359,7 +359,7 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
         loop = asyncio.get_running_loop()
         self._tasks = [loop.create_task(self._worker()), loop.create_task(self._rss_loop()),
                        loop.create_task(self._lists_loop()), loop.create_task(self._mt_loop()), loop.create_task(self._tags_loop()), loop.create_task(self._sched_loop()), loop.create_task(self._pq_loop()), loop.create_task(self._ws_loop()), loop.create_task(self._mz_loop()), loop.create_task(self._obs_loop()), loop.create_task(self.cplan_watch()),
-                       loop.create_task(self._report_loop()), loop.create_task(self._gp_boot())]
+                       loop.create_task(self._report_loop()), loop.create_task(self._gp_boot()), loop.create_task(self.bg_interrupted())]
         await asyncio.gather(*self._tasks)
 
     def status_line(self):
@@ -1567,10 +1567,73 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
         return None, self.home(chat)
 
     # ================================================================ фонові дії
+    BG_NAMES = {  # що бот зараз робить — для прогресу й для «не встиг через перезапуск»
+        "_revise": "✍️ Переписую чернетку", "_refit": "📏 Підганяю довжину", "_check": "🔎 Перевіряю факти", "_make_digest": "🧾 Складаю зведення",
+        "make_from_collected": "🧾 Пишу зведення", "compose": "✍️ Пишу новину", "write_observance": "📅 Пишу допис до теми дня",
+        "xp_make": "🔁 Готую дописи для соцмереж", "cd_canva": "🎨 Готую картку", "cd_send": "🎨 Готую картку", "cd_files": "🎨 Готую файли",
+        "send_report": "📊 Складаю звіт", "video_job": "🎬 Обробляю відео", "interview_job": "🎙 Розшифровую інтерв'ю",
+    }
+    BG_PROGRESS = {"_revise", "_refit", "_check", "make_from_collected", "compose", "xp_make", "_make_digest",
+                   "send_report", "interview_job"}  # ті, що самі прогрес не показують
+
     def _bg(self, coro):
-        t = asyncio.get_running_loop().create_task(coro)
+        """Фонове завдання: 1) прогрес (що робить і скільки триває), 2) запис — щоб після перезапуску бот сказав, що не встиг, і запропонував повторити."""
+        name = getattr(coro, "__name__", "") or ""
+        try:
+            chat = (getattr(coro, "cr_frame", None) and coro.cr_frame.f_locals.get("chat")) or None
+        except Exception:  # noqa: BLE001
+            chat = None
+        title = self.BG_NAMES.get(name)
+        jid = f"{int(time.time() * 1000)}"
+        if title and chat:
+            jobs = self.store.get("bg_jobs") or {}
+            jobs[jid] = {"name": name, "title": title, "chat": int(chat), "t": time.time()}
+            self.store.set("bg_jobs", jobs)
+
+        async def run():
+            pg = None
+            if title and chat and name in self.BG_PROGRESS:
+                try:
+                    from .desk_ui import Progress
+                    pg = await Progress(self.host, int(chat), title).start("ШІ працює…")
+                except Exception:  # noqa: BLE001
+                    pg = None
+            ok = True
+            try:
+                await coro
+            except Exception:  # noqa: BLE001
+                ok = False
+                log.exception("фонове завдання %s", name)
+                if chat:
+                    await self.host.notify(int(chat), f"⚠️ {title or 'Завдання'} — не вдалося. Спробуйте ще раз; якщо повторюється — «🐞 Помилки й ідеї».")
+            finally:
+                if pg:
+                    try:
+                        await pg.done(("✅ " if ok else "⚠️ ") + (title or "Готово") + (" — готово, результат вище" if ok else " — збій"))
+                    except Exception:  # noqa: BLE001
+                        pass
+                if title and chat:
+                    jobs = self.store.get("bg_jobs") or {}
+                    jobs.pop(jid, None)
+                    self.store.set("bg_jobs", jobs)
+        t = asyncio.get_running_loop().create_task(run())
         self.__dict__.setdefault("_jobs", set()).add(t)
         t.add_done_callback(self._jobs.discard)
+
+    async def bg_interrupted(self):
+        """Після перезапуску: завдання, що не встигли, — людині сповіщення (нічого не губиться мовчки)."""
+        jobs = self.store.get("bg_jobs") or {}
+        if not jobs:
+            return
+        self.store.set("bg_jobs", {})
+        by = {}
+        for j in jobs.values():
+            if time.time() - j.get("t", 0) < 6 * 3600:
+                by.setdefault(j["chat"], []).append(j["title"])
+        for chat, titles in by.items():
+            await self.host.notify(chat, "⚠️ <b>Бот оновлювався, тому не завершив:</b>\n" + "\n".join(f"• {esc(t)}" for t in titles)
+                                   + "\n\nНатисніть ту саму кнопку ще раз — бот зробить це заново. Вибачте за незручність.",
+                                   [[("📰 Новинарня", self.cb())]])
 
     def _recheck_len(self, did):
         d = self.store.draft(did)
