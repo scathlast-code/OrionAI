@@ -7471,7 +7471,7 @@ async def premium_loop():
         await asyncio.sleep(60)
 
 
-PAY_DEFAULT = [{"name": "Railway (сервер бота)", "day": 0, "on": True}, {"name": "Canva", "day": 29, "on": True},
+PAY_DEFAULT = [{"name": "Railway (сервер бота)", "day": 5, "on": True},  # перший проєкт у Railway створено 05.11.2026 {"name": "Canva", "day": 29, "on": True},
                {"name": "Claude", "day": 4, "on": True}, {"name": "Telegram Premium", "day": 18, "on": True},
                {"name": "YouTube", "day": 6, "on": True}, {"name": "Київстар (основний)", "day": 18, "on": True}]  # day 0 — дата ще не вказана (власник, 30.11)
 
@@ -7481,7 +7481,11 @@ def pay_list():
         v = json.loads(kv_get("pay_reminders") or "null")
     except ValueError:
         v = None
-    return v if isinstance(v, list) else [dict(x) for x in PAY_DEFAULT]
+    v = v if isinstance(v, list) else [dict(x) for x in PAY_DEFAULT]
+    for x in v:
+        if x.get("name", "").startswith("Railway") and not x.get("day"):
+            x["day"] = 5  # дата першого підключення Railway — 5 число
+    return v
 
 
 def pay_save(v):
@@ -9785,6 +9789,7 @@ HUBS = {
     ]),
     "help": ("❓ Допомога", "Довідка, безпечна пісочниця й список того, що покращити.", [
         ("📖 Довідка: усі теми з прикладами", "help:main", 0, "open"),
+        ("🗺 Карта бота й стан функцій", "m:map", 0, "open"),
         ("🧪 Пісочниця", "m:sbx", 2, "all"),
         ("🐞 Помилки й ідеї", "m:imp", 2, "all"),
         ("📤 Запросити людину", "m:share", 2, "all"),
@@ -9794,6 +9799,76 @@ HUBS = {
 }
 HUB_BUILDING = contextvars.ContextVar("hub_building", default=False)
 HUB_LAST = {}  # chat -> частини останнього об'єднаного екрана (для застосунку: кожна згортається окремо)
+
+
+def feature_status(chat_id, data):
+    """Стан пункту для карти бота: 🟢 працює · 🔒 закрито вам · ⏸ модуль вимкнено."""
+    m_ = re.match(r"m:pl:(\w+)", data or "")
+    if m_ and PLUGINS.get(m_.group(1)) is None:
+        return "off"
+    if m_ and not PLUGINS.enabled(m_.group(1)):
+        return "off"
+    try:
+        if RL().perm(chat_id, data) == "deny":
+            return "deny"
+    except Exception:  # noqa: BLE001
+        pass
+    return "ok"
+
+
+def bot_map_png(chat_id):
+    """🗺 Карта бота картинкою: кожен розділ — картка з пунктами й кольоровою позначкою стану (без ШІ, Pillow)."""
+    from PIL import Image, ImageDraw, ImageFont
+    font_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins", "newsroom", "brand")
+    try:
+        fh, fi = ImageFont.truetype(os.path.join(font_p, "Lora-Bold.ttf"), 30), ImageFont.truetype(os.path.join(font_p, "Lora-Regular.ttf"), 24)
+        ft = ImageFont.truetype(os.path.join(font_p, "Lora-Bold.ttf"), 44)
+    except OSError:
+        fh = fi = ft = ImageFont.load_default()
+    clean = lambda t: re.sub(r"^[^\wА-Яа-яІіЇїЄєҐґ]+", "", t).strip()
+    hubs = [(clean(v[0]), [(clean(c[0]), feature_status(chat_id, c[1])) for c in v[2]]) for v in HUBS.values()]
+    cols, cw, pad, lh = 3, 520, 28, 36
+    col_h = [0] * cols
+    place = []
+    for title, items in hubs:
+        c = col_h.index(min(col_h))
+        h = 64 + len(items) * lh + 20
+        place.append((c, col_h[c], h, title, items))
+        col_h[c] += h + pad
+    W, H = cols * cw + (cols + 1) * pad, max(col_h) + 120
+    im = Image.new("RGB", (W, H), (244, 250, 245))
+    d = ImageDraw.Draw(im)
+    d.text((pad, 30), "OrionAI — карта бота", font=ft, fill=(30, 90, 60))
+    dot = {"ok": (60, 170, 90), "deny": (210, 70, 60), "off": (160, 160, 160)}
+    for c, y, h, title, items in place:
+        x = pad + c * (cw + pad)
+        y += 100
+        d.rounded_rectangle((x, y, x + cw, y + h), 18, fill=(255, 255, 255), outline=(170, 210, 185), width=2)
+        d.rounded_rectangle((x, y, x + cw, y + 56), 18, fill=(214, 236, 218))
+        d.text((x + 18, y + 12), title[:30], font=fh, fill=(30, 90, 60))
+        for k, (name, stt) in enumerate(items):
+            yy = y + 66 + k * lh
+            d.ellipse((x + 20, yy + 8, x + 36, yy + 24), fill=dot[stt])
+            d.text((x + 46, yy), name[:40], font=fi, fill=(40, 40, 40) if stt == "ok" else (130, 130, 130))
+    ly = H - 50
+    for k, (t, c_) in enumerate([("працює", "ok"), ("закрито вам", "deny"), ("модуль вимкнено", "off")]):
+        x = pad + k * 300
+        d.ellipse((x, ly + 6, x + 18, ly + 24), fill=dot[c_])
+        d.text((x + 28, ly), t, font=fi, fill=(60, 60, 60))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def scr_map(chat_id):
+    mark = {"ok": "🟢", "deny": "🔒", "off": "⏸"}
+    L = ["🗺 <b>Карта бота</b>", "Усі розділи й пункти зі станом: 🟢 працює · 🔒 закрито вам · ⏸ модуль вимкнено. Торкніться розділу — він відкриється.", ""]
+    rows = []
+    for hid, (title, _desc, items) in HUBS.items():
+        L.append(f"<b>{esc(title)}</b>")
+        L += [f"  {mark[feature_status(chat_id, c[1])]} {esc(c[0])}" for c in items]
+        rows.append((title[:28], f"m:hub:{hid}"))
+    return "\n".join(L)[:4000], [rows[i:i + 2] for i in range(0, len(rows), 2)] + [[HOME]]
 
 
 def uilayout_scope():
@@ -11736,6 +11811,13 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
         lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
         screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
+    elif a == "map":  # 🗺 карта бота: картинка + текст зі станом кожного пункту
+        try:
+            await ctx.bot.send_photo(chat_id, InputFile(io.BytesIO(bot_map_png(chat_id)), filename="orionai-map.png"),
+                                     caption="🗺 Карта бота — усі розділи й стан функцій")
+        except Exception:  # noqa: BLE001
+            log.exception("map")
+        screen = scr_map(chat_id)
     elif a == "pay" and chat_id not in ENV_OWNERS[:1]:
         toast, screen = "🔒 Це особисті нагадування власника", None
     elif a == "pay":
