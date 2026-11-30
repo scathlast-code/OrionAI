@@ -401,9 +401,9 @@ class ObservancesUI:
         y, m = sel.year, sel.month
         prev = (dt.date(y, m, 1) - dt.timedelta(days=1)).strftime("%Y%m")
         nxt = (dt.date(y, m, 28) + dt.timedelta(days=5)).strftime("%Y%m")
-        rows = [[("◀️ План: " + MONTHS[int(prev[4:]) - 1].lower(), self.cb("obcp", prev)),  # місяці — нагорі, щоб не ховались під «Показати ще»
-                 (f"📆 {MONTHS[m - 1]} {y} ▾", self.cb("obcm", y)),
-                 ("План: " + MONTHS[int(nxt[4:]) - 1].lower() + " ▶️", self.cb("obcp", nxt))],
+        rows = [[("◀️ " + MONTHS[int(prev[4:]) - 1][:3], self.cb("obcp", prev)),  # коротко — щоб нічого не ховалось за край
+                 (f"{MONTHS[m - 1][:3]} {y} ▾", self.cb("obcm", y)),
+                 (MONTHS[int(nxt[4:]) - 1][:3] + " ▶️", self.cb("obcp", nxt))],
                 [(w, "m:noop") for w in WD]]
         week = [(" ", "m:noop")] * dt.date(y, m, 1).weekday()
         summary = []
@@ -1781,7 +1781,7 @@ class ObservancesUI:
             rows.append(week + [(" ", "m:noop")] * (7 - len(week)))
         prev = (dt.date(y, m, 1) - dt.timedelta(days=1)).strftime("%Y%m")
         nxt = (dt.date(y, m, 28) + dt.timedelta(days=5)).strftime("%Y%m")
-        rows.append([("◀️ " + MONTHS[int(prev[4:]) - 1], self.cb("obc", prev)), (MONTHS[int(nxt[4:]) - 1] + " ▶️", self.cb("obc", nxt))])
+        rows.append([("⬅️ " + MONTHS[int(prev[4:]) - 1][:3], self.cb("obc", prev)), (MONTHS[int(nxt[4:]) - 1][:3] + " ➡️", self.cb("obc", nxt))])
         rows.append([("➕ Свій день", self.cb("oba")), ("« Теми дня", self.cb("obh"))])
         return (f"🗓 <b>{MONTHS[m - 1]} {y}</b>\n<b>Дні</b> (число₍скільки днів відзначається₎ · ꜝꜝ дуже важливий · ꜝ важливий · ˟ обраний):\n"
                 "<blockquote expandable>" + (" · ".join(summary) or "немає") + "</blockquote>\n"
