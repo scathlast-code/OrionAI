@@ -41,6 +41,8 @@ def icon(name):
     return "🔹"
 
 
+META_NETS = {"FACEBOOK", "INSTAGRAM"}
+
 HEAD_WORDS = ("тип", "мета", "показники", "ріст", "підписал", "відписал", "звіт")
 NUM = re.compile(r"[-−–+]?\s*\d[\d\s  .,]*")
 
@@ -127,7 +129,15 @@ def parse(lines):
         for r in n["rows"]:
             if not r["type"] and not r["goal"]:
                 r["type"] = "Підписники"
-    # одна мережа двічі = той самий звіт, але верхня частина застаріла (минулий місяць), нижня — поточна: лишаємо нижню
+    # Facebook і Instagram удруге — це окремі дані з Meta Business (власник): окремий блок «· Meta Business»
+    seen_meta = set()
+    for n in nets:
+        base = n["name"].translate(_LOOK)
+        if base in META_NETS:
+            if base in seen_meta:
+                n["name"] = base + " · META BUSINESS"
+            seen_meta.add(base)
+    # інша мережа двічі = той самий звіт, але верхня частина застаріла (минулий місяць), нижня — поточна: лишаємо нижню
     last = {}
     for n in nets:
         last[n["name"]] = n
@@ -608,6 +618,8 @@ def parse_top(rows, default_key):
             continue
         m = re.search(r"(\d{1,2})[./-](20\d\d)|(20\d\d)[./-](\d{1,2})", get("month"))
         key = (f"{m.group(2)}-{int(m.group(1)):02d}" if m and m.group(1) else f"{m.group(3)}-{int(m.group(4)):02d}") if m else default_key
+        if not get("title") and not get("url"):
+            continue  # незаповнений рядок шаблону
         item = {"title": get("title")[:120], "url": get("url"), "date": get("date")[:16]}
         for k in ("rank", "views", "likes", "comments", "shares", "saves"):
             v = num(get(k)) if get(k) else None
