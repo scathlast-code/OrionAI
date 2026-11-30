@@ -67,3 +67,10 @@ def test_team_rules_apply_to_members():
     R = roles.Roles(lambda k: store.get(k), lambda k, v: store.__setitem__(k, v), lambda: [1], lambda: {}, teams=lambda u: ["team0"])
     assert R.perm(5, "m:pl:red:l") == "deny" and R.perm(7, "m:pl:red:gr") == "full" and R.perm(1, "m:pl:red") == "full"
     assert not R.cmd_allowed(5, "utm") and R.cmd_allowed(5, "start")
+
+
+def test_air_stream_links():
+    from plugins.newsroom import social as S
+    assert S.parse("https://online.radio.ua:8000/live")[1].startswith("air:")
+    assert S.parse("radio:https://example.com/live.m3u8") == ("social", "air:https://example.com/live.m3u8")
+    assert S.parse("https://greenpost.ua/") is None
