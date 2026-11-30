@@ -255,9 +255,6 @@ def render(rep, label):
         return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
     for n in rep["nets"]:
         L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
-        if "reach" in rr and tot["reach"][1] and len(reach) > 1:  # своя шкала частки охоплення
-            v = rr["reach"]["end"] or 0
-            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
         for r in n["rows"]:
             name = r["type"] or r["goal"]
             goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
@@ -479,26 +476,31 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
         L += ["", "📶 <b>Частка охоплення</b>"]
         for v, nm in sorted(reach, reverse=True):
             L.append(f"<code>{bar(v, tot['reach'][1])}</code> {icon(nm)} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
-    # мережі: кожна — маленька табличка «було · стало · зміна», без повторів і без цитат
+    # мережі: табличка «було · стало · зміна» (🟢▲/🔴▼), під нею — шкали частки охоплення й залученості; без «</>» і без повторів
     L += ["", "🗂 <b>Мережі</b>"]
+    ers = [rr["eng"]["end"] / rr["reach"]["end"] * 100 for _n, rr in per if "reach" in rr and "eng" in rr and rr["reach"]["end"]]
+    er_max = max(ers) if ers else 0
     for n, rr in per:
         L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
-        if "reach" in rr and tot["reach"][1] and len(reach) > 1:  # своя шкала частки охоплення
-            v = rr["reach"]["end"] or 0
-            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
-        t = [f"{'':<10}{'було':>10}{'стало':>10}"]
-        chg = [" зміна"]
+        head = f"{'':<11}{'було':>10}{'стало':>10}"
+        lines = [f"<code>{esc(head)}</code>  зміна"]
         notes = []
         for r in n["rows"]:
-            nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:10]
-            t.append(f"{nm:<10}{exact(r['start']):>10}{exact(r['end']):>10}")  # точні цифри, без округлень
-            chg.append(" " + pct(r["start"], r["end"]))  # 🟢▲ / 🔴▼ — після таблиці, щоб емодзі не ламали вирівнювання
+            nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:11]
+            row = f"{nm:<11}{exact(r['start']):>10}{exact(r['end']):>10}"
+            lines.append(f"<code>{esc(row)}</code>  {pct(r['start'], r['end'])}")  # точні цифри; 🟢▲/🔴▼ — останньою колонкою
             if r.get("sub") is not None or r.get("unsub") is not None:
                 notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
+        if "reach" in rr and tot["reach"][1] and len(reach) > 1:
+            v = rr["reach"]["end"] or 0
+            lines.append(f"<code>{'Частка':<11}{bar(v, tot['reach'][1])}</code>  {round(v / tot['reach'][1] * 100)}% охоплення")
         if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
-            notes.insert(0, f"Залученість {rr['eng']['end'] / rr['reach']['end'] * 100:.1f}%".replace(".", ","))
-        # кожен рядок — окремий <code>: моноширинно й рівно, але без кнопки копіювання «</>», як у <pre>
-        L.append("\n".join(f"<code>{esc(x)}</code>{c}" for x, c in zip(t, chg)) + (("\n" + " · ".join(notes)) if notes else ""))
+            er = rr["eng"]["end"] / rr["reach"]["end"] * 100
+            lines.append(f"<code>{'Залученість':<11}{bar(er, er_max or er)}</code>  {er:.1f}%".replace(".", ","))
+        L.append("\n".join(lines) + (("\n" + " · ".join(notes)) if notes else ""))
+        tb = top_block((rep.get("top") or {}).get(n["name"]) or (rep.get("top") or {}).get(str(n["name"]).translate(_LOOK).upper()))
+        if tb:
+            L.append(tb)
         L.append("")
     extra = context_block(ctx) if extras else []
     if compact >= 3:
@@ -555,3 +557,78 @@ def extras_text(rep, label, ctx):
 def visible_len(html):
     import html as _h
     return len(_h.unescape(re.sub(r"<[^>]+>", "", html)))
+
+
+# ---------------------------------------------------------------- 🔝 найпопулярніші дописи (таблиця від Gemini)
+TOP_COLS = ["Місяць", "Соцмережа", "Місце", "Допис", "Посилання", "Дата", "Охоплення", "Реакції", "Коментарі", "Поширення", "Збереження"]
+_COL_KEYS = {"місяць": "month", "соцмережа": "net", "мережа": "net", "місце": "rank", "допис": "title", "назва": "title",
+             "посилання": "url", "лінк": "url", "дата": "date", "охоплення": "views", "перегляди": "views",
+             "реакції": "likes", "лайки": "likes", "коментарі": "comments", "поширення": "shares", "репости": "shares",
+             "збереження": "saves"}
+
+
+def _rows_from_text(text):
+    """Таблиця, вставлена текстом: з Google Таблиць (табуляції), CSV (кома чи крапка з комою) або markdown (|)."""
+    import csv
+    import io
+    lines = [ln for ln in (text or "").splitlines() if ln.strip() and not re.fullmatch(r"[\s|:\-+]+", ln)]
+    if not lines:
+        return []
+    if "|" in lines[0]:
+        return [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines]
+    sep = "\t" if "\t" in lines[0] else (";" if lines[0].count(";") > lines[0].count(",") else ",")
+    return [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=sep)]
+
+
+def rows_from_xlsx(data):
+    import io
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    ws = wb.worksheets[0]
+    return [["" if v is None else str(v) for v in r] for r in ws.iter_rows(values_only=True)]
+
+
+def parse_top(rows, default_key):
+    """[[клітинки]] з рядком заголовків -> {місяць «2026-11»: {МЕРЕЖА: [допис, …]}}."""
+    if not rows:
+        return {}
+    head = [str(h).strip().lower() for h in rows[0]]
+    idx = {}
+    for i, h in enumerate(head):
+        for word, key in _COL_KEYS.items():
+            if h.startswith(word) and key not in idx:
+                idx[key] = i
+    if "net" not in idx or ("title" not in idx and "url" not in idx):
+        return {}
+    out = {}
+    for r in rows[1:]:
+        get = lambda k: (str(r[idx[k]]).strip() if k in idx and idx[k] < len(r) and r[idx[k]] is not None else "")
+        net = get("net").translate(_LOOK).upper()
+        if not net:
+            continue
+        m = re.search(r"(\d{1,2})[./-](20\d\d)|(20\d\d)[./-](\d{1,2})", get("month"))
+        key = (f"{m.group(2)}-{int(m.group(1)):02d}" if m and m.group(1) else f"{m.group(3)}-{int(m.group(4)):02d}") if m else default_key
+        item = {"title": get("title")[:120], "url": get("url"), "date": get("date")[:16]}
+        for k in ("rank", "views", "likes", "comments", "shares", "saves"):
+            v = num(get(k)) if get(k) else None
+            if v is not None:
+                item[k] = v
+        out.setdefault(key, {}).setdefault(net, []).append(item)
+    for nets in out.values():
+        for net, items in nets.items():
+            items.sort(key=lambda x: (x.get("rank") or 999, -(x.get("views") or 0)))
+            nets[net] = items[:10]
+    return out
+
+
+def top_block(items):
+    """🔝 Згорнутий список найпопулярніших дописів мережі (5–10)."""
+    if not items:
+        return ""
+    L = []
+    for k, it in enumerate(items[:10], 1):
+        title = esc(it.get("title") or "допис")
+        t = f'<a href="{esc(it["url"])}">{title}</a>' if it.get("url", "").startswith("http") else title
+        stats = [f"{e} {exact(it[k_])}" for k_, e in (("views", "👁"), ("likes", "❤️"), ("comments", "💬"), ("shares", "🔁"), ("saves", "🔖")) if it.get(k_) is not None]
+        L.append(f"{k}. {t}" + (f" · {esc(it['date'])}" if it.get("date") else "") + ("\n    " + " · ".join(stats) if stats else ""))
+    return "🔝 <b>Найпопулярніші дописи</b>\n<blockquote expandable>" + "\n".join(L) + "</blockquote>"

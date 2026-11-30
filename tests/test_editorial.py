@@ -193,3 +193,17 @@ def test_pptx_set_paragraphs_roundtrip():
     lines2 = [x for sl in Plugin.parse_pptx(new) for x in sl]
     assert lines2[5] == "250 000" and lines2[6] == "➖ 24 994 (9%)" and lines2[4] == "274 994"
     assert '<a:rPr b="1"/>' in zipfile.ZipFile(io.BytesIO(new)).read("ppt/slides/slide1.xml").decode()
+
+
+def test_top_posts_table_into_report(tmp_path):
+    import json
+    import time
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    p = Plugin(H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True))
+    p.report_file().write_text(json.dumps({"slides": [["Звіт по SMM за листопад 2026", "FACEBOOK", "Охоплення", "Впізнаваність", "274 000", "261 300", "➖ 12 700 (5%)"]], "t": time.time()}))
+    txt = "Соцмережа\tМісце\tДопис\tПосилання\tОхоплення\nFacebook\t2\tДругий\thttps://fb.com/2\t100\nFacebook\t1\tПерший\thttps://fb.com/1\t500"
+    toast, (text, rows) = p.top_save(1, __import__("plugins.editorial.smmreport", fromlist=["x"])._rows_from_text(txt), "2026-11")
+    assert "2" in toast and "Найпопулярніші" in text and text.index("Перший") < text.index("Другий")
+    t2, _ = p.report_screen(1)
+    assert "Перший" in t2  # не губиться після повторного читання звіту

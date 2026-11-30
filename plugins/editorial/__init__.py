@@ -74,6 +74,12 @@ def parse_day(t, today):
 from .greet import GreetUI
 
 
+TOP_HELP = ("🔝 <b>Найпопулярніші дописи для звіту</b>\n\nНадішліть таблицю — текстом (скопіюйте з Google Таблиць чи з відповіді Gemini) "
+            "або файлом .xlsx / .csv. Перший рядок — заголовки:\n<code>Місяць | Соцмережа | Місце | Допис | Посилання | Дата | Охоплення | "
+            "Реакції | Коментарі | Поширення | Збереження</code>\nОбов'язкові: «Соцмережа» і «Допис» або «Посилання». Місяць — ММ.РРРР "
+            "(порожньо — місяць цього звіту). По 5–10 дописів на мережу. Бот лише розставить готове під кожну мережу.")
+
+
 class Plugin(GreetUI, Base):
     id = "red"
     icon = "🗞"
@@ -920,7 +926,7 @@ class Plugin(GreetUI, Base):
         h = self.report_hist()
         changed = False
         if rep["nets"] and (h.get(key) or {}).get("nets") != rep["nets"]:
-            h[key] = {"title": rep["title"], "nets": rep["nets"], "t": d.get("t")}
+            h[key] = dict(h.get(key) or {}, title=rep["title"], nets=rep["nets"], t=d.get("t"))  # 🔝 топ-дописи місяця зберігаються
             changed = True
         if rep.get("older"):  # застаріла верхня частина звіту — це минулий місяць: доповнюємо його історію
             y, m = map(int, key.split("-"))
@@ -977,6 +983,8 @@ class Plugin(GreetUI, Base):
             ys = sorted({k[:4] for k in months}, reverse=True)[:2]
             rows.append([(f"📅 {q.split('-Q')[1]} кв. {q[2:4]}", self.cb("rep", "q", q)) for q in qs] + [(f"🗓 {y}", self.cb("rep", "y", y)) for y in ys])
         rows.append([("🧠 Висновки ШІ", self.cb("rep", "ai", f"{mode or 'm'}~{key or cur_key or ''}")), ("🔄 Оновити звіт", self.cb("repr"))])
+        if chat in list(self.host.admins()) and (cur or h):
+            rows.append([("📥 Найпопулярніші дописи (таблиця)", self.cb("rep", "top", key or cur_key or ""))])
         if chat in list(self.host.admins()) and cur:
             auto = self.rep_auto()
             rows.append([("✏️ Правити звіт", self.cb("rep", "e")), (("🤖 Самозаповнення: увімк" if auto else "🤖 Самозаповнення: вимк"), self.cb("rep", "auto"))])
@@ -1051,6 +1059,44 @@ class Plugin(GreetUI, Base):
             return None
         await self.rep_write(ch)
         return f"🤖 У звіт записано підписників телеграм-каналу: {S.fmt(row['end'])} → {S.fmt(cnt)}."
+
+    def top_save(self, chat, rows, key):
+        """🔝 Таблиця найпопулярніших дописів (з Gemini) → історія звіту за місяцями."""
+        from plugins.editorial import smmreport as S
+        getattr(self, "_wait_top", {}).pop(chat, None)
+        default = key or self.report_current()[0] or dt.date.today().strftime("%Y-%m")
+        got = S.parse_top(rows, default)
+        if not got:
+            self.ask(chat, "reptop", key)
+            return ("⚠️ Не розпізнав таблицю: потрібен рядок заголовків із колонками «Соцмережа» й «Допис» або «Посилання». "
+                    "Надішліть ще раз (текстом або файлом .xlsx/.csv)."), None
+        h = self.report_hist()
+        n = 0
+        for k, nets in got.items():
+            e = h.setdefault(k, {"title": "Звіт по SMM", "nets": [], "t": time.time()})
+            e.setdefault("top", {}).update(nets)
+            n += sum(len(v) for v in nets.values())
+        self.report_hist(h)
+        k0 = sorted(got)[-1]
+        return f"🔝 Додано дописів: {n} · {', '.join(S.key_label(k) for k in sorted(got))}", self.report_screen(chat, "m", k0)
+
+    async def on_file(self, update, ctx):
+        """📥 Таблиця найпопулярніших дописів файлом (.xlsx, .csv, .tsv, .txt) — лише коли бот на неї чекає."""
+        m = update.effective_message
+        chat = update.effective_chat.id
+        wait = getattr(self, "_wait_top", {})
+        doc = getattr(m, "document", None)
+        if chat not in wait or not doc or not re.search(r"\.(xlsx|csv|tsv|txt)$", (doc.file_name or "").lower()):
+            return False
+        from plugins.editorial import smmreport as S
+        data = bytes(await (await doc.get_file()).download_as_bytearray())
+        rows = S.rows_from_xlsx(data) if doc.file_name.lower().endswith(".xlsx") else S._rows_from_text(data.decode("utf-8-sig", "ignore"))
+        toast, screen = self.top_save(chat, rows, wait.get(chat))
+        (getattr(self.host, "cancel_input", None) or (lambda c: None))(chat)
+        text, rows_ = screen if screen else (toast, [])
+        await m.reply_text((toast + "\n\n" + text) if screen else toast, parse_mode="HTML", disable_web_page_preview=True,
+                           reply_markup=self.host.extra["kb"](rows_) if rows_ else None)
+        return True
 
     async def report_ai(self, chat, mk):
         """🧠 Короткі висновки й поради ШІ (безкоштовні моделі) до звіту."""
@@ -1333,6 +1379,13 @@ class Plugin(GreetUI, Base):
                     return None, (f"⚠️ Не вдалося записати у файл: {esc(str(exc)[:200])}\n\nПоділіться файлом звіту з адресою "
                                   f"<code>{esc(G.email() or 'сервісного акаунта')}</code> як «Редактор».", [[("« Звіт", self.cb("rep"))]])
                 return "✅ Записано в презентацію", self.report_screen(chat)
+        if a == "rep" and x == "top":
+            if chat not in list(self.host.admins()):
+                return "🔒 Лише власник і співвласники", self.report_screen(chat)
+            self._wait_top = getattr(self, "_wait_top", {})
+            self._wait_top[chat] = y or ""
+            self.ask(chat, "reptop", y or "")
+            return None, (TOP_HELP, [[("« Звіт", self.cb("rep", "m", y) if y else self.cb("rep"))]])
         if a == "rep" and x == "x" and y:
             from plugins.editorial import smmreport as S
             h = self.report_hist()
@@ -1355,6 +1408,9 @@ class Plugin(GreetUI, Base):
 
     async def on_text(self, update, ctx, chat, key, data, text):
         t = text.strip()
+        if key == "reptop":
+            from plugins.editorial import smmreport as S
+            return self.top_save(chat, S._rows_from_text(t), data)
         if key == "repv":
             from plugins.editorial import smmreport as S
             i, j, f = str(data).split(".")
