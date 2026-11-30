@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import re
 import time
 from contextlib import closing
 
@@ -35,6 +36,11 @@ WHO = {"all": "пишуть усі", "members": "лише учасники бо�
 
 
 BOT_NAME = lambda: ""  # noqa: E731 — @ім'я бота; бот підставляє його після запуску
+
+
+def no_cards(text):
+    """Номери банківських карток не зберігаємо (єдине, що власник заборонив зберігати)."""
+    return re.sub(r"\b(?:\d[ -]?){13,19}\b", "[номер картки приховано]", text or "")
 
 
 def thread_link(uid):
@@ -236,7 +242,7 @@ class Plugin(Base):
         with closing(self.db()) as con, con:
             con.execute("INSERT INTO people(user,name,username,first,last,count,unread) VALUES(?,?,?,?,?,1,1) "
                         "ON CONFLICT(user) DO UPDATE SET name=excluded.name, last=excluded.last, count=count+1, unread=unread+1",
-                        (uid, name if uid < 0 or self.host.is_allowed(uid) else "", "", now, now))
+                        (uid, name, "", now, now))  # зберігаємо все (рішення власника), крім номерів карток
         link = (f"https://t.me/{c.username}/{m.message_id}" if c.username
                 else f"https://t.me/c/{str(c.id).removeprefix('-100')}/{m.message_id}")
         uname = (u.username if u else getattr(sender, "username", "")) or ""
@@ -258,7 +264,7 @@ class Plugin(Base):
                                                     disable_notification=self.get("silent") == "1")
                 with closing(self.db()) as con, con:
                     con.execute("INSERT INTO msgs(user,at,dir,kind,text,src_msg,owner_chat,owner_msg,src_chat) VALUES(?,?,?,?,?,?,?,?,?)",
-                                (uid, now, "in", kind_of(m), (m.text or m.caption or "")[:4000] if self.host.is_allowed(uid) else "",
+                                (uid, now, "in", kind_of(m), no_cards(m.text or m.caption or "")[:4000],
                                  m.message_id, owner, copied.message_id, c.id))
             except Exception:  # noqa: BLE001
                 log.exception("inbox: chat deliver failed")
@@ -339,6 +345,44 @@ class Plugin(Base):
                     con.execute("UPDATE people SET name='', username='', note='' WHERE user=?", (uid,))
                     con.execute("UPDATE msgs SET text='' WHERE user=?", (uid,))
 
+    async def check_channels(self, bot):
+        """🔎 Чому немає коментарів: де бот є, де немає, і що зробити. Bot API не дає читати старі повідомлення — лише нові."""
+        names = ["@greenpostua"] + [f"@{c['username']}" if c["username"] else c["chat"] for c in self.chats() if c["type"] == "channel"]
+        L = ["🔎 <b>Перевірка каналів і коментарів</b>", ""]
+        me = await bot.get_me()
+        for ch in list(dict.fromkeys(names))[:6]:
+            try:
+                full = await bot.get_chat(ch)
+            except Exception as exc:  # noqa: BLE001
+                L.append(f"📣 {esc(str(ch))}: не вдалося відкрити ({esc(type(exc).__name__)}) — бота немає в каналі?")
+                continue
+            try:
+                st = (await bot.get_chat_member(full.id, me.id)).status
+            except Exception:  # noqa: BLE001
+                st = "немає"
+            L.append(f"📣 <b>{esc(full.title or str(ch))}</b> — бот: {'✅ адміністратор' if st in ('administrator', 'creator') else '⚠️ ' + st}")
+            gid = getattr(full, "linked_chat_id", None)
+            if not gid:
+                L.append("   💬 Група обговорення (коментарі): не підключена до каналу — коментарів у Telegram немає або вони вимкнені.")
+                continue
+            try:
+                g = await bot.get_chat(gid)
+                gst = (await bot.get_chat_member(gid, me.id)).status
+            except Exception:  # noqa: BLE001
+                g, gst = None, "немає"
+            title = g.title if g else str(gid)
+            if gst in ("member", "administrator", "creator"):
+                with closing(self.db()) as con, con:  # коментарі цієї групи — одразу у скриньку
+                    con.execute("INSERT INTO chats(chat,title,type,username,seen,comments) VALUES(?,?,?,?,?,1) ON CONFLICT(chat) DO UPDATE SET "
+                                "comments=1, title=excluded.title", (gid, title, "supergroup", getattr(g, "username", "") or "", time.time()))
+                L.append(f"   💬 «{esc(title)}» — бот там ({gst}) ✅ коментарі надходять у скриньку від цієї миті.")
+            else:
+                L.append(f"   💬 «{esc(title)}» — <b>бота там немає</b>, тому коментарі не доходять. Додайте бота в цю групу "
+                         "(адміністратором, щоб бачив усі повідомлення).")
+        L += ["", "ℹ️ Telegram не дає ботам читати старі повідомлення й коментарі — лише ті, що з'являться після підключення. "
+              "Повідомлення, які люди надсилають каналу в «Повідомлення каналу», Telegram боту поки не передає."]
+        return "\n".join(L)[:4000], [[("🔄 Перевірити ще раз", self.cb("chk"))], [("« Канали й коментарі", self.cb("chs"))]]
+
     def chats_screen(self):
         cs = self.chats()
         lines = ["📣 <b>Канали й коментарі</b>",
@@ -357,6 +401,7 @@ class Plugin(Base):
                         + ([("🛡 Модерація", self.cb("mod", c["chat"]))] if not ch else []))
         if not cs:
             lines.append("Поки бот не бачив жодного каналу чи групи.")
+        rows.append([("🔎 Чому немає коментарів? Перевірити", self.cb("chk"))])
         rows.append([("« Налаштування скриньки", self.cb("set"))])
         return "\n".join(lines), rows
 
@@ -448,6 +493,7 @@ class Plugin(Base):
             rows.append([(f"{mark}{nm[:26]} · {p['count']}", self.cb("t", p["user"]))])
         if not ps:
             lines.append("\nПоки ніхто не писав. Поділіться посиланням на бота — t.me/ваш_бот.")
+        rows.append([("📣 Канали й коментарі", self.cb("chs")), ("🔎 Перевірити", self.cb("chk"))])
         rows.append([("👥 Учасники та їхні розмови з ШІ", "m:acc")])
         rows.append([("⚙️ Налаштування скриньки", self.cb("set")), ("🚫 Заблоковані", self.cb("bl"))])
         return "\n".join(lines), rows
@@ -558,6 +604,8 @@ class Plugin(Base):
             return None, self.settings()
         if a == "chs":
             return None, self.chats_screen()
+        if a == "chk":
+            return None, await self.check_channels(ctx.bot)
         if a == "cht" and x and y:
             with closing(self.db()) as con, con:
                 con.execute(f"UPDATE chats SET {'posts' if y == 'posts' else 'comments'}=?, asked=1 WHERE chat=?",
