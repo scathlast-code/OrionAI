@@ -289,8 +289,14 @@ class DeskUI:
                 angle_note = "Кути: " + "; ".join(short(a.get("title"), 60) for a in angles[:5])
             cands = await self.web_candidates(queries, hours)
             if not cands:
-                return await pg.done(f"🔎 {esc(title)}: нічого свіжого не знайшов (або все відсіяли блокування й антиспам)",
-                                     [[("🚫 Блокування", self.cb("Bk")), ("🔎 Знайти й написати", self.cb("D"))]])
+                when = f"{hours // 24} дн." if hours >= 48 else f"{hours} год"
+                return await pg.done(
+                    f"🔎 {esc(title)}: нічого не знайшов.\n\n<b>Де шукав:</b> пошук новин в інтернеті (Google News і пошуковик) + блокування й антиспам редакції."
+                    f"\n<b>Що шукав:</b> " + "; ".join(f"«{esc(q_[:80])}»" for q_ in queries[:4]) +
+                    f"\n<b>За який час:</b> останні {when}.\n<b>Чому порожньо:</b> або за цей час нових матеріалів немає, "
+                    "або все знайдене відсіяли блокування й антиспам, або пошук тимчасово не відповів.\n"
+                    "<b>Що можна:</b> розширити період (режим «🗓 Вічнозелене»), перевірити 🚫 блокування, пошукати в 🗄 знайденому за рік.",
+                    [[("🚫 Блокування", self.cb("Bk")), ("🗄 Знайдене за рік", self.cb("fs"))], [("🔎 Знайти й написати", self.cb("D"))]])
             await pg.set(f"⭐ Крок 2 з 3: оцінюю знайдене ({len(cands)})…")
             scored = await self.score(cands)
             run = f"{key}-{int(time.time())}"

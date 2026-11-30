@@ -109,7 +109,14 @@ class Plugin(Base):
         with closing(self.db()) as con:
             names.update(r[0] for r in con.execute("SELECT name FROM people"))
             gone = {r[0] for r in con.execute("SELECT name FROM people WHERE src IN ('removed', 'archived')")}
-        return sorted(n for n in names if n and n not in gone)
+        gone_u = {g.upper() for g in gone}
+        out = {}
+        for n in names:  # «Лариса» і «ЛАРИСА» — одна людина
+            if n and n.upper() not in gone_u:
+                k = n.strip().upper()
+                if k not in out or n.isupper():
+                    out[k] = n.strip()
+        return sorted(out.values())
 
     def people_off(self, src):
         """🗄 архів (уже не працюють) або 🗑 видалені (додані помилково)."""
@@ -640,6 +647,16 @@ class Plugin(Base):
 
     def add_account(self, name, uid=None, username=""):
         with closing(self.db()) as con, con:
+            if username and uid is None:  # нік без ID до людини, в якої вже є акаунт без ніка — доповнюємо, а не дублюємо
+                r = con.execute("SELECT id FROM accounts WHERE name=? AND (username='' OR username IS NULL) ORDER BY id LIMIT 1", (name,)).fetchone()
+                if r:
+                    con.execute("UPDATE accounts SET username=? WHERE id=?", (username, r[0]))
+                    return True
+            if uid is not None and username:
+                r = con.execute("SELECT id FROM accounts WHERE name=? AND uid=? AND (username='' OR username IS NULL)", (name, uid)).fetchone()
+                if r:
+                    con.execute("UPDATE accounts SET username=? WHERE id=?", (username, r[0]))
+                    return True
             if uid is not None and con.execute("SELECT 1 FROM accounts WHERE name=? AND uid=?", (name, uid)).fetchone():
                 return False
             if username and con.execute("SELECT 1 FROM accounts WHERE name=? AND lower(username)=lower(?)", (name, username)).fetchone():
