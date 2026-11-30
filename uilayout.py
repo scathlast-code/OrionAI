@@ -429,6 +429,9 @@ class Layout:
         if data and not data.startswith("m:nav"):
             key = (chat, SCOPE.get())
             self._shown[key] = data
+            chk = getattr(self, "view_check", None)
+            if chk and not chk(data):
+                return  # дія (перемикач, «увімкнути», вибір) — не екран: у «Назад/Вперед» не потрапляє, інакше повтор її вимкнув би
             sub = self._sub.setdefault(key, [])
             if data == self.current(chat):
                 sub.clear()  # знову на розділі з історії
@@ -531,7 +534,8 @@ class Layout:
         del stack[pos + 1 :]
         key = (chat, SCOPE.get())
         cur = self._shown.get(key)
-        if cur and pos >= 0 and cur not in (stack[pos], data, self.home_data) and not cur.startswith("m:nav"):
+        chk = getattr(self, "view_check", None)
+        if cur and pos >= 0 and cur not in (stack[pos], data, self.home_data) and not cur.startswith("m:nav") and (not chk or chk(cur)):
             stack.append(cur)  # підекран, з якого відкрили цей розділ, — теж в історію: «Назад» поверне саме на нього
         self._sub.pop(key, None)
         stack.append(data)

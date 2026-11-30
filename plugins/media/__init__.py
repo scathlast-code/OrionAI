@@ -1324,7 +1324,7 @@ class Plugin(CaptionUI, StudioUI, Base):
             (self.dir / "failed.json").write_text(json.dumps(data, ensure_ascii=False), "utf-8")
             return "🗑 Очищено", self.bad_screen(chat)
         if a == "pend":
-            return None, self.pend_screen(chat)
+            return None, self.pend_screen(chat, int(x) if x and x.isdigit() else 0)
         if a == "pgo":
             lst = self.pend_list(chat)
             if not lst:
@@ -1335,6 +1335,25 @@ class Plugin(CaptionUI, StudioUI, Base):
                 return self.start_quick(chat, lst[0]["url"], lst[0].get("instr")) or "🔎 Шукаю…", None
             tok = self.group_offer_pairs(chat, [(e["url"], e.get("instr"), "") for e in lst])
             return None, self.group_screen(chat, tok)
+        if a == "pone" and x.isdigit():  # ⬇️ одне посилання зі збережених — за номером
+            lst = self.pend_list(chat)
+            if not 0 < int(x) <= len(lst):
+                return "Немає такого номера", self.pend_screen(chat)
+            if self.busy(chat):
+                return "⏳ Ще завантажую — запропоную, щойно закінчу", None
+            e = lst[int(x) - 1]
+            return self.start_quick(chat, e["url"], e.get("instr")) or "🔎 Шукаю…", None
+        if a == "plater":  # 📌 не качати зараз — у список збережених
+            job = self.jobs.get(chat)
+            job = job if job and str(job.token) == str(x) else None
+            url = getattr(job, "url", "") if job else ""
+            if not url:
+                return "Посилання не знайдено", None
+            lst = [e for e in self.pend_list(chat) if R.norm_url(e["url"]) != R.norm_url(url)]
+            title = (job.items[0].title if getattr(job, "items", None) else "")[:120]
+            lst.append({"url": url, "instr": None, "ts": int(time.time()), "title": title})
+            self._pend_save(chat, lst[-self.PEND_MAX:])
+            return f"📌 У списку: {len(lst)} з {self.PEND_MAX}", self.pend_screen(chat, (len(lst) - 1) // 15)
         if a == "pdel" and x.isdigit():
             lst = self.pend_list(chat)
             if 0 < int(x) <= len(lst):
@@ -1906,7 +1925,7 @@ class Plugin(CaptionUI, StudioUI, Base):
         self.tasks[chat] = task
 
     # ---------------------------------------------------------------- 📌 посилання, надіслані під час іншого завантаження
-    PEND_MAX = 50
+    PEND_MAX = 200
 
     def _pend(self):
         try:
@@ -1938,7 +1957,7 @@ class Plugin(CaptionUI, StudioUI, Base):
         self.pend_seen.pop(chat, None)
 
     def pend_add(self, chat, pairs):
-        """Зберегти посилання (до 50; понад ліміт — найдавніші видаляються). -> текст для людини."""
+        """Зберегти посилання (до 200; понад ліміт — найдавніші видаляються). -> текст для людини."""
         lst = self.pend_list(chat)
         have = {e["url"] for e in lst}
         added = 0
@@ -1976,20 +1995,31 @@ class Plugin(CaptionUI, StudioUI, Base):
         if any(e["url"] == url for e in lst):
             self._pend_save(chat, [e for e in lst if e["url"] != url])
 
-    def pend_screen(self, chat):
+    def pend_screen(self, chat, page=0):
+        """📌 Збережені посилання: пронумеровані, з перевʼю (сайт, автор/назва, коли), сторінками по 15; качати одне, кілька чи всі."""
         lst = self.pend_list(chat)
         if not lst:
             return "📌 <b>Збережені посилання</b>\n\nПорожньо — усе завантажено.", [[("« Медіа", self.cb())]]
-        lines = [f"📌 <b>Збережені посилання · {len(lst)} з {self.PEND_MAX}</b>",
-                 "Надіслані, поки бот завантажував інше, а також ті, що не почались через збій мережі чи бота або зупинку (⚠️ причина). "
-                 "Лишаються в пам'яті, доки не завантажите (бот нагадуватиме) або не приберете 🗑. "
-                 f"Понад {self.PEND_MAX} — найдавніші видаляються.", ""]
-        for i, e in enumerate(lst, 1):
-            lines.append(f"{i}. {R.icon(M.site_name(e['url']))} <code>{esc(e['url'][:70])}</code> · {esc(R.ts_text(e['ts'])[:16])}"
+        per = 15
+        pages = (len(lst) - 1) // per + 1
+        page = max(0, min(int(page or 0), pages - 1))
+        lines = [f"📌 <b>Збережені посилання · {len(lst)} з {self.PEND_MAX}</b>" + (f" · стор. {page + 1}/{pages}" if pages > 1 else ""),
+                 "Надіслані «на потім», під час іншого завантаження або ті, що не почались через збій (⚠️ причина). "
+                 "Лишаються, доки не завантажите чи не приберете. Натисніть номер — завантажити саме його.", "<blockquote expandable>"]
+        for i, e in enumerate(lst[page * per:(page + 1) * per], page * per + 1):
+            t = e.get("title") or re.sub(r"^https?://(www\.)?", "", e["url"])[:70]
+            lines.append(f"<b>{i}.</b> {R.icon(M.site_name(e['url']))} {esc(M.site_name(e['url']))} · {esc(str(t)[:70])}\n"
+                         f"    <code>{esc(e['url'][:90])}</code> · {esc(R.ts_text(e['ts'])[:16])}"
                          + (f"\n    ⚠️ {esc(e['why'])}" if e.get("why") else ""))
-        rows = [[(f"⬇️ Завантажити" + (f" усі · {len(lst)} (груповим)" if len(lst) > 1 else ""), self.cb("pgo"))]]
-        dels = [(f"🗑 {i}", self.cb("pdel", i)) for i in range(1, min(len(lst), 20) + 1)]
+        lines.append("</blockquote>")
+        rows = [[(f"⬇️ Завантажити" + (f" усі · {len(lst)}" if len(lst) > 1 else ""), self.cb("pgo"))]]
+        nums = [(f"⬇️{i}", self.cb("pone", i)) for i in range(page * per + 1, min(len(lst), (page + 1) * per) + 1)]
+        rows += [nums[k:k + 5] for k in range(0, len(nums), 5)]
+        dels = [(f"🗑{i}", self.cb("pdel", i)) for i in range(page * per + 1, min(len(lst), (page + 1) * per) + 1)]
         rows += [dels[k:k + 5] for k in range(0, len(dels), 5)]
+        nav = ([("◀️", self.cb("pend", page - 1))] if page else []) + ([("▶️", self.cb("pend", page + 1))] if page + 1 < pages else [])
+        if nav:
+            rows.append(nav)
         rows += [[("🗑 Очистити все", self.cb("pclr"))], [("« Медіа", self.cb())]]
         return "\n".join(lines)[:4000], rows
 
@@ -2999,6 +3029,7 @@ class Plugin(CaptionUI, StudioUI, Base):
             rows.append([("🔢 Окремо для кожного файлу" + (f" · налаштовано {n_per}" if n_per else ""), self.cb("pil", tok))])
         lines += ["", "<i>☑️ — додати до завантаження. «🎵 Музика окремо» — доріжка саме з цього допису; "
                   "«🎶 Повна пісня» — повна версія з YouTube/SoundCloud.</i>", self.limits_line()]
+        rows.append([("📌 Пізніше — у список", self.cb("plater", tok))])
         rows.append([("« Медіа", self.cb()), ("🏠 Додому", "m:home")])
         return "\n".join(lines)[:4000], rows
 
