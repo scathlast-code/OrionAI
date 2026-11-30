@@ -36,7 +36,7 @@ from .common import JobError, TELEGRAM_IN, TELEGRAM_OUT, run, safe_name
 from .metadata import REPORT_ONLY, clean, report, suffix
 from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
-from .maker import MakerUI, MontageUI, TranscribeUI
+from .maker import DubUI, MakerUI, MontageUI, TranscribeUI
 from .captions_ui import CaptionUI
 
 log = logging.getLogger("orion.plugins.media")
@@ -131,7 +131,7 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
-class Plugin(TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
+class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1702,6 +1702,8 @@ class Plugin(TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     async def on_text(self, update, ctx, chat, key, data, text):
         if key == "mtcut":  # ✂️ фрагмент
             return self.mt_cut_text(chat, text)
+        if key == "mtocr":  # 🔤 кадр для тексту
+            return self.mt_ocr_text(chat, data, text)
         if key == "mttxt":  # 📝 текст зі звуку
             return self.mt_txt_text(chat, text)
         if key == "covtxt":  # 🖼 гасло обкладинки

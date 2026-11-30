@@ -434,6 +434,9 @@ class MontageUI:
         if v or a:
             rows.append([("✂️ Вирізати фрагмент", self.cb("mt", "cut")), ("🔊 Звук окремо (MP3)", self.cb("mt", "mp3"))])
             rows.append([("📝 Текст зі звуку (слова, пісні, таймкоди)", self.cb("mt", "txt"))])
+            rows.append([("🗣 Озвучка іншою мовою", self.cb("mt", "dub"))])
+        if v or p:
+            rows.append([("🔤 Текст із фото чи кадру", self.cb("mt", "ocr"))])
         if len(v) >= 2 or len(a) >= 2:
             rows.append([("🔗 Зшити по черзі", self.cb("mt", "join"))])
         if v and a:
@@ -546,6 +549,8 @@ class MontageUI:
         await self.mt_send(chat, out, "audio", f"🔊 Звук із «{f['name']}»")
 
     async def mt_route(self, chat, x, y):
+        if x in ("dub", "dl", "dgo", "ocr"):
+            return await self.dub_route(chat, x, y)
         s = self.mt_state(chat)
         media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
         if x == "clr":
@@ -662,3 +667,136 @@ class TranscribeUI:
             return "Напишіть «весь», номер файлу або «номер від–до»", None
         self.mt_run(chat, self.mt_transcribe(chat, idx, a, b), "Текст зі звуку")
         return "📝 Розпізнаю…", self.mt_screen(chat, "📝 Текст прийде окремими повідомленнями: з таймкодами, файлом і субтитрами .srt.")
+
+
+# ---------------------------------------------------------------- 🗣 озвучка іншою мовою · 🔤 текст із кадру
+DUB_LANGS = {"uk": ("🇺🇦 Українська", "uk-UA-PolinaNeural"), "en": ("🇬🇧 Англійська", "en-US-JennyNeural"),
+             "pl": ("🇵🇱 Польська", "pl-PL-ZofiaNeural"), "de": ("🇩🇪 Німецька", "de-DE-KatjaNeural"),
+             "fr": ("🇫🇷 Французька", "fr-FR-DeniseNeural"), "es": ("🇪🇸 Іспанська", "es-ES-ElviraNeural")}
+LANG_NAMES = {"uk": "українську", "en": "англійську", "pl": "польську", "de": "німецьку", "fr": "французьку", "es": "іспанську"}
+
+
+async def _edge_mp3(text, voice):
+    import edge_tts
+    buf = bytearray()
+    async for ch in edge_tts.Communicate(text, voice).stream():
+        if ch["type"] == "audio":
+            buf += ch["data"]
+    return bytes(buf)
+
+
+class DubUI:
+    """Мікс до Монтажу: 🗣 переклад і озвучка відео іншими мовами (+ субтитри .srt), 🔤 текст із фото чи кадру відео."""
+
+    async def _translate_segs(self, segs, lang):
+        ask = getattr(self.host, "ask_ai", None)
+        if not ask:
+            raise RuntimeError("ШІ недоступний для перекладу")
+        out = []
+        for k in range(0, len(segs), 40):
+            chunk = segs[k:k + 40]
+            src = "\n".join(f"{i}. {t}" for i, (_s, _e, t) in enumerate(chunk, 1))
+            txt, _m = await asyncio.wait_for(ask(
+                f"Переклади кожен рядок на {LANG_NAMES[lang]} мову природно, коротко (для озвучки, приблизно тієї ж довжини). "
+                f"Відповідь — лише рядки у форматі «N. переклад», стільки ж рядків, без пояснень.\n\n{src}",
+                system="Ти — перекладач і редактор дубляжу.", label="🗣 Переклад"), 120)
+            import re as _re
+            got = dict(_re.findall(r"(?m)^\s*(\d+)[.)]\s*(.+?)\s*$", txt or ""))
+            out += [(s, e, got.get(str(i), t)) for i, (s, e, t) in enumerate(chunk, 1)]
+        return out
+
+    async def mt_dub(self, chat, idx, langs):
+        import media as STT
+        f = self.mt_state(chat)["files"][idx]
+        work = Path(tempfile.mkdtemp(prefix="dub_"))
+        speech = work / "speech.mp3"
+        await _ff("-i", f["path"], "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(speech))
+        segs, _prov = await STT.transcribe_timed(speech.read_bytes(), "audio.mp3")
+        if not segs:
+            raise RuntimeError("мовлення не розпізнано — озвучувати нічого")
+        dur, has_v, has_a = await _probe(f["path"])
+        bot = self.host.bot()
+        for lang in langs:
+            tr = await self._translate_segs(segs, lang)
+            ins, fc = [], []
+            for i, (s, _e, t) in enumerate(tr):
+                p = work / f"{lang}_{i}.mp3"
+                p.write_bytes(await _edge_mp3(t, DUB_LANGS[lang][1]))
+                ins += ["-i", str(p)]
+                fc.append(f"[{i + 1}:a]adelay={int(s * 1000)}|{int(s * 1000)}[d{i}]")
+            n = len(tr)
+            base = "[0:a]volume=0.15[o];" if has_a else ""
+            mix_in = ("[o]" if has_a else "") + "".join(f"[d{i}]" for i in range(n))
+            fc_s = base + ";".join(fc) + f";{mix_in}amix=inputs={n + (1 if has_a else 0)}:duration=longest:normalize=0[a]"
+            out = work / (f"dub_{lang}.mp4" if has_v else f"dub_{lang}.m4a")
+            args = ["-i", f["path"], *ins, "-filter_complex", fc_s]
+            args += (["-map", "0:v", "-map", "[a]", "-c:v", "copy"] if has_v else ["-map", "[a]"]) + ["-c:a", "aac", "-t", str(dur or 600), str(out)]
+            await _ff(*args, timeout=1200)
+            srt = "\n\n".join(f"{i}\n{_srt_time(s)} --> {_srt_time(e)}\n{t}" for i, (s, e, t) in enumerate(tr, 1))
+            await self.mt_send(chat, out, "video" if has_v else "audio", f"🗣 Озвучка: {DUB_LANGS[lang][0]} · «{f['name']}»")
+            await bot.send_document(chat, io.BytesIO(srt.encode()), filename=f"subtitles_{lang}.srt", caption=f"💬 Субтитри {DUB_LANGS[lang][0]}")
+
+    def dub_screen(self, chat):
+        s = self.mt_state(chat)
+        sel = s.setdefault("dub", ["en"])
+        rows = [[(("✅ " if k in sel else "▫️ ") + v[0], self.cb("mt", "dl", k)) for k, v in list(DUB_LANGS.items())[i:i + 2]]
+                for i in range(0, len(DUB_LANGS), 2)]
+        rows += [[("🗣 Озвучити останній файл", self.cb("mt", "dgo"))], [("« Монтаж", self.cb("mt"))]]
+        return ("🗣 <b>Озвучка іншою мовою</b>\n\nБот розпізнає мовлення, перекладе й озвучить кожну фразу в її час; оригінальний звук "
+                "стане тихим фоном. Для кожної мови — окреме відео й субтитри .srt. Позначте мови:"), rows
+
+    async def mt_ocr(self, chat, idx, at=1.0):
+        f = self.mt_state(chat)["files"][idx]
+        work = Path(tempfile.mkdtemp(prefix="ocr_"))
+        if f["kind"] == "video":
+            img = work / "frame.jpg"
+            await _ff("-ss", str(at), "-i", f["path"], "-frames:v", "1", "-q:v", "2", str(img))
+            data = img.read_bytes()
+        else:
+            data = Path(f["path"]).read_bytes()
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=90)
+        import base64
+        ask = getattr(self.host, "ask_ai", None)
+        txt, model = await asyncio.wait_for(ask("Випиши дослівно весь текст, який видно на зображенні, зберігаючи рядки. Нічого не додавай і не "
+                                                "перекладай. Якщо тексту немає — напиши «тексту немає».", image=base64.b64encode(buf.getvalue()).decode(),
+                                                label="🔤 Текст із кадру"), 120)
+        await self.host.bot().send_message(chat, f"🔤 <b>Текст із {'кадру ' + _mmss(at) if f['kind'] == 'video' else 'фото'}</b> · «{esc(f['name'])}»"
+                                           f" · {esc(model)}\n\n<pre>{esc((txt or '').strip())[:3500]}</pre>", parse_mode="HTML")
+
+    async def dub_route(self, chat, x, y):
+        s = self.mt_state(chat)
+        media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
+        if x == "dub":
+            return None, self.dub_screen(chat)
+        if x == "dl" and y in DUB_LANGS:
+            sel = s.setdefault("dub", ["en"])
+            s["dub"] = [k for k in sel if k != y] if y in sel else sel + [y]
+            return None, self.dub_screen(chat)
+        if x == "dgo":
+            if not media or not s.get("dub"):
+                return "Потрібні відео чи аудіо й хоча б одна мова", self.dub_screen(chat)
+            self.mt_run(chat, self.mt_dub(chat, media[-1], list(s["dub"])), "Озвучка")
+            return "🗣 Озвучую…", self.mt_screen(chat, "🗣 Розпізнаю, перекладаю й озвучую — кожна мова прийде окремим відео (кілька хвилин).")
+        if x == "ocr":
+            pics = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "photo")]
+            if not pics:
+                return "Спершу надішліть фото чи відео", self.mt_screen(chat)
+            f = s["files"][pics[-1]]
+            if f["kind"] == "photo":
+                self.mt_run(chat, self.mt_ocr(chat, pics[-1]), "Текст із фото")
+                return "🔤 Читаю текст…", self.mt_screen(chat, "🔤 Текст із фото прийде окремим повідомленням.")
+            self.ask(chat, "mtocr", pics[-1])
+            return None, ("🔤 З якої секунди відео взяти кадр? Напишіть час, напр. <code>0:12</code>.", [[("« Монтаж", self.cb("mt"))]])
+        return None, self.mt_screen(chat)
+
+    def mt_ocr_text(self, chat, idx, text):
+        at = parse_time(text) if text.strip() else 1.0
+        if at is None:
+            self.ask(chat, "mtocr", idx)
+            return "Потрібен час, напр. 0:12", None
+        self.mt_run(chat, self.mt_ocr(chat, int(idx), at), "Текст із кадру")
+        return "🔤 Читаю текст…", self.mt_screen(chat, "🔤 Текст із кадру прийде окремим повідомленням.")

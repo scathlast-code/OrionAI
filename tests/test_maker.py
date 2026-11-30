@@ -31,3 +31,8 @@ def test_collage_and_time():
         im = Image.open(io.BytesIO(make_collage([_bg()] * 9, k)))
         assert im.size[0] > 1000
     assert parse_time("1:05") == 65 and parse_time("0:01:05.5") == 65.5 and parse_time("x") is None
+
+
+def test_dub_langs_have_voices():
+    from plugins.media.maker import DUB_LANGS, LANG_NAMES
+    assert set(DUB_LANGS) == set(LANG_NAMES) and all("Neural" in v[1] for v in DUB_LANGS.values())

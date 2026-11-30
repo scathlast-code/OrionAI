@@ -9752,6 +9752,9 @@ HUBS = {
     ]),
     "cr": ("🎬 Медійка", "Створення картинок, слайдшоу, музики й дизайну, наліпки й завантаження — і все, що вже створено.", [
         ("🎨 Створити", "m:cr", 3, "all"),
+        ("✂️ Монтаж", "m:pl:med:mt", 0, "open"),
+        ("🎬 Відео з фото", "m:pl:med:mkv", 0, "open"),
+        ("🖼 Аватарки й обкладинки", "m:pl:med:brand", 0, "open"),
         ("🏷 Наліпки", "m:pl:stk", 2, "open"),
         ("⬇️ Завантажити", "m:pl:med", 2, "open"),
         ("🖼 Мої медіа", "m:lib", 1, "open"),
@@ -9896,8 +9899,17 @@ def _cut_html(body, n):
     return t + ("…" if k >= n and len(lines) > len(out) else "")
 
 
+PART_WHAT = {
+    "m:pl:med:mt": "Різати, зшивати, музика поверх відео, звук у MP3, колажі з фото й текст зі звуку з таймкодами.",
+    "m:pl:med:mkv": "Відео з ваших фото (і музики): 9:16, 1:1 чи 16:9, з плавними переходами.",
+    "m:pl:med:brand": "Аватарки й обкладинки GreenPost для Facebook, X, TikTok, Tumblr — з лого, гаслом і вашим фоном.",
+}
+
+
 def part_what(data):
     """Одне речення «що це» для кнопки-переходу в об'єднаному розділі (з довідки «❔ Що це»)."""
+    if data in PART_WHAT:
+        return PART_WHAT[data]
     key = data.removeprefix("m:pl:").removeprefix("m:").split(":")[0]
     import explain
     e = explain.E.get(key) or {}
