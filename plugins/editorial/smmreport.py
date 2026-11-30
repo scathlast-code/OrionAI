@@ -255,9 +255,6 @@ def render(rep, label):
         return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
     for n in rep["nets"]:
         L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
-        if "reach" in rr and tot["reach"][1] and len(reach) > 1:  # своя шкала частки охоплення
-            v = rr["reach"]["end"] or 0
-            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
         for r in n["rows"]:
             name = r["type"] or r["goal"]
             goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
