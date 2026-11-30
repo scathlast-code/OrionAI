@@ -1013,7 +1013,7 @@ class Plugin(GreetUI, Base):
         if sel is None:
             text = ("✏️ <b>Правка звіту</b>\n\nОберіть показник. Бот змінить лише цю клітинку у файлі презентації "
                     "(і перерахує «ріст/падіння»), після вашого підтвердження. ШІ нічого не пише.")
-            btns = [(f"{S.NET_ICON.get(n['name'], '🔹')} {n['name'].title()} · {r['type'] or r['goal']}"[:40], self.cb("rep", "er", f"{i}.{j}")) for n, r, i, j in rr]
+            btns = [(f"{S.icon(n['name'])} {n['name'].title()} · {r['type'] or r['goal']}"[:40], self.cb("rep", "er", f"{i}.{j}")) for n, r, i, j in rr]
             return text, [[b] for b in btns[:30]] + [[("« Звіт", self.cb("rep"))]]
         i, j = map(int, sel.split("."))
         hit = next(((n, r) for n, r, a, b in rr if a == i and b == j), None)
