@@ -7890,6 +7890,9 @@ def names_load():
         N.drop_forms()
         N.set_names("ОЛЕКСАНДР", list(N.all_names("ОЛЕКСАНДР")) + ["СММ", "SMM"])
         kv_set("names_fix6", "1")
+    if kv_get("names_fix7") != "1":  # 30.11: Катерина — лише «Катерина» й «Катя»
+        N.drop_forms({"ЕКАТЕРИНА"})
+        kv_set("names_fix7", "1")
 
 
 def people_fix_2():

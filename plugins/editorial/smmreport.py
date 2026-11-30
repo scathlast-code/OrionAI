@@ -469,8 +469,10 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
             if r.get("sub") is not None or r.get("unsub") is not None:
                 notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
         if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
-            notes.insert(0, f"ER {rr['eng']['end'] / rr['reach']['end'] * 100:.1f}%".replace(".", ","))
-        L.append("<pre>" + esc("\n".join(t)) + "</pre>" + (("  " + " · ".join(notes)) if notes else ""))
+            notes.insert(0, f"Залученість {rr['eng']['end'] / rr['reach']['end'] * 100:.1f}%".replace(".", ","))
+        # кожен рядок — окремий <code>: моноширинно й рівно, але без кнопки копіювання «</>», як у <pre>
+        L.append("\n".join(f"<code>{esc(x)}</code>" for x in t) + (("\n" + " · ".join(notes)) if notes else ""))
+        L.append("")
     extra = context_block(ctx) if extras else []
     if compact >= 3:
         extra = [x for x in extra if not x.startswith("• 🔝")]
