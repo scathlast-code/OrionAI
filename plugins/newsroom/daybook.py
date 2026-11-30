@@ -280,7 +280,9 @@ def topic_emoji(text):
 def person(name):
     """Ім'я виконавця — виділене: великими літерами на сірому тлі (моноширинний шрифт Telegram)."""
     from html import escape
-    return f"<code>{escape(str(name or '').upper())}</code>"
+
+    from names import canon
+    return f"<code>{escape(canon(name))}</code>"
 
 
 # 🌦 Смайлик до прикмети чи традиції за змістом

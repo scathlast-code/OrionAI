@@ -109,12 +109,13 @@ class Plugin(Base):
         with closing(self.db()) as con:
             names.update(r[0] for r in con.execute("SELECT name FROM people"))
             gone = {r[0] for r in con.execute("SELECT name FROM people WHERE src IN ('removed', 'archived')")}
-        gone_u = {g.upper() for g in gone}
+        from names import canon
+        gone_u = {canon(g) for g in gone}
         out = {}
-        for n in names:  # «Лариса» і «ЛАРИСА» — одна людина
-            if n and n.upper() not in gone_u:
-                k = n.strip().upper()
-                if k not in out or n.isupper():
+        for n in names:  # «Лариса», «ЛАРИСА», «Лара» — одна людина (показуємо одне ім'я)
+            if n and canon(n) not in gone_u:
+                k = canon(n)
+                if k not in out or (n.strip().upper() == k and not out[k].strip().upper() == k):
                     out[k] = n.strip()
         return sorted(out.values())
 
@@ -133,8 +134,10 @@ class Plugin(Base):
                 con.execute("UPDATE items SET who='' WHERE upper(who)=upper(?) AND done=0", (name,))
 
     def open_tasks_of(self, name):
+        from names import canon
+        c = canon(name)
         with closing(self.db()) as con:
-            return con.execute("SELECT COUNT(*) FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who=?", (name,)).fetchone()[0]
+            return sum(1 for r in con.execute("SELECT who FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who!=''") if canon(r[0]) == c)
 
     # ---------------------------------------------------------------- 📥 тихий збір із чатів
     @staticmethod
@@ -303,27 +306,45 @@ class Plugin(Base):
         names = self.my_names(chat)
         with closing(self.db()) as con:
             n = con.execute("SELECT COUNT(*) FROM items WHERE kind='task' AND hidden=0 AND done=0").fetchone()[0]
-            mine = con.execute(f"SELECT COUNT(*) FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who IN ({','.join('?' * len(names))})",
-                               names).fetchone()[0] if names else 0
+            from names import canon
+            cs = {canon(x) for x in names}
+            mine = sum(1 for r in con.execute("SELECT who FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who!=''") if canon(r[0]) in cs)
         return n, mine
 
     def accounts(self, name):
-        """Усі акаунти Telegram, прив'язані до імені (одна людина може мати кілька)."""
+        """Усі акаунти Telegram, прив'язані до людини (за будь-яким її іменем; одна людина може мати кілька акаунтів)."""
+        from names import canon
+        c = canon(name)  # SQLite upper() не знає кирилиці — порівнюємо в Python
         with closing(self.db()) as con:
-            return [dict(r) for r in con.execute("SELECT * FROM accounts WHERE name=? ORDER BY id", (name,))]
+            return [dict(r) for r in con.execute("SELECT * FROM accounts ORDER BY id") if canon(r["name"]) == c]
+
+    def my_variants(self, chat):
+        """Усі варіанти імен цієї людини великими літерами (Лара, Лариса, LARANIKOS…) — для пошуку в завданнях."""
+        from names import all_names
+        out = set()
+        for n in self.my_names(chat):
+            out |= {x.upper() for x in all_names(n)}
+        return sorted(out)
 
     def my_names(self, chat):
-        """Імена з плану/чатів, прив'язані до цього користувача Telegram."""
+        """Імена з плану/чатів, прив'язані до цього користувача Telegram (усі варіанти імені — як одне)."""
+        from names import canon
         with closing(self.db()) as con:
-            return sorted({r[0] for r in con.execute("SELECT name FROM accounts WHERE uid=?", (int(chat),))})
+            raw = [r[0] for r in con.execute("SELECT name FROM accounts WHERE uid=?", (int(chat),))]
+        out = {}
+        for n in raw:
+            out.setdefault(canon(n), n)
+        return sorted(out.values())
 
     def my_tasks(self, chat, day_from=None, day_to=None, limit=10):
         """Відкриті завдання, де ця людина — виконавець (за прив'язаними іменами): напр. «написати про день на сайт»."""
         names = self.my_names(chat)
         if not names:
             return []
-        q = f"SELECT * FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who IN ({','.join('?' * len(names))})"
-        args = list(names)
+        from names import canon
+        cs = {canon(x) for x in names}
+        q = "SELECT * FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who!=''"
+        args = []
         if day_from:
             q += " AND day>=?"
             args.append(day_from)
@@ -331,8 +352,8 @@ class Plugin(Base):
             q += " AND day<=?"
             args.append(day_to)
         with closing(self.db()) as con:
-            rs = [dict(r) for r in con.execute(q + " ORDER BY CASE WHEN day='' THEN 1 ELSE 0 END, day LIMIT ?", (*args, limit))]
-        return rs
+            rs = [dict(r) for r in con.execute(q + " ORDER BY CASE WHEN day='' THEN 1 ELSE 0 END, day", args) if canon(r["who"]) in cs]
+        return rs[:limit]
 
     @staticmethod
     def task_line(r):
@@ -397,11 +418,12 @@ class Plugin(Base):
         with closing(self.db()) as con:
             rs = [dict(r) for r in con.execute(f"SELECT * FROM items WHERE kind IN ({','.join('?' * len(kinds))}) AND {cond} "
                                                "ORDER BY CASE WHEN day='' THEN 1 ELSE 0 END, day, at DESC", kinds)]
-        mine = set(self.my_names(chat))
+        from names import canon
+        mine = {canon(x) for x in self.my_names(chat)}
         if u["only_mine"] and mine and kind == "task":
-            rs = [r for r in rs if r.get("who") in mine]
+            rs = [r for r in rs if canon(r.get("who")) in mine]
         if u["mine_first"]:
-            rs.sort(key=lambda r: r.get("who") not in mine)  # свої — першими, але видно всі
+            rs.sort(key=lambda r: canon(r.get("who")) not in mine)  # свої — першими, але видно всі
         per = 8
         page = max(0, min(int(page or 0), max(0, (len(rs) - 1) // per)))
         chunk = rs[page * per:(page + 1) * per]
