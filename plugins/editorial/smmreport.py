@@ -353,6 +353,29 @@ def render_full(rep, label, ctx=None):
     return base
 
 
+SHORT_KIND = {"reach": "Охоплення", "eng": "Взаємодії", "subs": "Підписники"}
+
+
+def cnum(v):
+    """Коротко для таблиці: 5 500 · 261,3к · 1,4м."""
+    if v is None:
+        return "—"
+    a = abs(v)
+    if a >= 1_000_000:
+        return f"{v / 1_000_000:.2f}".rstrip("0").rstrip(".").replace(".", ",") + "м"
+    if a >= 10_000:
+        return f"{v / 1000:.1f}".rstrip("0").rstrip(".").replace(".", ",") + "к"
+    return f"{int(v):,}".replace(",", " ")
+
+
+def cpct(a, b):
+    if not a:
+        return ""
+    p = (b - a) / a * 100
+    v = f"{abs(p):.1f}" if abs(p) >= 0.1 else f"{abs(p):.2f}"
+    return ("▲" if p > 0 else "▼" if p < 0 else "=") + v.rstrip("0").rstrip(".").replace(".", ",") + "%"
+
+
 def short(v):
     """261 289 → «261,3 тис»; 1 040 000 → «1,04 млн»."""
     if v is None:
@@ -380,7 +403,7 @@ def bar(part, total, width=10):
 
 
 def render_pretty(rep, label, ctx=None, extras=True, compact=0):
-    """compact: 0 — повний; 1 — без «мети» в дужках; 2 — ще без смужок частки; 3 — ще коротші поради й блок «поруч»."""
+    """compact: 2 — без смужок частки; 3 — ще коротші поради й блок «поруч»."""
     return _render_pretty(rep, label, ctx, extras, compact)
 
 
@@ -425,36 +448,29 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
                 if "reach" in rr and rr["reach"]["start"])
     if mv:
         if mv[-1][0] > 0:
-            L.append(f"🏆 Росте найкраще: <b>{esc(mv[-1][1].title())}</b> {pct(100, 100 + mv[-1][0])}")
+            L.append(f"🏆 Охоплення найкраще росте: {icon(mv[-1][1])} <b>{esc(mv[-1][1].title())}</b>")
         if mv[0][0] < 0:
-            L.append(f"⚠️ Просіло найбільше: <b>{esc(mv[0][1].title())}</b> {pct(100, 100 + mv[0][0])}")
+            L.append(f"⚠️ Охоплення найбільше просіло: {icon(mv[0][1])} <b>{esc(mv[0][1].title())}</b>")
     # частки охоплення
     reach = [(rr["reach"]["end"] or 0, n["name"]) for n, rr in per if "reach" in rr]
     if len(reach) > 1 and tot["reach"][1] and compact < 2:
         L += ["", "📶 <b>Частка охоплення</b>"]
         for v, nm in sorted(reach, reverse=True):
             L.append(f"<code>{bar(v, tot['reach'][1])}</code> {icon(nm)} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
-    # мережі: один рядок + деталі в блоці, що розгортається
+    # мережі: кожна — маленька табличка «було · стало · зміна», без повторів і без цитат
     L += ["", "🗂 <b>Мережі</b>"]
     for n, rr in per:
-        bits = []
-        if "reach" in rr:
-            bits.append(f"👁 {short(rr['reach']['end'])} {pct(rr['reach']['start'], rr['reach']['end'])}")
-        if "eng" in rr:
-            bits.append(f"💬 {short(rr['eng']['end'])} {pct(rr['eng']['start'], rr['eng']['end'])}")
-        if "subs" in rr:
-            bits.append(f"👥 {short(rr['subs']['end'])} {pct(rr['subs']['start'], rr['subs']['end'])}")
-        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>  " + " · ".join(bits))
-        det = []
+        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>")
+        t = [f"{'':<10}{'було':>7}{'стало':>7}{'зміна':>8}"]
+        notes = []
         for r in n["rows"]:
-            nm = r["type"] or r["goal"]
-            det.append(f"{esc(nm)}" + (f" ({esc(r['goal'])})" if r["goal"] and r["type"] and compact < 1 else "")
-                       + f": {fmt(r['start'])} → <b>{fmt(r['end'])}</b> {delta(r['start'], r['end'])}"
-                       + (f"\n   ➕ {fmt(r['sub'])} підписалось · ➖ {fmt(r['unsub'])} відписалось" if r.get("sub") is not None or r.get("unsub") is not None else ""))
-        rr_ = rr
-        if "reach" in rr_ and "eng" in rr_ and rr_["reach"]["end"]:
-            det.append(f"Залученість: {rr_['eng']['end'] / rr_['reach']['end'] * 100:.1f}%".replace(".", ","))
-        L.append("<blockquote>" + "\n".join(det) + "</blockquote>")  # деталі мереж — одразу повністю, без згортання
+            nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:10]
+            t.append(f"{nm:<10}{cnum(r['start']):>7}{cnum(r['end']):>7}{cpct(r['start'], r['end']):>8}")
+            if r.get("sub") is not None or r.get("unsub") is not None:
+                notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
+        if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
+            notes.insert(0, f"ER {rr['eng']['end'] / rr['reach']['end'] * 100:.1f}%".replace(".", ","))
+        L.append("<pre>" + esc("\n".join(t)) + "</pre>" + (("  " + " · ".join(notes)) if notes else ""))
     extra = context_block(ctx) if extras else []
     if compact >= 3:
         extra = [x for x in extra if not x.startswith("• 🔝")]
