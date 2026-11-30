@@ -18,6 +18,16 @@ NET_ICON = {"FACEBOOK": "📘", "INSTAGRAM": "📸", "TELEGRAM": "✈️", "TIKT
 _LOOK = str.maketrans("АВЕКМНОРСТХІаеорсіху", "ABEKMHOPCTXIaeopcixy")
 
 
+CUSTOM = {}  # {"FACEBOOK": "id кастомного емодзі"} — справжні іконки, якщо бот має право на кастомні емодзі (Fragment)
+
+
+def icon_html(name):
+    e = icon(name)
+    n = str(name or "").translate(_LOOK).upper().strip()
+    cid = CUSTOM.get(n)
+    return f'<tg-emoji emoji-id="{cid}">{e}</tg-emoji>' if cid else e
+
+
 def icon(name):
     """Емодзі соцмережі — і для назв із кириличними «двійниками» літер (TЕLEGRAM з кириличною Е тощо)."""
     n = str(name or "").translate(_LOOK).upper().strip()
@@ -244,7 +254,7 @@ def render(rep, label):
     if not rep["nets"]:
         return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
     for n in rep["nets"]:
-        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>")
+        L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
         for r in n["rows"]:
             name = r["type"] or r["goal"]
             goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
@@ -460,18 +470,20 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
     # мережі: кожна — маленька табличка «було · стало · зміна», без повторів і без цитат
     L += ["", "🗂 <b>Мережі</b>"]
     for n, rr in per:
-        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>")
-        t = [f"{'':<10}{'було':>7}{'стало':>7}{'зміна':>8}"]
+        L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
+        t = [f"{'':<10}{'було':>7}{'стало':>7}"]
+        chg = [" зміна"]
         notes = []
         for r in n["rows"]:
             nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:10]
-            t.append(f"{nm:<10}{cnum(r['start']):>7}{cnum(r['end']):>7}{cpct(r['start'], r['end']):>8}")
+            t.append(f"{nm:<10}{cnum(r['start']):>7}{cnum(r['end']):>7}")
+            chg.append(" " + pct(r["start"], r["end"]))  # 🟢▲ / 🔴▼ — після таблиці, щоб емодзі не ламали вирівнювання
             if r.get("sub") is not None or r.get("unsub") is not None:
                 notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
         if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
             notes.insert(0, f"Залученість {rr['eng']['end'] / rr['reach']['end'] * 100:.1f}%".replace(".", ","))
         # кожен рядок — окремий <code>: моноширинно й рівно, але без кнопки копіювання «</>», як у <pre>
-        L.append("\n".join(f"<code>{esc(x)}</code>" for x in t) + (("\n" + " · ".join(notes)) if notes else ""))
+        L.append("\n".join(f"<code>{esc(x)}</code>{c}" for x, c in zip(t, chg)) + (("\n" + " · ".join(notes)) if notes else ""))
         L.append("")
     extra = context_block(ctx) if extras else []
     if compact >= 3:
