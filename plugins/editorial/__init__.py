@@ -86,7 +86,7 @@ class Plugin(GreetUI, Base):
 
     def is_view(self, args):
         if args and args[0] == "rep":
-            return len(args) < 2 or args[1] != "ai"
+            return len(args) < 2 or args[1] in ("m", "q", "y", "e", "er")
         if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
             return len(args) == 1 or args[1] in ("p", "q")
         return not args or args[0] in self.VIEWS
@@ -884,6 +884,9 @@ class Plugin(GreetUI, Base):
         while True:
             try:
                 ch = await self.report_fetch()
+                auto = await self.rep_autofill()
+                if auto:
+                    await self.host.notify_admins(auto, [[("📊 Звіт", self.cb("rep"))]])
                 if ch:
                     await self.host.notify_admins("📊 <b>Звіт по SMM оновився</b> — нові цифри й аналітика всередині.",
                                                   [[("📊 Звіт", self.cb("rep"))]])
@@ -970,8 +973,80 @@ class Plugin(GreetUI, Base):
             ys = sorted({k[:4] for k in months}, reverse=True)[:2]
             rows.append([(f"📅 {q.split('-Q')[1]} кв. {q[2:4]}", self.cb("rep", "q", q)) for q in qs] + [(f"🗓 {y}", self.cb("rep", "y", y)) for y in ys])
         rows.append([("🧠 Висновки ШІ", self.cb("rep", "ai", f"{mode or 'm'}~{key or cur_key or ''}")), ("🔄 Оновити звіт", self.cb("repr"))])
-        rows.append([("📄 Оригінал", "url:" + self.REPORT_URL), ("« Редакція", self.cb())])
+        if chat in list(self.host.admins()) and cur:
+            auto = self.rep_auto()
+            rows.append([("✏️ Правити звіт", self.cb("rep", "e")), (("🤖 Самозаповнення: увімк" if auto else "🤖 Самозаповнення: вимк"), self.cb("rep", "auto"))])
+        rows.append([("👁 Переглянути оригінал", "url:" + self.report_view_url()), ("📄 У Google", "url:" + self.REPORT_URL)])
+        rows.append([("« Редакція", self.cb())])
         return html_cut(text, 4000), [r for r in rows if r]
+
+    def report_fid(self):
+        return re.search(r"/d/([\w-]{20,})", self.REPORT_URL).group(1)
+
+    def report_view_url(self):
+        """👁 Перегляд у браузері без скачування (попередній перегляд Google Диску)."""
+        return f"https://drive.google.com/file/d/{self.report_fid()}/view"
+
+    def rep_auto(self, val=None):
+        f = self.dir / "report_auto.json"
+        if val is not None:
+            f.write_text(json.dumps({"on": bool(val)}))
+            return bool(val)
+        try:
+            return bool(json.loads(f.read_text()).get("on"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def rep_rows(self):
+        """[(мережа, рядок, номер мережі, номер рядка)] поточного звіту."""
+        _k, cur = self.report_current()
+        return [(n, r, i, j) for i, n in enumerate((cur or {}).get("nets", [])) for j, r in enumerate(n["rows"])]
+
+    def rep_edit_screen(self, chat, sel=None):
+        """✏️ Правка звіту вручну: мережа й показник → поле → нове число → підтвердження → запис у файл презентації."""
+        from plugins.editorial import smmreport as S
+        rr = self.rep_rows()
+        if sel is None:
+            text = ("✏️ <b>Правка звіту</b>\n\nОберіть показник. Бот змінить лише цю клітинку у файлі презентації "
+                    "(і перерахує «ріст/падіння»), після вашого підтвердження. ШІ нічого не пише.")
+            btns = [(f"{S.NET_ICON.get(n['name'], '🔹')} {n['name'].title()} · {r['type'] or r['goal']}"[:40], self.cb("rep", "er", f"{i}.{j}")) for n, r, i, j in rr]
+            return text, [[b] for b in btns[:30]] + [[("« Звіт", self.cb("rep"))]]
+        i, j = map(int, sel.split("."))
+        hit = next(((n, r) for n, r, a, b in rr if a == i and b == j), None)
+        if not hit:
+            return self.report_screen(chat)
+        n, r = hit
+        text = (f"✏️ <b>{esc(n['name'].title())} · {esc(r['type'] or r['goal'])}</b>\n\n"
+                + "\n".join(f"• {S.FIELDS[f]}: <b>{S.fmt(r.get(f))}</b>" for f in S.FIELDS if f in (r.get("idx") or {}))
+                + "\n\nЩо змінити?")
+        btns = [(S.FIELDS[f].capitalize(), self.cb("rep", "ef", f"{i}.{j}.{f}")) for f in S.FIELDS if f in (r.get("idx") or {})]
+        return text, [btns[:2], btns[2:]] + [[("« Показники", self.cb("rep", "e"))]]
+
+    async def rep_write(self, changes):
+        from plugins.editorial import gdrive as D
+        data = await D.download(self.report_fid())
+        await D.upload(self.report_fid(), D.set_paragraphs(data, changes))
+        await self.report_fetch()
+
+    async def rep_autofill(self):
+        """🤖 Лише якщо власник увімкнув самозаповнення: підписники телеграм-каналу GreenPost — з самого Telegram."""
+        if not self.rep_auto():
+            return None
+        from plugins.editorial import smmreport as S
+        row = next((r for n, r, _i, _j in self.rep_rows() if n["name"] == "TELEGRAM" and S.kind(r) == "subs"), None)
+        if not row:
+            return None
+        try:
+            cnt = await self.host.bot().get_chat_member_count("@greenpostua")
+        except Exception:  # noqa: BLE001
+            return None
+        if not cnt or cnt == row["end"]:
+            return None
+        ch = S.changes_for(row, "end", cnt)
+        if not ch:
+            return None
+        await self.rep_write(ch)
+        return f"🤖 У звіт записано підписників телеграм-каналу: {S.fmt(row['end'])} → {S.fmt(cnt)}."
 
     async def report_ai(self, chat, mk):
         """🧠 Короткі висновки й поради ШІ (безкоштовні моделі) до звіту."""
@@ -1225,6 +1300,35 @@ class Plugin(GreetUI, Base):
                 else:
                     con.execute("DELETE FROM posts WHERE id=?", (int(x),))
             return None, self.posts_screen(chat)
+        if a == "rep" and x in ("e", "er", "ef", "ok", "auto"):
+            if chat not in list(self.host.admins()):
+                return "🔒 Правити звіт можуть лише власник і співвласники", self.report_screen(chat)
+            from plugins.editorial import smmreport as S
+            if x == "e":
+                return None, self.rep_edit_screen(chat)
+            if x == "er" and y:
+                return None, self.rep_edit_screen(chat, y)
+            if x == "ef" and y:
+                self.ask(chat, "repv", y)
+                i, j, f = y.split(".")
+                return None, (f"✏️ Нове значення «{S.FIELDS.get(f, f)}» — лише число, напр. <code>261289</code>.", [[("« Назад", self.cb("rep", "er", f"{i}.{j}"))]])
+            if x == "auto":
+                on = self.rep_auto(not self.rep_auto())
+                msg = None
+                if on:
+                    msg = await self.rep_autofill()
+                return (msg or ("🤖 Самозаповнення увімкнено: підписники телеграм-каналу — автоматично" if on else "🤖 Самозаповнення вимкнено")), self.report_screen(chat)
+            if x == "ok":
+                pend = getattr(self, "_repp", {}).pop(chat, None)
+                if not pend:
+                    return "Немає змін для запису", self.report_screen(chat)
+                try:
+                    await self.rep_write(pend)
+                except Exception as exc:  # noqa: BLE001
+                    from plugins.newsroom import gsheets as G
+                    return None, (f"⚠️ Не вдалося записати у файл: {esc(str(exc)[:200])}\n\nПоділіться файлом звіту з адресою "
+                                  f"<code>{esc(G.email() or 'сервісного акаунта')}</code> як «Редактор».", [[("« Звіт", self.cb("rep"))]])
+                return "✅ Записано в презентацію", self.report_screen(chat)
         if a == "rep" and x == "ai":
             return None, await self.report_ai(chat, y or "")
         if a == "rep":
@@ -1236,6 +1340,20 @@ class Plugin(GreetUI, Base):
 
     async def on_text(self, update, ctx, chat, key, data, text):
         t = text.strip()
+        if key == "repv":
+            from plugins.editorial import smmreport as S
+            i, j, f = str(data).split(".")
+            v = S.num(t)
+            hit = next((r for n, r, a, b in self.rep_rows() if a == int(i) and b == int(j)), None)
+            if v is None or not hit:
+                self.ask(chat, "repv", data)
+                return "Потрібне число", None
+            ch = S.changes_for(hit, f, v)
+            self._repp = getattr(self, "_repp", {})
+            self._repp[chat] = ch
+            show = "\n".join(f"• {esc(x)}" for x in ch.values())
+            return None, (f"✏️ <b>Підтвердіть запис у презентацію</b>\n{S.FIELDS[f]}: {S.fmt(hit.get(f))} → <b>{S.fmt(v)}</b>\n\nБуде записано:\n{show}",
+                          [[("✅ Записати", self.cb("rep", "ok")), ("✖️ Скасувати", self.cb("rep", "er", f"{i}.{j}"))]])
         if key in ("gred", "grtm"):
             return self.greet_text_input(chat, key, data, t)
         if key == "remind":

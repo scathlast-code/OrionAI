@@ -21,8 +21,9 @@ NEXT = {"full": "limit", "limit": "deny", "deny": "full"}
 
 
 class Roles:
-    def __init__(self, kv_get, kv_set, owners, hubs):
+    def __init__(self, kv_get, kv_set, owners, hubs, teams=None):
         self.kv_get, self.kv_set, self.owners, self.hubs = kv_get, kv_set, owners, hubs
+        self.teams = teams or (lambda uid: [])  # uid -> ключі команд («team0», …): правила цілої команди
 
     # ----- зберігання
     def _all(self):
@@ -134,7 +135,16 @@ class Roles:
         r = self.rec(uid)
         if not r["gp"] and any(data == p or data.startswith(p + ":") for p in GP_PREFIXES):
             return "deny"
-        rules = r["rules"]
+        best = self._match(r["rules"], data)
+        if best is None and not str(uid).startswith("team"):  # 👥 своє правило людини важливіше; інакше — правила її команд (найсуворіше)
+            order = {"full": 0, "limit": 1, "deny": 2}
+            for tk in self.teams(uid):
+                st = self._match(self.rec(tk)["rules"], data)
+                if st and (best is None or order[st] > order[best]):
+                    best = st
+        return best or "full"
+
+    def _match(self, rules, data):
         best, blen = None, -1
         for pref, st in rules.items():
             if (data == pref or data.startswith(pref + ":")) and len(pref) > blen:
@@ -142,7 +152,7 @@ class Roles:
         if best is None:
             hub = self._hub_of(data)
             best = rules.get(hub) if hub else None
-        return best or "full"
+        return best
 
     def section_state(self, uid, code):
         """Власний стан пункту; якщо не задано — успадкований від розділу (показується як у розділу)."""
@@ -171,6 +181,8 @@ class Roles:
         cmd = (cmd or "").lower()
         if not r["gp"] and cmd in GP_COMMANDS:
             return False
+        if not str(uid).startswith("team") and any(cmd in self.rec(tk)["cmds"] for tk in self.teams(uid)):
+            return False  # 👥 закрито для всієї команди
         return cmd not in r["cmds"]
 
     def toggle_cmd(self, uid, cmd):

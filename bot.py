@@ -4655,8 +4655,7 @@ def scr_access():
     rows = [[("🔗 Одноразове запрошення", "m:inv:1"), ("♾ На 7 днів", "m:inv:0")], [("➕ Додати за @ім'ям чи ID", "m:addmem")],
             [("📋 Скопіювати заявку", "copy:" + request_link()), ("📤 Надіслати заявку", "url:" + share_url(request_link()))],
             [("♻️ Нове посилання-заявка", "m:reqnew")], [("📊 Статистика всіх учасників", "m:mstall"), ("🗄 Архів доступу", "m:accarc")]]
-    rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")]
-             + ([("⚙️ права", f"m:rlp:{x['key']}")] if x['key'] else []) for x in pre]  # права — ще до «Старт»  # ім'я й ID — на початку, щоб не обрізались
+    rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")] for x in pre if not x['key']]
     for m in pending:
         who = (m["name"] or f"ID {m['user_id']}") + (f" @{m['username']}" if m["username"] else "")
         rows.append([(f"✅ {who}", f"m:accok:{m['user_id']}"), ("⚙️ права", f"m:mem:{m['user_id']}"), ("❌", f"m:accno:{m['user_id']}")])
@@ -4667,7 +4666,7 @@ def scr_access():
             return ", ".join(red_.my_names(uid)) if red_ else ""
         except Exception:  # noqa: BLE001
             return ""
-    groups = team_groups(approved)  # 👥 люди — під кнопками своїх команд
+    groups = team_groups(approved, pre)  # 👥 люди (і ті, кому доступ дозволено заздалегідь) — під кнопками своїх команд
     tb = [(f"{t} · {len(ms)}", f"m:acct:{i}") for i, (t, ms) in enumerate(groups) if ms]
     rows += [tb[i:i + 2] for i in range(0, len(tb), 2)]
     rows += [[(f"🚫 Скасувати запрошення …{inv['code'][-4:]}", f"m:invx:{inv['code']}")] for inv in invites]
@@ -4706,10 +4705,12 @@ def teams_of(uid):
         return []
 
 
-def team_groups(members):
-    """[(команда, [учасники])] + «Без команди». Людина в кількох командах — під кожною."""
+def team_groups(members, pre=None):
+    """[(команда, [учасники])] + «Без команди». Людина в кількох командах — під кожною. pre — дозволені заздалегідь (⏳)."""
     out = [(t, []) for t in teams_all()] + [(NO_TEAM, [])]
     idx = {t: i for i, (t, _m) in enumerate(out)}
+    members = list(members) + [{"user_id": str(x["key"]).lower(), "name": "⏳ " + (id_label(x["key"]) or x["key"]), "username": "", "pre": True}
+                               for x in (pre if pre is not None else preinvites_list()) if x.get("key")]
     for m in members:
         ts = teams_of(m["user_id"]) or [NO_TEAM]
         for t in ts:
@@ -4718,6 +4719,8 @@ def team_groups(members):
 
 
 def member_btn(m):
+    if m.get("pre"):
+        return (f"{m['name']} · ще не натиснув «Старт»", f"m:rlp:{m['user_id']}")
     names_ = ""
     try:
         red_ = PLUGINS.get("red")
@@ -4728,14 +4731,25 @@ def member_btn(m):
             + f" · {m['user_id']}" + (f" → {names_}" if names_ else ""), f"m:mem:{m['user_id']}")
 
 
+def team_label(key):
+    k = str(key)
+    if k.startswith("team") and k[4:].isdigit() and int(k[4:]) < len(teams_all()):
+        return "команда " + teams_all()[int(k[4:])]
+    return ""
+
+
 def scr_team(i):
     groups = team_groups(members_list("approved"))
     if not (0 <= i < len(groups)):
         return scr_access()
     t, ms = groups[i]
     text = (f"<b>{esc(t)}</b> · {len(ms)}\n\nЛюди з доступом до бота в цій команді. Натисніть на людину — роль, доступи, команди. "
-            "Людина може бути в кількох командах.")
-    rows = [[member_btn(m)] for m in ms]
+            "Людина може бути в кількох командах. ⏳ — доступ дозволено заздалегідь, людина ще не натиснула «Старт».")
+    rows = [[member_btn(m)] + ([("🚫", f"m:prex:{m['user_id']}")] if m.get("pre") else []) for m in ms]
+    if t != NO_TEAM and RL().is_staff(CHAT.get() or 0):  # 👥 заборони й обмеження — одразу для всієї команди
+        text += ("\n\n🔐 Права команди діють на всіх її людей; окреме налаштування людини важливіше за командне. "
+                 "Якщо людина в кількох командах — діє найсуворіше.")
+        rows.append([("🔐 Доступ команди", f"m:rls:team{i}:0:"), ("⌨️ Команди (/) команди", f"m:rlc:team{i}")])
     return text, rows + [[("« Доступ", "m:acc"), HOME]]
 
 
@@ -4755,7 +4769,8 @@ def RL():
     global _RL
     if _RL is None:
         import roles
-        _RL = roles.Roles(kv_get, kv_set, lambda: ENV_OWNERS, lambda: HUBS)
+        _RL = roles.Roles(kv_get, kv_set, lambda: ENV_OWNERS, lambda: HUBS,
+                          teams=lambda uid: [f"team{teams_all().index(t)}" for t in teams_of(uid) if t in teams_all()])
         sync_coowners()
     return _RL
 
@@ -4846,6 +4861,8 @@ def member_card(key):
 
 
 def card_back(key):
+    if str(key).startswith("team") and str(key)[4:].isdigit():
+        return f"m:acct:{str(key)[4:]}"
     return f"m:mem:{key}" if isinstance(key, int) and member_get(key) else f"m:rlp:{key}"
 
 
@@ -4867,6 +4884,7 @@ def scr_prerights(key):
         rows.append([("🔐 Доступ до розділів", f"m:rls:{k}:0:"), ("⌨️ Команди", f"m:rlc:{k}")])
         rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{k}"),
                      ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{k}")])
+        rows.append([("👥 Команди: " + (", ".join(teams_of(k)) or "немає"), f"m:rltm:{k}")])
     rows.append([("« Доступ", "m:acc"), HOME])
     return text, rows
 
@@ -4903,7 +4921,7 @@ async def role_children(code):
 def scr_roles_sections(user_id, code="", page=0, items=None):
     """🔐 Доступ людини: усе меню деревом — розділи, частини, окремі функції. Натискання — ✅ → ⚠️ → 🚫; «›» — всередину."""
     import roles as _r
-    m = (member_get(user_id) if isinstance(user_id, int) else None) or {"name": str(user_id)}
+    m = (member_get(user_id) if isinstance(user_id, int) else None) or {"name": team_label(user_id) or str(user_id)}
     items = items if items is not None else RL().children(code)
     per = 14
     page = max(0, min(page, max(0, (len(items) - 1) // per)))
@@ -4945,7 +4963,7 @@ def bot_command_names():
 
 
 def scr_roles_cmds(user_id):
-    m = member_get(user_id) or {"name": str(user_id)}
+    m = (member_get(user_id) if isinstance(user_id, int) else None) or {"name": team_label(user_id) or str(user_id)}
     cmds = bot_command_names()
     text = (f"⌨️ <b>Команди · {esc(m.get('name') or str(user_id))}</b>\n\nНатискайте, щоб відкрити ✅ чи закрити 🚫 команду. "
             "/start, /menu, /help доступні завжди.")
@@ -7708,7 +7726,7 @@ async def whatsnew_maybe(bot, uid):
 
 
 PEOPLE_FIX = {  # 30.11: хто є хто (вказав власник): ім'я в планах і завданнях → акаунти
-    "ЛЮДА": ["radchenko_lyudmyla", "радченко людмила"], "ЛАРИСА": ["laranikos"], "ВАЛЕНТИН": ["valentinbezpeka"],
+    "ЛЮДА": ["radchenko_liudmyla"], "ЛАРИСА": ["laranikos"], "ВАЛЕНТИН": ["valentynbespeka"],
     "ОЛЕКСАНДР": ["itescvh"],
 }
 
@@ -7848,6 +7866,43 @@ def people_fix_4():
         log.info("люди: Олександра (власника) повернуто")
     except Exception:  # noqa: BLE001
         log.exception("люди: повернення Олександра не вдалося")
+
+
+TEAM_GP_KEYS = ["radchenko_liudmyla", "valentynbespeka", "psychologistmba", "laranikos"]  # 30.11: власник — це команда GreenPost
+
+
+def teams_fix_1():
+    """Команди за словами власника: ці люди (і власник) — 🌱 GreenPost, решта — «👥 Команда 2»."""
+    if kv_get("teams_fix1") == "1":
+        return
+    try:
+        kv_set("teams", json.dumps(["🌱 GreenPost", "👥 Команда 2"], ensure_ascii=False))
+        gp_uids = {uid_of("@" + k) for k in TEAM_GP_KEYS} - {None}
+        for k in TEAM_GP_KEYS:
+            r_ = RL().rec(k)
+            r_["teams"] = ["🌱 GreenPost"]
+            RL().save(k, r_)
+        for m in members_list("approved"):
+            uid = m["user_id"]
+            gp = uid in gp_uids or (m.get("username") or "").lower() in TEAM_GP_KEYS or uid in ENV_OWNERS[:1]
+            r_ = RL().rec(uid)
+            r_["teams"] = ["🌱 GreenPost"] if gp else ["👥 Команда 2"]
+            RL().save(uid, r_)
+        # справжні ніки (з «Доступу»): Людмила — radchenko_liudmyla, Валентин — valentynbespeka
+        red_ = PLUGINS.get("red")
+        if red_:
+            with closing(red_.db()) as con, con:
+                con.execute("UPDATE accounts SET username='radchenko_liudmyla' WHERE lower(username)='radchenko_lyudmyla'")
+                con.execute("UPDATE accounts SET username='valentynbespeka' WHERE lower(username)='valentinbezpeka'")
+            red_.add_account("ЛЮДА", uid_of("@radchenko_liudmyla"), "radchenko_liudmyla")
+            red_.add_account("ВАЛЕНТИН", uid_of("@valentynbespeka"), "valentynbespeka")
+        import names as N
+        N.drop_forms({"VALENTINBEZPEKA"})
+        N.set_names("ВАЛЕНТИН", list(N.all_names("ВАЛЕНТИН")) + ["VALENTYNBESPEKA"])
+        kv_set("teams_fix1", "1")
+        log.info("команди: розподілено (GreenPost / Команда 2)")
+    except Exception:  # noqa: BLE001
+        log.exception("команди: розподіл не вдався")
 
 
 def people_dedupe():
@@ -14310,6 +14365,7 @@ async def main():
         people_fix_2()
         people_fix_3()
         people_fix_4()
+        teams_fix_1()
         people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику
