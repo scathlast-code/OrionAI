@@ -85,6 +85,8 @@ class Plugin(GreetUI, Base):
     VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg", "gr"}
 
     def is_view(self, args):
+        if args and args[0] == "rep":
+            return len(args) < 2 or args[1] != "ai"
         if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
             return len(args) == 1 or args[1] == "p"
         return not args or args[0] in self.VIEWS
@@ -883,7 +885,7 @@ class Plugin(GreetUI, Base):
             try:
                 ch = await self.report_fetch()
                 if ch:
-                    await self.host.notify_admins(f"📊 <b>Звіт змінився</b>: слайди {', '.join(map(str, ch[:20]))}.",
+                    await self.host.notify_admins("📊 <b>Звіт по SMM оновився</b> — нові цифри й аналітика всередині.",
                                                   [[("📊 Звіт", self.cb("rep"))]])
             except asyncio.CancelledError:
                 raise
@@ -891,28 +893,92 @@ class Plugin(GreetUI, Base):
                 pass
             await asyncio.sleep(1800)
 
-    def report_screen(self, chat, slide=None):
+    def report_hist(self, save=None):
+        """🗂 Історія звітів по місяцях: {"2026-11": {"title", "nets", "t"}} — для кварталів і років."""
+        f = self.dir / "report_hist.json"
+        if save is not None:
+            f.write_text(json.dumps(save, ensure_ascii=False))
+            return save
+        try:
+            return json.loads(f.read_text())
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def report_current(self):
+        """Поточний звіт → розібрана таблиця; кладемо в історію за його місяцем. -> (ключ місяця, звіт)."""
+        from plugins.editorial import smmreport as S
         d = self.report_data()
-        slides = d.get("slides") or []
-        rows = []
-        if slide is not None and str(slide).isdigit() and 0 <= int(slide) < len(slides):
-            k = int(slide)
-            text = f"📊 <b>Звіт · слайд {k + 1} з {len(slides)}</b>\n\n" + ("\n".join(esc(x) for x in slides[k]) or "<i>На слайді немає тексту.</i>")
-            rows.append(([("◀️", self.cb("rep", k - 1))] if k else []) + ([("▶️", self.cb("rep", k + 1))] if k + 1 < len(slides) else []))
-            rows.append([("📊 Усі слайди", self.cb("rep"))])
-        else:
-            t = d.get("t")
-            text = ("📊 <b>Звіт</b>\n\nБот лише читає звіт і щопівгодини перевіряє, чи він змінився (копія останньої версії зберігається в боті). "
-                    "Нічого в нього не вносить — правки лише людьми.\n\n"
-                    + (f"Слайдів: {len(slides)} · оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')}" if t else "Ще не завантажено.")
-                    + ("\n" + "\n".join(esc(x) for x in d.get("status", [])) if d.get("status") and not slides else ""))
-            btns = [(f"{k + 1}. {(sl[0] if sl else '—')[:26]}", self.cb("rep", k)) for k, sl in enumerate(slides[:40])]
-            rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
-            rows.append([("🔄 Оновити звіт", self.cb("repr"))])
-        rows.append([("📄 Відкрити оригінал", "url:" + self.REPORT_URL)])
-        rows.append([("« Редакція", self.cb())])
+        lines = [x for sl in (d.get("slides") or []) for x in sl]
+        if not lines:
+            return None, None
+        rep = S.parse(lines)
+        when = dt.datetime.fromtimestamp(d.get("t") or time.time(), self.tz())
+        key = S.period_key(rep.get("period"), when)
+        h = self.report_hist()
+        if rep["nets"] and (h.get(key) or {}).get("nets") != rep["nets"]:
+            h[key] = {"title": rep["title"], "nets": rep["nets"], "t": d.get("t")}
+            self.report_hist(h)
+        return key, rep
+
+    def report_screen(self, chat, mode=None, key=None):
+        """📊 Суцільний звіт з аналітикою: місяць (типово — поточний), квартал або рік."""
         from footnotes import html_cut
+        from plugins.editorial import smmreport as S
+        cur_key, cur = self.report_current()
+        h = self.report_hist()
+        d = self.report_data()
+        rows = []
+        if not cur and not h:
+            text = ("📊 <b>Звіт</b>\n\nЩе не завантажено." + ("\n" + "\n".join(esc(x) for x in d.get("status", [])) if d.get("status") else ""))
+        elif mode == "q" and key:
+            ks = sorted(k for k in h if S.quarter(k) == key)
+            rep = S.aggregate([h[k] for k in ks])
+            y, q = key.split("-Q")
+            text = S.render(rep, f"{q} квартал {y}" + (f" · дані за {len(ks)} з 3 міс." if len(ks) < 3 else ""))
+        elif mode == "y" and key:
+            ks = sorted(k for k in h if k.startswith(key + "-"))
+            rep = S.aggregate([h[k] for k in ks])
+            text = S.render(rep, f"{key} рік" + (f" · дані за {len(ks)} міс." if len(ks) < 12 else ""))
+        else:
+            key = key if mode == "m" and key in h else cur_key
+            rep = h.get(key) or cur
+            t = (h.get(key) or {}).get("t") or d.get("t")
+            ctxf = self.host.extra.get("smm_context")
+            try:
+                sctx = ctxf(key) if ctxf else {}
+            except Exception:  # noqa: BLE001
+                sctx = {}
+            text = S.render_full(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
+                                                     "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")
+        months = sorted(h, reverse=True)
+        if months:
+            rows.append([(("● " if (mode in (None, "m") and k == (key or cur_key)) else "") + S.key_label(k)[:3] + " " + k[2:4], self.cb("rep", "m", k))
+                         for k in months[:4]])
+            qs = sorted({S.quarter(k) for k in months}, reverse=True)[:2]
+            ys = sorted({k[:4] for k in months}, reverse=True)[:2]
+            rows.append([(f"📅 {q.split('-Q')[1]} кв. {q[2:4]}", self.cb("rep", "q", q)) for q in qs] + [(f"🗓 {y}", self.cb("rep", "y", y)) for y in ys])
+        rows.append([("🧠 Висновки ШІ", self.cb("rep", "ai", f"{mode or 'm'}~{key or cur_key or ''}")), ("🔄 Оновити звіт", self.cb("repr"))])
+        rows.append([("📄 Оригінал", "url:" + self.REPORT_URL), ("« Редакція", self.cb())])
         return html_cut(text, 4000), [r for r in rows if r]
+
+    async def report_ai(self, chat, mk):
+        """🧠 Короткі висновки й поради ШІ (безкоштовні моделі) до звіту."""
+        mode, _, key = mk.partition("~")
+        text, _rows = self.report_screen(chat, mode, key)
+        plain = re.sub(r"<[^>]+>", "", text)
+        ask = getattr(self.host, "ask_ai", None)
+        out = ""
+        if ask:
+            try:
+                out, _m = await asyncio.wait_for(ask(
+                    "Ось звіт по соцмережах екологічного медіа GreenPost разом із переходами за UTM-мітками й статистикою телеграм-каналу. "
+                    "Дай 4–6 коротких висновків українською: що росте, що просідає, можлива причина й конкретна порада для кожної мережі "
+                    "(час, формати, теми). Без вигаданих цифр — лише з того, що є.\n\n" + plain[:3500],
+                    system="Ти — аналітик SMM.", label="📊 Звіт"), 90)
+            except Exception:  # noqa: BLE001
+                out = ""
+        body = esc((out or "").strip()) or "ШІ зараз недоступний — спробуйте пізніше. Висновки без ШІ — у блоці «📈 Аналітика»."
+        return (text + "\n\n🧠 <b>Висновки ШІ</b>\n<blockquote expandable>" + body[:1800] + "</blockquote>")[:4096], _rows
 
     # ---------------------------------------------------------------- маршрути
     async def route(self, update, ctx, chat, args):
@@ -1142,11 +1208,13 @@ class Plugin(GreetUI, Base):
                 else:
                     con.execute("DELETE FROM posts WHERE id=?", (int(x),))
             return None, self.posts_screen(chat)
+        if a == "rep" and x == "ai":
+            return None, await self.report_ai(chat, y or "")
         if a == "rep":
-            return None, self.report_screen(chat, x)
+            return None, self.report_screen(chat, x, y)
         if a == "repr":
             ch = await self.report_fetch()
-            return (f"Змінено слайди: {', '.join(map(str, ch))}" if ch else "Оновлено"), self.report_screen(chat)
+            return ("🔄 Звіт змінився" if ch else "Оновлено"), self.report_screen(chat)
         return None, self.home(chat)
 
     async def on_text(self, update, ctx, chat, key, data, text):

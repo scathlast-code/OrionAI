@@ -1,0 +1,310 @@
+"""📊 Звіт по SMM: з «набору знаків» (текст слайдів підряд) — у суцільний звіт з аналітикою.
+
+Звіт (Google Презентація, лише читаємо) — таблиця: мережа (FACEBOOK, INSTAGRAM…) → рядки
+«Тип · Мета · на початку · на кінець · ріст/падіння · підписалось · відписалось».
+Бот розбирає її, зберігає кожен місяць в історії й показує місяць, квартал (сума місяців) і рік.
+"""
+from __future__ import annotations
+
+import re
+
+from plugins import esc
+
+MONTHS = ["січ", "лют", "берез", "квіт", "трав", "черв", "лип", "серп", "верес", "жовт", "листопад", "груд"]
+MONTH_NAMES = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень",
+               "Листопад", "Грудень"]
+NET_ICON = {"FACEBOOK": "📘", "INSTAGRAM": "📸", "TELEGRAM": "✈️", "TIKTOK": "🎵", "YOUTUBE": "▶️", "X": "✖️", "TWITTER": "✖️",
+            "THREADS": "🧵", "TUMBLR": "📓", "САЙТ": "🌐", "SITE": "🌐", "LINKEDIN": "💼", "VIBER": "💜"}
+HEAD_WORDS = ("тип", "мета", "показники", "ріст", "підписал", "відписал", "звіт")
+NUM = re.compile(r"[-−–+]?\s*\d[\d\s  .,]*")
+
+
+def num(s):
+    """«274 994» → 274994; «0,07%» → 0.07; не число → None."""
+    t = str(s).replace(" ", " ").replace(" ", " ")
+    m = re.search(r"\d[\d ]*(?:[.,]\d+)?", t)
+    if not m:
+        return None
+    v = m.group(0).replace(" ", "").replace(",", ".")
+    try:
+        return float(v) if "." in v else int(v)
+    except ValueError:
+        return None
+
+
+def is_net(line):
+    t = line.strip()
+    return bool(t) and not re.search(r"\d", t) and (t.upper() in NET_ICON or (t == t.upper() and re.search(r"[A-ZА-ЯІЇЄҐ]{2,}", t) and len(t) <= 20))
+
+
+def is_numeric(line):
+    t = line.strip().lstrip("➕➖+-−–— ").strip()
+    return bool(t) and bool(re.fullmatch(r"[\d\s  .,]+(?:\s*\([\d\s.,]+%\))?%?", t))
+
+
+def parse(lines):
+    """Рядки звіту (усі слайди підряд) → {"title", "period": (рік, місяць) | None, "nets": [{"name", "rows": [...]}]}."""
+    lines = [" ".join(str(x).split()) for x in lines if str(x).strip()]
+    title = next((x for x in lines if not is_net(x) and not is_numeric(x)), "Звіт по SMM")
+    out = {"title": title, "period": period_of(" ".join(lines)), "nets": []}
+    cur = None
+    row = None
+    for ln in lines:
+        if is_net(ln) and not any(ln.lower().startswith(w) for w in HEAD_WORDS):
+            cur = {"name": ln.strip().upper(), "rows": []}
+            out["nets"].append(cur)
+            row = None
+            continue
+        if cur is None:
+            continue
+        if is_numeric(ln):
+            if row is None:
+                row = {"type": "", "goal": "", "nums": []}
+                cur["rows"].append(row)
+            sign = -1 if ln.strip()[:1] in "➖-−–—" else 1
+            row["nums"].append((num(ln), sign, "%" in ln))
+            continue
+        # текст: новий рядок (тип), якщо в попередньому вже є числа; інакше — мета
+        if row is None or row["nums"]:
+            row = {"type": ln, "goal": "", "nums": []}
+            cur["rows"].append(row)
+        elif not row["goal"]:
+            row["goal"] = ln
+    for n in out["nets"]:
+        rows = []
+        for r in n["rows"]:
+            vals = [v for v in r["nums"] if v[0] is not None]
+            plain = [v for v in vals if not v[2]]
+            if len(plain) < 2:
+                continue
+            start, end = plain[0][0], plain[1][0]
+            rest = vals[2:]
+            rest = [v for v in rest if not v[2]] if any(v[2] for v in vals[2:3]) else rest[1:]  # пропускаємо «ріст/падіння (х%)»
+            sub = next((v[0] for v in rest if v[1] > 0), None)
+            uns = next((v[0] for v in rest if v[1] < 0), None)
+            rows.append({"type": r["type"], "goal": r["goal"], "start": start, "end": end, "sub": sub, "unsub": uns})
+        n["rows"] = rows
+    out["nets"] = [n for n in out["nets"] if n["rows"]]
+    return out
+
+
+def period_of(text):
+    t = text.lower()
+    y = re.search(r"\b(20\d\d)\b", t)
+    for i, m in enumerate(MONTHS):
+        if re.search(r"\b" + m, t):
+            return (int(y.group(1)) if y else None, i + 1)
+    d = re.search(r"\b\d{1,2}\.(\d{1,2})\.(20\d\d)\b", t)
+    if d:
+        return (int(d.group(2)), int(d.group(1)))
+    return None
+
+
+def fmt(v):
+    if v is None:
+        return "—"
+    if isinstance(v, float) and not v.is_integer():
+        return f"{v:.2f}".replace(".", ",")
+    return f"{int(v):,}".replace(",", " ")
+
+
+def delta(a, b):
+    if a is None or b is None:
+        return ""
+    d = b - a
+    pct = (d / a * 100) if a else 0
+    arrow = "🟢 ▲" if d > 0 else ("🔴 ▼" if d < 0 else "⚪️ =")
+    p = f"{abs(pct):.1f}".replace(".", ",").rstrip("0").rstrip(",") if abs(pct) >= 0.1 else f"{abs(pct):.2f}".replace(".", ",")
+    return f"{arrow} {fmt(abs(d))} ({'+' if d > 0 else '−' if d < 0 else ''}{p}%)"
+
+
+def kind(r):
+    t = (r["type"] + " " + r["goal"]).lower()
+    if "охоп" in t or "впізна" in t or "перегляд" in t:
+        return "reach"
+    if "залуч" in t or "взаєм" in t or "реакц" in t:
+        return "eng"
+    if "підпис" in t or "всього" in t:
+        return "subs"
+    return "other"
+
+
+def aggregate(reports):
+    """Кілька місяців (за порядком) → один звіт: початок першого, кінець останнього, підписки/відписки — сума."""
+    nets = {}
+    order = []
+    for rep in reports:
+        for n in rep["nets"]:
+            if n["name"] not in nets:
+                nets[n["name"]] = {}
+                order.append(n["name"])
+            for r in n["rows"]:
+                k = r["type"] or r["goal"]
+                a = nets[n["name"]].get(k)
+                if a is None:
+                    nets[n["name"]][k] = dict(r)
+                else:
+                    a["end"] = r["end"]
+                    for f in ("sub", "unsub"):
+                        if r.get(f) is not None:
+                            a[f] = (a.get(f) or 0) + r[f]
+    title = re.sub(r"\s+(за|—|-)\s+.*$", "", reports[-1]["title"]) if reports else ""
+    return {"title": title, "nets": [{"name": n, "rows": list(nets[n].values())} for n in order]}
+
+
+def analytics(rep):
+    """Висновки без ШІ: загальні підсумки, лідери й просідання, залученість (ER)."""
+    tot = {"reach": [0, 0], "eng": [0, 0], "subs": [0, 0]}
+    sub = uns = 0
+    moves = []
+    er = []
+    for n in rep["nets"]:
+        rr = {kind(r): r for r in n["rows"]}
+        for k in tot:
+            if k in rr:
+                tot[k][0] += rr[k]["start"] or 0
+                tot[k][1] += rr[k]["end"] or 0
+        if "subs" in rr:
+            sub += rr["subs"].get("sub") or 0
+            uns += rr["subs"].get("unsub") or 0
+        if "reach" in rr and rr["reach"]["start"]:
+            moves.append(((rr["reach"]["end"] - rr["reach"]["start"]) / rr["reach"]["start"] * 100, n["name"]))
+        if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
+            er.append((rr["eng"]["end"] / rr["reach"]["end"] * 100, n["name"]))
+    L = []
+    if tot["reach"][0]:
+        L.append(f"• Охоплення разом: {fmt(tot['reach'][1])} — {delta(*tot['reach'])}")
+    if tot["eng"][0]:
+        L.append(f"• Взаємодії разом: {fmt(tot['eng'][1])} — {delta(*tot['eng'])}")
+    if tot["subs"][0]:
+        L.append(f"• Підписників разом: {fmt(tot['subs'][1])} — {delta(*tot['subs'])}" + (f" (прийшло {fmt(sub)}, пішло {fmt(uns)})" if sub or uns else ""))
+    if moves:
+        moves.sort()
+        best, worst = moves[-1], moves[0]
+        if best[0] > 0:
+            L.append(f"• Найкраще зросло охоплення: {best[1].title()} (+{best[0]:.1f}%)".replace(".", ","))
+        if worst[0] < 0:
+            L.append(f"• Найбільше просіло: {worst[1].title()} ({worst[0]:.1f}%)".replace(".", ","))
+    if er:
+        er.sort()
+        L.append("• Залученість (взаємодії / охоплення): " + ", ".join(f"{n.title()} {v:.1f}%".replace(".", ",") for v, n in reversed(er)))
+        if len(er) > 1:
+            L.append(f"  Найактивніша аудиторія — {er[-1][1].title()}.")
+    if sub and uns:
+        L.append(f"• Баланс підписок: {'+' if sub >= uns else '−'}{fmt(abs(sub - uns))} — " + ("аудиторія росте" if sub > uns else "відтік більший за приплив" if uns > sub else "без змін"))
+    return L
+
+
+def render(rep, label):
+    """Суцільний звіт одним повідомленням: усі мережі, цифри з динамікою й аналітика."""
+    L = [f"📊 <b>{esc(rep.get('title') or 'Звіт по SMM')}</b>", f"🗓 <b>{esc(label)}</b>", ""]
+    if not rep["nets"]:
+        return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
+    for n in rep["nets"]:
+        L.append(f"{NET_ICON.get(n['name'], '🔹')} <b>{esc(n['name'].title())}</b>")
+        for r in n["rows"]:
+            name = r["type"] or r["goal"]
+            goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
+            L.append(f"• {esc(name)}{goal}: <b>{fmt(r['end'])}</b>  {delta(r['start'], r['end'])}")
+            L.append(f"   було {fmt(r['start'])}" + (f" · ➕ {fmt(r['sub'])} підписалось" if r.get("sub") is not None else "")
+                     + (f" · ➖ {fmt(r['unsub'])} відписалось" if r.get("unsub") is not None else ""))
+        L.append("")
+    an = analytics(rep)
+    if an:
+        L += ["📈 <b>Аналітика</b>", "<blockquote>" + "\n".join(esc(x) for x in an) + "</blockquote>"]
+    return "\n".join(L)
+
+
+def period_key(p, fallback):
+    if p and p[1]:
+        return f"{p[0] or fallback.year}-{p[1]:02d}"
+    return f"{fallback.year}-{fallback.month:02d}"
+
+
+def key_label(k):
+    y, m = k.split("-")
+    return f"{MONTH_NAMES[int(m) - 1]} {y}"
+
+
+def quarter(k):
+    y, m = k.split("-")
+    return f"{y}-Q{(int(m) - 1) // 3 + 1}"
+
+
+WD_NAMES = ["понеділок", "вівторок", "середа", "четвер", "п'ятниця", "субота", "неділя"]
+
+
+def context_block(ctx):
+    """🔗 UTM-переходи й ✈️ телеграм-канал GreenPost за той самий місяць."""
+    L = []
+    u = (ctx or {}).get("utm")
+    if u:
+        L.append("🔗 <b>Переходи за UTM-мітками</b>")
+        L.append(f"• Кліків за місяць: <b>{fmt(u['clicks'])}</b>" + (f" (ще {fmt(u['shortio_all_time'])} у Short.io за весь час)" if u.get("shortio_all_time") else ""))
+        if u.get("networks"):
+            L.append("• Звідки: " + ", ".join(f"{esc(str(k))} {fmt(n)}" for k, n in u["networks"]))
+        if u.get("articles"):
+            L.append("• Найбільше переходів: " + "; ".join(f"{esc(str(k).split('//')[-1][:45])} — {fmt(n)}" for k, n in u["articles"]))
+        L.append("")
+    t = (ctx or {}).get("tg")
+    if t:
+        L.append("✈️ <b>Телеграм-канал GreenPost</b>")
+        L.append(f"• Дописів: <b>{t['posts']}</b> · переглядів: <b>{fmt(t['views'])}</b> · у середньому {fmt(t['avg'])} на допис"
+                 + (f" ({delta(t['prev_avg'], t['avg'])} до попередніх 30 днів)" if t.get("prev_avg") else ""))
+        L.append(f"• Реакцій {fmt(t['likes'])} · поширень {fmt(t['reposts'])} · коментарів {fmt(t['comments'])}")
+        for title, url, v in t.get("top", []):
+            L.append(f"• 🔝 <a href=\"{esc(url)}\">{esc(title or 'допис')}</a> — {fmt(v)}")
+        L.append("")
+    return L
+
+
+def advice(rep, ctx):
+    """💡 Подальші поради — з цифр самого звіту, UTM-переходів і каналу (без ШІ, нічого не вигадуємо)."""
+    T = []
+    for n in rep["nets"]:
+        rr = {kind(r): r for r in n["rows"]}
+        nm = n["name"].title()
+        re_, en, su = rr.get("reach"), rr.get("eng"), rr.get("subs")
+        if re_ and re_["start"] and (re_["end"] - re_["start"]) / re_["start"] <= -0.1:
+            if en and en["start"] and en["end"] >= en["start"]:
+                T.append(f"{nm}: охоплення впало, а взаємодії тримаються — аудиторія лояльна, але алгоритм показує менше. "
+                         "Більше форматів, які мережа просуває (відео/рілс, каруселі), і частіші публікації в пікові години.")
+            elif en:
+                T.append(f"{nm}: просіли й охоплення, й взаємодії — перегляньте теми й подачу: що з минулого місяця «зайшло», те й повторити; "
+                         "додати заклики до обговорення.")
+            else:
+                T.append(f"{nm}: охоплення впало більш ніж на 10% — перевірте частоту й час публікацій, додайте формати, які мережа просуває.")
+        elif re_ and re_["start"] and (re_["end"] - re_["start"]) / re_["start"] >= 0.1:
+            T.append(f"{nm}: охоплення зросло — закріпіть успіх: ті самі формати й час публікацій, частіше.")
+        if su and su.get("unsub") and su.get("sub") is not None and su["unsub"] > su["sub"]:
+            T.append(f"{nm}: відписок більше, ніж підписок — менше повторів і реклами, більше корисного; перевірте частоту дописів.")
+        if re_ and en and re_["end"] and en["end"] / re_["end"] < 0.02:
+            T.append(f"{nm}: низька залученість (<2%) — питання до читачів, опитування, коротші тексти з чітким висновком.")
+    u = (ctx or {}).get("utm")
+    if u is not None:
+        if not u.get("clicks"):
+            T.append("UTM: переходів за місяць майже немає — публікуйте саме короткі посилання з міток, тоді видно, яка мережа веде людей на сайт.")
+        elif u.get("networks"):
+            best = u["networks"][0][0]
+            T.append(f"UTM: найбільше людей на сайт приводить {best} — ставте туди посилання на ключові матеріали першими.")
+    t = (ctx or {}).get("tg")
+    if t:
+        if t.get("prev_avg") and t["avg"] < t["prev_avg"] * 0.85:
+            T.append("Телеграм: перегляди на допис нижчі, ніж місяцем раніше — менше дрібних дописів, більше сильних тем і фото/відео.")
+        if t.get("best_hour") is not None:
+            T.append(f"Телеграм: найбільше переглядів збирають дописи близько {t['best_hour']:02d}:00 — важливе публікуйте в цей час; "
+                     f"найактивніший день — {WD_NAMES[t['busy_wd']]}.")
+        if t.get("top"):
+            T.append("Телеграм: теми з топу місяця варто продовжити й розкласти на інші мережі (картка, відео, допис).")
+    return T
+
+
+def render_full(rep, label, ctx=None):
+    base = render(rep, label)
+    extra = context_block(ctx)
+    tips = advice(rep, ctx)
+    if extra:
+        base += "\n\n" + "\n".join(extra).rstrip()
+    if tips:
+        base += "\n\n💡 <b>Що робити далі</b>\n<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"
+    return base

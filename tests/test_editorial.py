@@ -153,3 +153,15 @@ def test_owner_never_removed(tmp_path):
     p.set_person("Василіск", "archived")
     assert "ОЛЕКСАНДР" in [x.upper() for x in p.people()]
     assert p.people_off("removed") == [] and p.people_off("archived") == []
+
+
+def test_smm_report_parse_and_render():
+    from plugins.editorial import smmreport as S
+    lines = "Звіт по SMM|Тип|Мета|FACEBOOK|Охоплення|Впізнаваність|274 994|261 289|➖ 13 705 (5%)|Підписники|Всього|107 710|107 638|➖ 71 (0,07%)|➕ 74|➖ 75".split("|")
+    r = S.parse(lines)
+    fb = r["nets"][0]
+    assert fb["name"] == "FACEBOOK" and fb["rows"][0]["start"] == 274994 and fb["rows"][1]["sub"] == 74 and fb["rows"][1]["unsub"] == 75
+    t = S.render(r, "Листопад 2026")
+    assert "Аналітика" in t and "Facebook" in t and "▼" in t
+    q = S.aggregate([r, r])
+    assert q["nets"][0]["rows"][1]["sub"] == 148

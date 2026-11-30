@@ -23,6 +23,7 @@ import math
 import logging
 import os
 import re
+from collections import Counter
 import sqlite3
 import socket
 import time
@@ -3314,7 +3315,7 @@ PLUGINS = orion_plugins.Registry(orion_plugins.Host(
     cancel_input=lambda chat: AWAIT.pop(chat, None),
     bot=lambda: _plugin_bot(),
     tz=TZ,
-    extra={"kb": lambda rows: kb(rows), "user_name": lambda c: sp_who(c), "grant_access": lambda raw: _grant_access(raw), "has_access": lambda uid: is_allowed_id(uid), "secret": MCP_SECRET, "sticker_select": _plugin_sticker_select,
+    extra={"smm_context": lambda key: smm_context(key), "kb": lambda rows: kb(rows), "user_name": lambda c: sp_who(c), "grant_access": lambda raw: _grant_access(raw), "has_access": lambda uid: is_allowed_id(uid), "secret": MCP_SECRET, "sticker_select": _plugin_sticker_select,
            "chat_answer": lambda chat, text: _plugin_chat_answer(chat, text),
            "real_bot": lambda: tg_app.bot if tg_app else None, "hubclient": hub,
            "touched_since": lambda chat, t: LAST_CB.get(chat, 0) > t,
@@ -7520,7 +7521,54 @@ def whatsnew_items(limit=6):
     except OSError:
         return []
     heads = re.findall(r"^## (\d\d\.\d\d\.\d{4}) — (.+)$", txt, re.M)
-    return [f"{d[:5]} · {t}" for d, t in heads[::-1][:limit]]
+    clean = [re.sub(r"\s*\{[^}]*\}\s*$", "", t) for _d, t in heads]
+    return [f"{d[:5]} · {c}" for (d, _t), c in list(zip(heads, clean))[::-1][:limit]]
+
+
+def whatsnew_target(title):
+    """Куди веде пункт «Що нового»: явна позначка {m:…} у заголовку журналу, інакше — найближчий розділ за назвою (🧭)."""
+    try:
+        txt = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "31-zhurnal.md"), encoding="utf-8").read()
+    except OSError:
+        txt = ""
+    t = title.split(" · ", 1)[-1]
+    m = re.search(r"^## \d\d\.\d\d\.\d{4} — " + re.escape(t) + r"\s*\{((?:m|help):[^}]+)\}\s*$", txt, re.M)
+    if m:
+        return m.group(1).split()[0]
+    global _FM
+    try:
+        import featuremap
+        if _FM is None:
+            _FM = featuremap.FeatureMap(sys.modules[__name__])
+        hits = _FM.match(re.sub(r"[^\w\s'’-]", " ", t), 1)
+        if hits and hits[0][0] >= 0.34:
+            return hits[0][1]["data"]
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def go_link(data):
+    """Посилання-дотик у тексті: t.me/бот?start=go_… → бот відкриває цей екран (назви розділів — у kv, бо в посиланні лише 64 знаки)."""
+    import hashlib
+    h = hashlib.md5(data.encode()).hexdigest()[:10]
+    try:
+        d = json.loads(kv_get("go_links") or "{}")
+    except ValueError:
+        d = {}
+    if d.get(h) != data:
+        d[h] = data
+        kv_set("go_links", json.dumps(dict(list(d.items())[-300:]), ensure_ascii=False))
+    return f"https://t.me/{BOT_USERNAME}?start=go_{h}" if BOT_USERNAME else ""
+
+
+def whatsnew_lines(items):
+    out = []
+    for x in items:
+        tg = whatsnew_target(x)
+        url = go_link(tg) if tg else ""
+        out.append(f'• <a href="{url}">{esc(x)}</a>' if url else f"• {esc(x)}")
+    return out
 
 
 TEXT_CHECK_SYS = ("Ти — коректор і фактчекер редакції GreenPost. Перевіряєш український текст і відповідаєш українською, стисло, пунктами. "
@@ -7633,8 +7681,8 @@ async def tip_ai():
 
 def scr_whatsnew():
     items = whatsnew_items(12)
-    text = "🆕 <b>Що нового в боті</b>\n\n" + ("\n".join(f"• {esc(x)}" for x in items) or "Поки нічого.") + \
-           "\n\nКнопки в старих повідомленнях працюють як і раніше — натискати /start не обов'язково."
+    text = "🆕 <b>Що нового в боті</b>\n\n" + ("\n".join(whatsnew_lines(items)) or "Поки нічого.") + \
+           "\n\nТоркніться рядка — бот відкриє оновлене місце, щоб подивитись самому. Кнопки в старих повідомленнях працюють як і раніше."
     return text, [[("📖 Довідка", "help:main")], [HOME]]
 
 
@@ -7652,7 +7700,7 @@ async def whatsnew_maybe(bot, uid):
     if not items:
         return
     try:
-        await bot.send_message(uid, "🆕 <b>Бот оновився.</b> Головне:\n" + "\n".join(f"• {esc(x)}" for x in items),
+        await bot.send_message(uid, "🆕 <b>Бот оновився.</b> Головне (торкніться — відкриється):\n" + "\n".join(whatsnew_lines(items)),
                                parse_mode=ParseMode.HTML, disable_notification=True,
                                reply_markup=kb([[("🆕 Усе нове", "m:news"), ("✖️", "m:dismiss")]]))
     except Exception:  # noqa: BLE001
@@ -8907,6 +8955,48 @@ async def scr_utm_clicks(chat_id, days=30):
     per = [(("• " if (days or 0) == d else "") + lbl, f"m:utmclk:{d}") for d, lbl in ((7, "7 днів"), (30, "30 днів"), (90, "90 днів"), (0, "Увесь час"))]
     return text[:4000], [per[:2], per[2:], [("📗 Excel кліків", f"m:utmclx:{days}"), ("🔄 Оновити Short.io", "m:utmsync")],
                          [("➕ Додати посилання", "m:utmadd")]]
+
+
+def smm_context(key):
+    """📊 Для звіту по SMM: переходи за UTM-мітками й статистика телеграм-каналу GreenPost за місяць key («2026-11»)."""
+    import calendar as _cal
+    y, m = int(key[:4]), int(key[5:7])
+    t0 = datetime(y, m, 1, tzinfo=TZ).timestamp()
+    t1 = datetime(y, m, _cal.monthrange(y, m)[1], 23, 59, 59, tzinfo=TZ).timestamp()
+    out = {}
+    try:  # 🔗 UTM: кліки за місяць (власні короткі посилання; Short.io віддає лише за весь час)
+        rep = clicks().report(days=max(1, int((time.time() - t0) / 86400) + 1))
+        days = {d: n for d, n in rep["day"].items() if d.startswith(key)}
+        tot = sum(days.values())
+        if tot or rep.get("shortio"):
+            out["utm"] = {"clicks": tot, "shortio_all_time": rep.get("shortio", 0),
+                          "networks": rep["network"].most_common(5), "articles": rep["article"].most_common(3),
+                          "hours": rep["hour"].most_common(3), "devices": rep["device"].most_common(3)}
+    except Exception:  # noqa: BLE001
+        log.info("звіт: UTM недоступні", exc_info=True)
+    try:  # ✈️ телеграм-канал GreenPost: дописи, перегляди, реакції, поширення
+        from plugins.newsroom.gparchive import GP_SRC
+        news = PLUGINS.get("news")
+        rows = news.desk.q("SELECT title, url, at, views, likes, reposts, comments FROM ours_posts WHERE source=? AND at BETWEEN ? AND ?",
+                           (GP_SRC, t0, t1)) if news else []
+        prev = news.desk.q("SELECT views FROM ours_posts WHERE source=? AND at BETWEEN ? AND ?", (GP_SRC, t0 - 31 * 86400, t0 - 1)) if news else []
+        if rows:
+            v = [int(r["views"] or 0) for r in rows]
+            pv = [int(r["views"] or 0) for r in prev]
+            wd = Counter(datetime.fromtimestamp(r["at"], TZ).weekday() for r in rows)
+            hr = Counter()
+            for r in rows:
+                hr[datetime.fromtimestamp(r["at"], TZ).hour] += int(r["views"] or 0)
+            top = sorted(rows, key=lambda r: -int(r["views"] or 0))[:3]
+            out["tg"] = {"posts": len(rows), "views": sum(v), "avg": sum(v) // max(1, len(v)),
+                         "prev_avg": (sum(pv) // len(pv)) if pv else None, "prev_posts": len(pv),
+                         "likes": sum(int(r["likes"] or 0) for r in rows), "reposts": sum(int(r["reposts"] or 0) for r in rows),
+                         "comments": sum(int(r["comments"] or 0) for r in rows),
+                         "top": [((r["title"] or "")[:70], r["url"], int(r["views"] or 0)) for r in top],
+                         "busy_wd": wd.most_common(1)[0][0], "best_hour": hr.most_common(1)[0][0] if hr else None}
+    except Exception:  # noqa: BLE001
+        log.info("звіт: статистика каналу недоступна", exc_info=True)
+    return out
 
 
 def scr_utm_stats():
@@ -12049,6 +12139,17 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return await update.message.reply_text("👋 Вітаю! Заявку на доступ надіслано — щойно її схвалять, бот одразу запрацює й напише вам. "
                                                    "Застосунок теж відкриється автоматично.")
         return await deny(update)
+    if ctx.args and ctx.args[0].startswith("go_"):  # 🆕 дотик до пункту «Що нового» → оновлене місце
+        try:
+            target = json.loads(kv_get("go_links") or "{}").get(ctx.args[0][3:])
+        except ValueError:
+            target = None
+        try:
+            await update.message.delete()  # службове «/start go_…» прибираємо з чату
+        except Exception:  # noqa: BLE001
+            pass
+        if target:
+            return await open_data(update, ctx, target, edit=False)
     if ctx.args and ctx.args[0].startswith("inb_") and is_admin_id(user.id):  # 📮 дотик до імені людини → переписка з нею
         inb = PLUGINS.get("inb")
         uid = ctx.args[0][4:]
