@@ -1038,6 +1038,9 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
         empty = "" if ds else "\n\nТут поки порожньо."
         return f"📰 <b>{f[1]}</b>" + empty, rows
 
+    def desk_cb_list(self, back):
+        return self.cb("Fl", back["origin"], back["ref"], "prio")
+
     def card(self, did):
         d = self.store.draft(did)
         if not d:
@@ -1081,6 +1084,9 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             rows.append([(f"🗂 Тема вже була · {len(ow)}", self.cb("ow", i))])
             text = text[:3800] + f"\n\n🗂 <i>Ми вже писали на цю тему: {len(ow)} схожих, востаннє {datetime.fromtimestamp(max(r['at'] for r in ow)):%d.%m.%Y}.</i>"
         rows.append([("🌐 Переклад", self.cb("tr", i)), ("⋯ Ще", self.cb("more", i)), ("« Чернетки", self.cb("ls", "new"))])
+        back = self.store.get(f"draft_finds:{i}")
+        if back and back.get("origin"):  # 🔙 до списку знайденого, з якого писали
+            rows.append([("🔎 До знайденого списку", self.desk_cb_list(back))])
         return text, rows
 
     def len_screen(self, did):
@@ -1360,6 +1366,12 @@ class Plugin(MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArchiveUI, Ours
             return "✅ Схвалено", self.card(d["id"])
         if a == "no":
             st.update_draft(int(x), keep_version=True, status="rejected", decided_by=chat)
+            back = st.get(f"draft_finds:{int(x)}")
+            if back and back.get("origin"):  # чернетка зі знайденого — назад до того самого списку, щоб обрати іншу тему
+                for fid in back.get("ids") or []:
+                    if (self.desk.find(fid) or {}).get("status") == "used":
+                        self.desk.update_find(fid, status="new")
+                return "❌ Чернетку відхилено — оберіть іншу тему", self.finds_screen(back["origin"], back["ref"])
             return "❌ Відхилено", self.card(int(x))
         if a == "re":
             st.update_draft(int(x), keep_version=True, status="draft")
