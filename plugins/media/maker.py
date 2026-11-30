@@ -348,3 +348,250 @@ class MakerUI:
             await self.cov_send(chat)
             return None, None
         return None, self.cov_screen(chat)
+
+
+# ---------------------------------------------------------------- ✂️ монтаж: різати, зшивати, музика, звук, колажі
+LAYOUTS = {"21": (2, 1), "12": (1, 2), "22": (2, 2), "31": (3, 1), "13": (1, 3), "33": (3, 3)}
+
+
+async def _ff(*args, timeout=600):
+    proc = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-loglevel", "error", *args, stderr=asyncio.subprocess.PIPE)
+    try:
+        _o, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("ffmpeg працював задовго — спробуйте коротші файли")
+    if proc.returncode != 0:
+        raise RuntimeError((err or b"").decode("utf-8", "ignore")[-300:] or "ffmpeg не впорався")
+
+
+async def _probe(path):
+    """-> (тривалість, є_відео, є_звук)."""
+    proc = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+                                                "-of", "compact", str(path), stdout=asyncio.subprocess.PIPE)
+    out, _e = await proc.communicate()
+    t = out.decode("utf-8", "ignore")
+    import re as _re
+    m = _re.search(r"duration=([\d.]+)", t)
+    return (float(m.group(1)) if m else 0.0), "codec_type=video" in t, "codec_type=audio" in t
+
+
+def parse_time(s):
+    """«1:05», «65», «0:01:05.5» → секунди."""
+    s = (s or "").strip().replace(",", ".")
+    if not s:
+        return None
+    parts = s.split(":")
+    try:
+        v = 0.0
+        for p in parts:
+            v = v * 60 + float(p)
+        return v
+    except ValueError:
+        return None
+
+
+def make_collage(photos, layout, gap=12, frame=True):
+    """Колаж: сітка колонок×рядків, кожне фото заповнює свою клітинку; рамка й проміжки — кольором GreenPost."""
+    from PIL import Image
+    cols, rows = LAYOUTS[layout]
+    cw, ch = 1080 // cols, 1080 // rows
+    W, H = cw * cols + gap * (cols + 1), ch * rows + gap * (rows + 1)
+    bg = Image.new("RGB", (W, H), (196, 226, 200) if frame else (255, 255, 255))
+    for i, b in enumerate(photos[:cols * rows]):
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+        k = max(cw / im.width, ch / im.height)
+        im = im.resize((int(im.width * k) + 1, int(im.height * k) + 1), Image.LANCZOS)
+        im = im.crop(((im.width - cw) // 2, (im.height - ch) // 2, (im.width - cw) // 2 + cw, (im.height - ch) // 2 + ch))
+        c, r = i % cols, i // cols
+        bg.paste(im, (gap + c * (cw + gap), gap + r * (ch + gap)))
+    out = io.BytesIO()
+    bg.save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+
+class MontageUI:
+    """Мікс до плагіна Медіа: ✂️ монтаж (cb «mt»)."""
+
+    def mt_state(self, chat):
+        if not hasattr(self, "_mt"):
+            self._mt = {}
+        return self._mt.setdefault(chat, {"files": [], "layout": "22"})
+
+    def mt_screen(self, chat, note=""):
+        s = self.mt_state(chat)
+        self.armed[chat] = "mt"
+        kinds = {"video": "🎞", "audio": "🎵", "photo": "🖼"}
+        lines = ["✂️ <b>Монтаж</b>", "Надішліть сюди відео, аудіо чи фото (до 20 МБ кожне) — вони стануть у список по черзі.", ""]
+        lines += [f"{i}. {kinds[f['kind']]} {esc(f['name'])}" + (f" · {int(f['dur']) // 60}:{int(f['dur']) % 60:02d}" if f.get("dur") else "")
+                  for i, f in enumerate(s["files"], 1)] or ["Поки порожньо."]
+        if note:
+            lines += ["", note]
+        v = [f for f in s["files"] if f["kind"] == "video"]
+        a = [f for f in s["files"] if f["kind"] == "audio"]
+        p = [f for f in s["files"] if f["kind"] == "photo"]
+        rows = []
+        if v or a:
+            rows.append([("✂️ Вирізати фрагмент", self.cb("mt", "cut")), ("🔊 Звук окремо (MP3)", self.cb("mt", "mp3"))])
+        if len(v) >= 2 or len(a) >= 2:
+            rows.append([("🔗 Зшити по черзі", self.cb("mt", "join"))])
+        if v and a:
+            rows.append([("🎵 Музика поверх звуку", self.cb("mt", "mix", "mix")), ("🎵 Замість звуку", self.cb("mt", "mix", "rep"))])
+        if len(p) >= 2:
+            lay = [(("● " if s["layout"] == k else "") + f"{c}×{r}", self.cb("mt", "lay", k)) for k, (c, r) in LAYOUTS.items()]
+            rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
+        rows.append([("🧹 Очистити список", self.cb("mt", "clr")), ("« Медіа", self.cb())])
+        return "\n".join(lines)[:4000], rows
+
+    async def mt_file(self, msg):
+        s = self.mt_state(msg.chat_id)
+        f, kind, name = None, "", ""
+        if msg.video or msg.video_note or (msg.document and (msg.document.mime_type or "").startswith("video/")):
+            f, kind = msg.video or msg.video_note or msg.document, "video"
+        elif msg.audio or msg.voice or (msg.document and (msg.document.mime_type or "").startswith("audio/")):
+            f, kind = msg.audio or msg.voice or msg.document, "audio"
+        elif msg.photo or (msg.document and (msg.document.mime_type or "").startswith("image/")):
+            f, kind = (msg.photo[-1] if msg.photo else msg.document), "photo"
+        if not f:
+            return False
+        if (getattr(f, "file_size", 0) or 0) > 20 * 1024 * 1024:
+            await msg.reply_text("Файл більший за 20 МБ — Telegram не дає ботам такі завантажувати. Стисніть або надішліть коротший.")
+            return True
+        if len(s["files"]) >= 20:
+            await msg.reply_text("У списку вже 20 файлів — очистіть або зробіть щось із наявними.")
+            return True
+        tmp = Path(tempfile.mkdtemp(prefix="mt_"))
+        ext = {"video": ".mp4", "audio": ".m4a", "photo": ".jpg"}[kind]
+        name = getattr(f, "file_name", None) or f"{kind}{len(s['files']) + 1}{ext}"
+        path = tmp / ("in" + (Path(name).suffix or ext))
+        await (await f.get_file()).download_to_drive(str(path))
+        dur = (await _probe(path))[0] if kind != "photo" else 0
+        s["files"].append({"kind": kind, "path": str(path), "name": name[:40], "dur": dur})
+        t, rows = self.mt_screen(msg.chat_id)
+        await msg.reply_text(t, parse_mode="HTML", reply_markup=self.host.extra["kb"](rows))
+        return True
+
+    async def mt_send(self, chat, path, kind, caption):
+        bot = self.host.bot()
+        with open(path, "rb") as fh:
+            if kind == "video":
+                await bot.send_video(chat, fh, caption=caption, supports_streaming=True)
+            elif kind == "audio":
+                await bot.send_audio(chat, fh, caption=caption)
+            else:
+                await bot.send_photo(chat, fh, caption=caption)
+
+    def mt_run(self, chat, coro, label):
+        async def job():
+            try:
+                await coro
+            except Exception as exc:  # noqa: BLE001
+                log.exception("mt")
+                await self.host.notify(chat, f"⚠️ {label}: не вдалося — {esc(str(exc)[:200])}")
+        asyncio.get_running_loop().create_task(job())
+
+    async def mt_cut(self, chat, idx, a, b):
+        s = self.mt_state(chat)
+        f = s["files"][idx]
+        out = Path(f["path"]).with_name(f"cut{int(a)}-{int(b)}" + (".mp4" if f["kind"] == "video" else ".m4a"))
+        args = ["-ss", str(a), "-to", str(b), "-i", f["path"]]
+        args += (["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac"] if f["kind"] == "video" else ["-c:a", "aac", "-b:a", "192k"])
+        await _ff(*args, str(out))
+        await self.mt_send(chat, out, f["kind"], f"✂️ Фрагмент {a:g}–{b:g} с із «{f['name']}»")
+
+    async def mt_join(self, chat):
+        s = self.mt_state(chat)
+        vids = [f for f in s["files"] if f["kind"] == "video"]
+        auds = [f for f in s["files"] if f["kind"] == "audio"]
+        base = Path(s["files"][0]["path"]).parent
+        if len(vids) >= 2:
+            ins, fc = [], []
+            for i, f in enumerate(vids):
+                _d, _hv, ha = await _probe(f["path"])
+                ins += ["-i", f["path"]]
+                fc.append(f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{i}]")
+                fc.append(f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo[a{i}]" if ha else
+                          f"anullsrc=r=44100:cl=stereo,atrim=0:{max(0.1, f['dur'])}[a{i}]")
+            fc.append("".join(f"[v{i}][a{i}]" for i in range(len(vids))) + f"concat=n={len(vids)}:v=1:a=1[v][a]")
+            out = base / "joined.mp4"
+            await _ff(*ins, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
+                      "-crf", "22", "-c:a", "aac", str(out))
+            await self.mt_send(chat, out, "video", f"🔗 Зшито відео: {len(vids)}")
+        if len(auds) >= 2:
+            ins = sum((["-i", f["path"]] for f in auds), [])
+            fc = "".join(f"[{i}:a]" for i in range(len(auds))) + f"concat=n={len(auds)}:v=0:a=1[a]"
+            out = base / "joined.m4a"
+            await _ff(*ins, "-filter_complex", fc, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", str(out))
+            await self.mt_send(chat, out, "audio", f"🔗 Зшито аудіо: {len(auds)}")
+
+    async def mt_mix(self, chat, mode):
+        s = self.mt_state(chat)
+        v = next(f for f in s["files"] if f["kind"] == "video")
+        a = next(f for f in s["files"] if f["kind"] == "audio")
+        dur, _hv, ha = await _probe(v["path"])
+        out = Path(v["path"]).with_name("music.mp4")
+        if mode == "mix" and ha:
+            fc = f"[1:a]volume=0.35,afade=t=out:st={max(0, dur - 2)}:d=2[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=0[a]"
+        else:
+            fc = f"[1:a]afade=t=out:st={max(0, dur - 2)}:d=2[a]"
+        await _ff("-i", v["path"], "-stream_loop", "-1", "-i", a["path"], "-filter_complex", fc, "-map", "0:v", "-map", "[a]",
+                  "-c:v", "copy", "-c:a", "aac", "-t", str(dur), str(out))
+        await self.mt_send(chat, out, "video", "🎵 Музику додано" + (" поверх звуку відео" if mode == "mix" and ha else " замість звуку"))
+
+    async def mt_mp3(self, chat, idx):
+        f = self.mt_state(chat)["files"][idx]
+        out = Path(f["path"]).with_name("sound.mp3")
+        await _ff("-i", f["path"], "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(out))
+        await self.mt_send(chat, out, "audio", f"🔊 Звук із «{f['name']}»")
+
+    async def mt_route(self, chat, x, y):
+        s = self.mt_state(chat)
+        media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
+        if x == "clr":
+            s["files"] = []
+        elif x == "lay" and y in LAYOUTS:
+            s["layout"] = y
+        elif x == "cut":
+            if not media:
+                return "Спершу надішліть відео чи аудіо", self.mt_screen(chat)
+            self.ask(chat, "mtcut", None)
+            hint = "\n".join(f"{i + 1}. {esc(s['files'][i]['name'])}" for i in media)
+            return None, (f"✂️ Напишіть номер файлу й час «від–до», напр. <code>{media[-1] + 1} 0:15-0:45</code>\n"
+                          f"(без номера — останній файл)\n\n{hint}", [[("« Монтаж", self.cb("mt"))]])
+        elif x == "mp3" and media:
+            idx = media[-1]
+            self.mt_run(chat, self.mt_mp3(chat, idx), "Звук")
+            return "🔊 Витягую звук…", self.mt_screen(chat, "🔊 Звук останнього файлу прийде окремим повідомленням.")
+        elif x == "join":
+            self.mt_run(chat, self.mt_join(chat), "Зшивання")
+            return "🔗 Зшиваю…", self.mt_screen(chat, "🔗 Зшиваю по черзі — результат прийде окремим повідомленням.")
+        elif x == "mix":
+            self.mt_run(chat, self.mt_mix(chat, y), "Музика")
+            return "🎵 Додаю музику…", self.mt_screen(chat, "🎵 Готове відео прийде окремим повідомленням.")
+        elif x == "col":
+            photos = [Path(f["path"]).read_bytes() for f in s["files"] if f["kind"] == "photo"]
+            img = make_collage(photos, s["layout"])
+            await self.host.bot().send_photo(chat, io.BytesIO(img), caption=f"🧩 Колаж {LAYOUTS[s['layout']][0]}×{LAYOUTS[s['layout']][1]}")
+            await self.host.bot().send_document(chat, io.BytesIO(img), filename="collage.jpg", caption="🧩 Колаж файлом, без стиснення")
+            return "🧩 Готово", None
+        return None, self.mt_screen(chat)
+
+    def mt_cut_text(self, chat, text):
+        import re as _re
+        s = self.mt_state(chat)
+        media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
+        m = _re.match(r"\s*(?:(\d+)\s+)?([\d:.,]+)\s*[-–—]\s*([\d:.,]+)", text or "")
+        if not m or not media:
+            self.ask(chat, "mtcut", None)
+            return "Формат: номер від–до, напр. 2 0:15-0:45", None
+        idx = int(m.group(1)) - 1 if m.group(1) else media[-1]
+        a, b = parse_time(m.group(2)), parse_time(m.group(3))
+        if idx not in media or a is None or b is None or b <= a:
+            self.ask(chat, "mtcut", None)
+            return "Перевірте номер файлу й час: «до» має бути більше за «від»", None
+        dur = s["files"][idx].get("dur") or 0
+        if dur and a >= dur:
+            self.ask(chat, "mtcut", None)
+            return f"Файл триває лише {int(dur)} с", None
+        self.mt_run(chat, self.mt_cut(chat, idx, a, min(b, dur) if dur else b), "Фрагмент")
+        return "✂️ Вирізаю…", self.mt_screen(chat, "✂️ Фрагмент прийде окремим повідомленням.")
