@@ -65,7 +65,9 @@ from .feeds import fetch
 
 log = logging.getLogger("orion.plugins.newsroom.desk")
 TAG_IVS = [(1800, "30 хв"), (3600, "1 год"), (10800, "3 год"), (21600, "6 год"), (86400, "доба")]
-SORTS = [("prio", "⭐ Важливість"), ("time", "⏱ Час"), ("source", "📡 Джерело")]
+SORTS = [("prio", "⭐ Важл."), ("time", "⏱ Час"), ("source", "📡 Джерело"), ("story", "📚 Схожі"), ("topic", "🏷 За темою"), ("region", "📍 Регіони")]
+GROUP_BY = {"source": lambda f: f["source"] or domain(f["url"]) or "—", "story": lambda f: f"📚 історія #{f['story_id']}" if f["story_id"] else "📚 окремо",
+            "topic": lambda f: (f["score"] or {}).get("topic") or "без теми", "region": lambda f: (f["score"] or {}).get("region") or "регіон не вказано"}
 
 
 def short(s, n=40):
@@ -435,8 +437,13 @@ class DeskUI:
         name = title or ("🏷 " + (self.desk.tag(ref) or {}).get("query", "") if origin == "tag" else FOLDERS.get(folder, "🔎 Знайдене"))
         lines = [f"<b>{esc(name)}</b>", ""]
         rows, nums = [], []
+        last_g = None
         for n, f in enumerate(fs[:8], offset + 1):
             sc = f["score"]
+            g = GROUP_BY.get(sort)
+            if g and g(f) != last_g:  # 🗂 групи: джерело, історія (схожі матеріали), тема, регіон
+                last_g = g(f)
+                lines.append(f"\n<b>— {esc(str(last_g))} —</b>")
             lines.append(f"{n}. {prio_mark(f['priority'])} <b>{esc(short(f['title'], 110))}</b>\n"
                          f"   {esc(f['source'] or domain(f['url']))} · {age(f['published'])}" + (f" · {esc(sc.get('topic'))}" if sc.get("topic") else "")
                          + (f"\n   {esc(short(f['snippet'], 140))}" if f["snippet"] else "") + (f"\n   {esc(f['url'][:120])}" if f["url"] else ""))
@@ -445,7 +452,8 @@ class DeskUI:
             lines.append("Порожньо.")
         rows += [nums[i:i + 4] for i in range(0, len(nums), 4)]
         if origin and ref is not None and not only_ids:
-            rows.append([(("● " if sort == k else "") + t, self.cb("Fl", origin, ref, k)) for k, t in SORTS])
+            srt = [(("● " if sort == k else "") + t, self.cb("Fl", origin, ref, k)) for k, t in SORTS]
+            rows += [srt[:3], srt[3:]]
             nav = []
             if offset:
                 nav.append(("⬅️", self.cb("Fl", origin, ref, sort, max(0, offset - 8))))
