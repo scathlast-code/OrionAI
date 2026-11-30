@@ -37,3 +37,34 @@ def all_names(name):
     """Усі відомі імена людини (для пошуку в текстах)."""
     c = canon(name)
     return sorted(set(ALIASES.get(c, [c])) | {c})
+
+
+SAVE = None  # бот підставляє функцію, що зберігає прив'язки в базу
+
+
+def merge(target, other):
+    """Поєднати людей: other (і всі його імена) стає ще одним іменем target. -> канонічне ім'я target."""
+    global _MAP
+    t, o = canon(target), canon(other)
+    if t == o:
+        return t
+    group = set(ALIASES.get(t, [t])) | set(ALIASES.get(o, [o])) | {t, o}
+    ALIASES.pop(o, None)
+    ALIASES[t] = sorted(group)
+    _MAP = {a: k for k, v in ALIASES.items() for a in v + [k]}
+    if SAVE:
+        SAVE(ALIASES)
+    return t
+
+
+def split(name):
+    """Роз'єднати: ім'я знову окрема людина."""
+    global _MAP
+    n = " ".join(str(name or "").split()).upper()
+    c = canon(n)
+    if c == n:
+        return
+    ALIASES[c] = [x for x in ALIASES.get(c, []) if x != n]
+    _MAP = {a: k for k, v in ALIASES.items() for a in v + [k]}
+    if SAVE:
+        SAVE(ALIASES)

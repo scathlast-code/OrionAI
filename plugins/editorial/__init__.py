@@ -79,7 +79,7 @@ class Plugin(Base):
     admin_only = False
     summary = ("Новини, завдання, рішення й обговорення з редакційних чатів — списками з посиланнями на повідомлення й відповідальними; "
                "завдання з контент-плану з виконавцями. У чати бот сам нічого не пише.")
-    VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem"}
+    VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg"}
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
     def __init__(self, host):
@@ -633,9 +633,44 @@ class Plugin(Base):
         else:
             head = ("🗑 <b>Видалені</b>\n\nІмена, додані помилково (або з помилкою в контент-плані). Бот більше їх не показує, "
                     "навіть якщо ім'я знову з'явиться в плані. «↩️» — повернути.")
-        lines = [head, ""] + [f"• <code>{esc(n.upper())}</code>" for n in names]
-        btns = [(f"↩️ {n}", self.cb("pback", src[:1], k)) for k, n in enumerate(names)][:30]
-        return "\n".join(lines)[:4000], [btns[i:i + 2] for i in range(0, len(btns), 2)] + [[("« Люди", self.cb("pp"))]]
+        from names import all_names
+        lines = [head, "«↩️» — повернути · «🗑» — видалити · «🔗» — поєднати з іншою людиною (одна людина, кілька імен).", ""]
+        lines += [f"• <code>{esc(n.upper())}</code>" + (f" (ще: {esc(', '.join(x for x in all_names(n) if x != n.upper()))})"
+                                                          if len(all_names(n)) > 1 else "") for n in names]
+        rows = []
+        for k, n in enumerate(names[:30]):
+            r = [(f"↩️ {n}", self.cb("pback", src[:1], k)), ("🔗", self.cb("pmg", n[:24]))]
+            if src == "archived":
+                r.append(("🗑", self.cb("poffdel", n[:24])))
+            rows.append(r)
+        return "\n".join(lines)[:4000], rows + [[("« Люди", self.cb("pp"))]]
+
+    def merge_screen(self, chat, name):
+        """🔗 З ким поєднати: усі люди — у роботі й в архіві."""
+        from names import all_names, canon
+        pool = sorted(set(self.people()) | set(self.people_off("archived")), key=lambda x: x.upper())
+        pool = [p for p in pool if canon(p) != canon(name)]
+        lines = [f"🔗 <b>Поєднати <code>{esc(name.upper())}</code> з…</b>",
+                 "Оберіть людину — після цього бот вважатиме обидва імена однією людиною в плані, завданнях, редакції й календарі.",
+                 "Імена зараз: " + esc(", ".join(all_names(name)))]
+        btns = [(p, self.cb("pmgo", name[:20], p[:20])) for p in pool[:40]]
+        rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+        if len(all_names(name)) > 1:
+            rows.append([(f"✂️ Відокремити {x}", self.cb("psplit", x[:24])) for x in all_names(name) if x != canon(name)][:2])
+        return "\n".join(lines)[:4000], rows + [[("« Люди", self.cb("pp"))]]
+
+    def merge_people(self, src, dst):
+        """Поєднати src у dst: імена, завдання, акаунти. Архівний статус dst зберігається."""
+        import names as N
+        t = N.merge(dst, src)
+        with closing(self.db()) as con, con:
+            for r in con.execute("SELECT id, who FROM items WHERE who!=''").fetchall():
+                if N.canon(r[1]) == t and r[1] != dst:
+                    con.execute("UPDATE items SET who=? WHERE id=?", (dst, r[0]))
+            for r in con.execute("SELECT id, name FROM accounts").fetchall():
+                if N.canon(r[1]) == t and r[1] != dst:
+                    con.execute("UPDATE accounts SET name=? WHERE id=?", (dst, r[0]))
+        return t  # рядок людини src не видаляємо: його можна знову відокремити (✂️), а показ — одним іменем
 
     def person_screen(self, chat, k):
         ppl = self.people()
@@ -663,7 +698,8 @@ class Plugin(Base):
         n_open = self.open_tasks_of(n)
         if n_open:
             lines.append(f"\n📌 Відкритих завдань: {n_open}")
-        rows += [[("🗄 Архівувати (вже не працює)", self.cb("parch", k))], [("🗑 Видалити (додано помилково)", self.cb("pdelq", k))],
+        rows += [[("🔗 Поєднати з іншою людиною", self.cb("pmg", n[:24]))],
+                 [("🗄 Архівувати (вже не працює)", self.cb("parch", k))], [("🗑 Видалити (додано помилково)", self.cb("pdelq", k))],
                  [("« Люди", self.cb("pp"))]]
         return "\n".join(lines), rows
 
@@ -976,6 +1012,18 @@ class Plugin(Base):
             return ("🗄 В архіві" if a == "parch" else "🗑 Видалено"), self.people_screen(chat)
         if a in ("parc", "prem"):
             return None, self.people_off_screen(chat, "archived" if a == "parc" else "removed")
+        if a == "pmg" and x:
+            return None, self.merge_screen(chat, x)
+        if a == "pmgo" and x and y:
+            self.merge_people(x, y)
+            return f"🔗 {x} + {y} — одна людина", self.people_screen(chat)
+        if a == "psplit" and x:
+            import names as N
+            N.split(x)
+            return f"✂️ {x} — знову окремо", self.people_screen(chat)
+        if a == "poffdel" and x:
+            self.set_person(x, "removed")
+            return "🗑 Видалено з архіву", self.people_off_screen(chat, "archived")
         if a == "pback":
             src = "archived" if x == "a" else "removed"
             names = self.people_off(src)

@@ -59,3 +59,15 @@ def test_prompt_button(tmp_path):
     assert any(d == p.cb("gpp") for r in rows for _t, d in r)
     toast, (body, rows2) = run(p.gp_route(1, "gpp", None, None))
     assert body.startswith("<pre>") and "GREENPOST" in body and len(body) <= 4096 and sent
+
+
+def test_viral(tmp_path):
+    import time as _t
+    host, bot, _ = make_host(tmp_path, lambda p, n: "{}")
+    p = News(host)
+    now = _t.time()
+    for i in range(20):
+        p.desk.add_ours(G.GP_SRC, f"https://t.me/greenpostua/{i}", "t", "текст допису", at=now - (3 + i) * 86400, metrics={"views": 1000, "likes": 10})
+    p.desk.add_ours(G.GP_SRC, "https://t.me/greenpostua/999", "🔥", "новий допис", at=now - 3 * 3600, metrics={"views": 3500, "likes": 9})
+    c = p.viral_candidates(now)
+    assert len(c) == 1 and c[0][1][0][0] == "views"
