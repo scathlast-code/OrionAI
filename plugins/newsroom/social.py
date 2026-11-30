@@ -204,6 +204,7 @@ class SocialCollector:
     def __init__(self, client=None):
         self.client = client
         self._ids = {}
+        self._feeds = {}  # сайт → знайдена RSS-стрічка
 
     async def _c(self):
         if self.client is None:
@@ -223,11 +224,30 @@ class SocialCollector:
         return r.json()
 
     async def _feed(self, url):
+        """RSS/Atom. Якщо за адресою звичайна сторінка сайту — шукаємо її стрічку (<link rel=alternate>, /feed, /rss)."""
         c = await self._c()
         r = await c.get(url)
         if r.status_code != 200:
             raise RuntimeError(f"стрічка: HTTP {r.status_code}")
-        return parse_feed(r.text)
+        if re.search(r"<(rss|feed|rdf:RDF)\b", r.text[:3000], re.I):
+            return parse_feed(r.text)
+        found = self._feeds.get(url)
+        if not found:
+            cands = re.findall(r'<link[^>]+type=["\']application/(?:rss|atom)\+xml["\'][^>]*href=["\']([^"\']+)', r.text, re.I)
+            cands += re.findall(r'<link[^>]+href=["\']([^"\']+)["\'][^>]*type=["\']application/(?:rss|atom)\+xml', r.text, re.I)
+            from urllib.parse import urljoin
+            cands = [urljoin(str(r.url), x) for x in cands] + [urljoin(str(r.url), x) for x in ("/feed/", "/rss/", "/rss.xml", "/feed.xml")]
+            for cu in dict.fromkeys(cands):
+                try:
+                    rr = await c.get(cu)
+                except Exception:  # noqa: BLE001
+                    continue
+                if rr.status_code == 200 and re.search(r"<(rss|feed|rdf:RDF)\b", rr.text[:3000], re.I):
+                    found = self._feeds[url] = cu
+                    return parse_feed(rr.text)
+            raise RuntimeError("на сторінці не знайшов RSS-стрічки — вкажіть адресу стрічки (…/feed, …/rss)")
+        rr = await c.get(found)
+        return parse_feed(rr.text)
 
     async def _rsshub(self, path):
         base = (os.getenv("RSSHUB_URL") or "").rstrip("/")

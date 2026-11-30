@@ -7246,8 +7246,9 @@ def ac_offer(chat_id, text, photo=None, fwd=False):
         rows = [[("🔗 UTM-мітка для соцмереж", f"m:ac:{tok}:utm"), ("📰 Рерайт новини", f"m:ac:{tok}:rw")],
                 [("⬇️ Завантажити медіа", f"m:ac:{tok}:dl"), ("📝 Нотаткою", f"m:ac:{tok}:note")],
                 [("🛡 Куди веде й чи безпечне", f"m:ac:{tok}:chk"), ("🔳 QR-код", f"m:ac:{tok}:qr")]]
-        if re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?[A-Za-z]\w{3,}", url) and PLUGINS.get("news"):  # 📡 канал — у моніторинг
-            rows.insert(0, [("📡 Моніторити цей канал", f"m:ac:{tok}:mon")])
+        if PLUGINS.get("news"):  # 📡 будь-яке посилання — у джерела новинарні для регулярного моніторингу
+            tg_ = re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?[A-Za-z]\w{3,}", url)
+            rows.insert(0, [("📡 Моніторити цей канал" if tg_ else "📡 У моніторинг і джерела", f"m:ac:{tok}:mon")])
     elif kind == "task":
         rows = [[("✅ Записати завданням", f"m:ac:{tok}:task"), ("📝 Нотаткою", f"m:ac:{tok}:note")]]
     elif kind == "photo":
@@ -7744,7 +7745,6 @@ POLICY = """🔏 <b>Політика конфіденційності OrionAI</b
 
 TIPS_SEED = [
     "Публікуйте в години найбільшої активності — «📈 Статистика тижня» покаже, коли вас читають найбільше.",
-    "Перший рядок допису — суть і 1–3 емодзі теми: так GreenPost впізнають у стрічці.",
     "Перед новою темою натисніть «🔎 Перевірити в архіві» — повтор можна подати як розвиток історії.",
     "Додавайте посилання на свій сайт («Подробиці 👈🏻») — це повертає читачів на сайт.",
     "Відео до 60 секунд із написами краще дивляться без звуку — додайте субтитри в Медійці.",
@@ -7760,7 +7760,10 @@ def tips_all():
         t = None
     if t is None:
         t = [{"text": x, "by": "OrionAI", "at": 0} for x in TIPS_SEED]
-    return t
+    return [x for x in t if not str(x.get("text", "")).startswith(TIPS_HIDDEN)]
+
+
+TIPS_HIDDEN = ("Перший рядок допису",)  # технічні правила для самого бота (стиль GreenPost) — користувачам не показуємо
 
 
 def tips_save(t):
@@ -10549,23 +10552,36 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             if q:
                 await q.answer("🧐 Перевіряю…")
             toast, screen = None, (await text_check(src["text"] or ""), [[HOME]])
-        elif act == "mon":  # 📡 канал за посиланням — у джерела новинарні для регулярного моніторингу
+        elif act == "mon":  # 📡 посилання (канал, соцмережа, сайт, RSS) — у джерела новинарні для регулярного моніторингу
             news_ = PLUGINS.get("news")
             m_ = re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z]\w{3,})", src["text"] or "")
-            if not news_ or not m_:
-                toast, screen = "Тут немає посилання на канал", None
+            u_ = TS.URL_RE.search(src["text"] or "")
+            url_ = u_.group(0).rstrip(").,»") if u_ else ""
+            if not news_ or not (m_ or url_):
+                toast, screen = "Тут немає посилання", None
             else:
                 from plugins.newsroom.lists import parse_text as _pt
-                groups, _errs = _pt("@" + m_.group(1))
+                from plugins.newsroom import social as _so
+                if m_:
+                    ref_, shown = "@" + m_.group(1), "@" + m_.group(1)
+                elif _so.parse(url_):
+                    ref_, shown = url_, url_
+                else:  # сайт — через його RSS (бот сам знайде стрічку на сторінці)
+                    ref_, shown = "rss:" + url_, url_
+                groups, _errs = _pt(ref_)
                 items = [i for _g, its in groups for i in its]
-                name = "📡 Додані з чату"
-                lid = next((x["id"] for x in news_.lists.lists() if x["name"] == name), None) or news_.lists.create_list(name)
-                news_.lists.add_entries(lid, items)
-                toast = f"📡 @{m_.group(1)} — у моніторингу"
-                screen = (f"📡 <b>@{esc(m_.group(1))}</b> додано до джерел новинарні (список «{name}»).\n\n"
-                          "Бот перевірятиме канал регулярно: публічний — через його вебсторінку, без вступу в канал; "
-                          "закритий — потрібен службовий акаунт або бот у каналі. Нові дописи стануть матеріалами в новинарні.",
-                          [[("📋 Відкрити список", news_.cb("Lo", lid))], [HOME]])
+                if not items:
+                    toast, screen = None, (f"⚠️ Не вийшло додати <code>{esc(short_q(url_, 80))}</code> у моніторинг: це посилання не схоже "
+                                           "на канал, сторінку соцмережі чи сайт. Спробуйте адресу головної сторінки сайту або профілю.", [[HOME]])
+                else:
+                    name = "📡 Додані з чату"
+                    lid = next((x["id"] for x in news_.lists.lists() if x["name"] == name), None) or news_.lists.create_list(name)
+                    news_.lists.add_entries(lid, items)
+                    toast = "📡 Додано в моніторинг"
+                    screen = (f"📡 <b>{esc(short_q(shown, 80))}</b> додано до джерел новинарні (список «{name}»).\n\n"
+                              "Бот перевірятиме джерело регулярно, нові дописи стануть матеріалами в новинарні. "
+                              "Сайт — через його RSS-стрічку (бот шукає її сам); закритий Telegram-канал — потрібен службовий акаунт або бот у каналі.",
+                              [[("📋 Відкрити список", news_.cb("Lo", lid))], [HOME]])
         elif act in ("chk", "qr"):  # 🛡 куди веде посилання / 🔳 QR-код
             import linktools as LT
             url = TS.URL_RE.search(src["text"] or "")
