@@ -23,3 +23,11 @@ def test_cover_sizes_safe_default_and_toggles():
         assert warn is False  # типове місце — не під аватаркою й кнопками
     img, _w = make_cover("x", _bg(), {"text": "", "pos": {"x": ("c", "m")}, "plate": 0, "txt": 0, "logo": 0})
     assert Image.open(io.BytesIO(img)).size == (1500, 500)
+
+
+def test_collage_and_time():
+    from plugins.media.maker import LAYOUTS, make_collage, parse_time
+    for k in LAYOUTS:
+        im = Image.open(io.BytesIO(make_collage([_bg()] * 9, k)))
+        assert im.size[0] > 1000
+    assert parse_time("1:05") == 65 and parse_time("0:01:05.5") == 65.5 and parse_time("x") is None
