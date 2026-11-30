@@ -4666,8 +4666,9 @@ def scr_access():
             return ", ".join(red_.my_names(uid)) if red_ else ""
         except Exception:  # noqa: BLE001
             return ""
-    rows += [[(f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
-               + f" · {m['user_id']}" + (f" → {_names(m['user_id'])}" if _names(m['user_id']) else ""), f"m:mem:{m['user_id']}")] for m in approved]
+    groups = team_groups(approved)  # 👥 люди — під кнопками своїх команд
+    tb = [(f"{t} · {len(ms)}", f"m:acct:{i}") for i, (t, ms) in enumerate(groups) if ms]
+    rows += [tb[i:i + 2] for i in range(0, len(tb), 2)]
     rows += [[(f"🚫 Скасувати запрошення …{inv['code'][-4:]}", f"m:invx:{inv['code']}")] for inv in invites]
     lines.append("\n👑 Ролі: власник і співвласники — усі права й усі сповіщення; адміністратори й користувачі — лише те, "
                  "що ви їм відкрили. Натисніть на людину, щоб змінити роль і доступи.")
@@ -4677,6 +4678,75 @@ def scr_access():
 
 ROLE_ICON = {"owner": "👑", "coowner": "👑", "admin": "🛡", "user": "👤"}
 _RL = None
+NO_TEAM = "👥 Без команди"
+
+
+def teams_all():
+    """Команди (власник додає свої); типова — «🌱 GreenPost»."""
+    try:
+        t = json.loads(kv_get("teams") or "null")
+    except ValueError:
+        t = None
+    return t if isinstance(t, list) and t else ["🌱 GreenPost"]
+
+
+def teams_of(uid):
+    """Команди людини: як записано в її правах; якщо ще не записано — 🌱 GreenPost для тих, хто прив'язаний до людей редакції."""
+    try:
+        d = json.loads(kv_get("roles") or "{}").get(str(uid)) or {}
+    except ValueError:
+        d = {}
+    if "teams" in d:
+        return [t for t in d["teams"] if t in teams_all()]
+    try:
+        red_ = PLUGINS.get("red")
+        return [teams_all()[0]] if red_ and red_.my_names(uid) else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def team_groups(members):
+    """[(команда, [учасники])] + «Без команди». Людина в кількох командах — під кожною."""
+    out = [(t, []) for t in teams_all()] + [(NO_TEAM, [])]
+    idx = {t: i for i, (t, _m) in enumerate(out)}
+    for m in members:
+        ts = teams_of(m["user_id"]) or [NO_TEAM]
+        for t in ts:
+            out[idx[t]][1].append(m)
+    return out
+
+
+def member_btn(m):
+    names_ = ""
+    try:
+        red_ = PLUGINS.get("red")
+        names_ = ", ".join(red_.my_names(m["user_id"])) if red_ else ""
+    except Exception:  # noqa: BLE001
+        pass
+    return (f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
+            + f" · {m['user_id']}" + (f" → {names_}" if names_ else ""), f"m:mem:{m['user_id']}")
+
+
+def scr_team(i):
+    groups = team_groups(members_list("approved"))
+    if not (0 <= i < len(groups)):
+        return scr_access()
+    t, ms = groups[i]
+    text = (f"<b>{esc(t)}</b> · {len(ms)}\n\nЛюди з доступом до бота в цій команді. Натисніть на людину — роль, доступи, команди. "
+            "Людина може бути в кількох командах.")
+    rows = [[member_btn(m)] for m in ms]
+    return text, rows + [[("« Доступ", "m:acc"), HOME]]
+
+
+def scr_member_teams(uid):
+    mine = set(teams_of(uid))
+    ts = teams_all()
+    text = ("👥 <b>Команди людини</b>\n\nПозначте, у яких командах людина. У меню «Доступ» вона буде під кнопками цих команд. "
+            "«➕» — нова команда (з'явиться для всіх).")
+    rows = [[(("✅ " if t in mine else "▫️ ") + t, f"m:rltm:{uid}:{i}")] for i, t in enumerate(ts)]
+    rows.append([("➕ Нова команда", f"m:rltm:{uid}:new")])
+    return text, rows + [[("« Учасник", card_back(uid))]]
+
 
 
 def RL():
@@ -4733,6 +4803,8 @@ def scr_member(user_id):
         r_ = RL().rec(user_id)
         rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{user_id}"),
                      ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{user_id}")])
+    if RL().can_edit(CHAT.get(), user_id):
+        rows.append([("👥 Команди: " + (", ".join(teams_of(user_id)) or "немає"), f"m:rltm:{user_id}")])
     rows.append([("📊 Статистика користування", f"m:mst:{user_id}"), ("📡 Спільні чати", f"m:mch:{user_id}")])
     if CHAT.get() in ALLOWED_USERS:  # історію інших людей бачить лише власник — завжди: люди пишуть саме його боту
         rows.append([("📮 Що писав(-ла) вам", f"m:pl:inb:t:{user_id}")])
@@ -10501,7 +10573,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp", "acct", "rltm") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -11305,6 +11377,26 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
         lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
         screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
+    elif a == "acct" and arg is not None and str(arg).isdigit():
+        screen = scr_team(int(arg))
+    elif a == "rltm" and arg:
+        uid = int(arg) if arg.lstrip("-").isdigit() else arg.lower()
+        extra_ = parts[3] if len(parts) > 3 else ""
+        if not RL().can_edit(chat_id, uid):
+            return await q.answer("🔒 Ви не можете змінювати команди цієї людини", show_alert=True) if q else None
+        if extra_ == "new":
+            ask_input(chat_id, "teamnew", uid)
+            screen = ("➕ Назва нової команди (можна з емодзі), напр. <code>🎥 Відео</code>. Людину буде одразу додано до неї.", [CANCEL_ROW])
+        else:
+            if extra_.isdigit() and int(extra_) < len(teams_all()):
+                t = teams_all()[int(extra_)]
+                cur = teams_of(uid)
+                new = [x for x in cur if x != t] if t in cur else cur + [t]
+                r_ = RL().rec(uid)
+                r_["teams"] = new
+                RL().save(uid, r_)
+                toast = ("➕ " if t in new else "➖ ") + t
+            screen = scr_member_teams(uid)
     elif a == "rlp" and arg:  # 👑 права людини, якої ще немає (дозволено заздалегідь за @ніком чи ID)
         screen = scr_prerights(arg.lower())
     elif a in ("rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") and arg:
@@ -11861,6 +11953,22 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         tips_save(t_)
         tt, rr = scr_tips(max(0, (len(t_) - 1) // 10))
         return await reply_html(update, "✅ Пораду додано\n\n" + tt, kb(rr))
+    if action == "teamnew":
+        name_ = " ".join(text.split())[:40]
+        if not name_:
+            return await reply("Потрібна назва команди.")
+        ts = teams_all()
+        if name_ not in ts:
+            ts.append(name_)
+            kv_set("teams", json.dumps(ts, ensure_ascii=False))
+        if data is not None:
+            r_ = RL().rec(data)
+            r_["teams"] = list(dict.fromkeys(teams_of(data) + [name_]))
+            RL().save(data, r_)
+            t, r = scr_member_teams(data)
+        else:
+            t, r = scr_access()
+        return await reply_html(update, f"✅ Команда «{esc(name_)}»\n\n" + t, kb(r))
     if action == "addmem":
         if not re.fullmatch(r"@?[A-Za-z0-9_]{4,32}|\d{5,15}", text):
             ask_input(chat_id, "addmem")

@@ -34,8 +34,11 @@ class Roles:
     def rec(self, uid):
         r = self._all().get(str(uid)) or {}
         # типово — адміністратор без обмежень (як було «усім учасникам — усе»); власник може понизити й обмежити
-        return {"role": r.get("role") or "admin", "rules": dict(r.get("rules") or {}), "cmds": list(r.get("cmds") or []),
-                "gp": r.get("gp", True), "vis": r.get("vis") or "hide"}
+        out = {"role": r.get("role") or "admin", "rules": dict(r.get("rules") or {}), "cmds": list(r.get("cmds") or []),
+               "gp": r.get("gp", True), "vis": r.get("vis") or "hide"}
+        if "teams" in r:  # 👥 команди людини (меню «Доступ» групує за ними)
+            out["teams"] = list(r["teams"])
+        return out
 
     def save(self, uid, rec):
         d = self._all()
