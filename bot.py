@@ -4679,6 +4679,7 @@ def scr_access():
 ROLE_ICON = {"owner": "👑", "coowner": "👑", "admin": "🛡", "user": "👤"}
 _RL = None
 NO_TEAM = "👥 Без команди"
+STAFF_GROUP = "👑 Власник і співвласники"  # поза командами: мають доступ до всього й усіх команд
 
 
 def teams_all():
@@ -4691,7 +4692,10 @@ def teams_all():
 
 
 def teams_of(uid):
-    """Команди людини: як записано в її правах; якщо ще не записано — 🌱 GreenPost для тих, хто прив'язаний до людей редакції."""
+    """Команди людини: як записано в її правах; якщо ще не записано — 🌱 GreenPost для тих, хто прив'язаний до людей редакції.
+    Власник і співвласники — поза командами."""
+    if isinstance(uid, int) and RL().is_staff(uid):
+        return []
     try:
         d = json.loads(kv_get("roles") or "{}").get(str(uid)) or {}
     except ValueError:
@@ -4707,11 +4711,14 @@ def teams_of(uid):
 
 def team_groups(members, pre=None):
     """[(команда, [учасники])] + «Без команди». Людина в кількох командах — під кожною. pre — дозволені заздалегідь (⏳)."""
-    out = [(t, []) for t in teams_all()] + [(NO_TEAM, [])]
+    out = [(t, []) for t in teams_all()] + [(NO_TEAM, []), (STAFF_GROUP, [])]
     idx = {t: i for i, (t, _m) in enumerate(out)}
     members = list(members) + [{"user_id": str(x["key"]).lower(), "name": "⏳ " + (id_label(x["key"]) or x["key"]), "username": "", "pre": True}
                                for x in (pre if pre is not None else preinvites_list()) if x.get("key")]
     for m in members:
+        if isinstance(m["user_id"], int) and RL().is_staff(m["user_id"]):
+            out[idx[STAFF_GROUP]][1].append(m)
+            continue
         ts = teams_of(m["user_id"]) or [NO_TEAM]
         for t in ts:
             out[idx[t]][1].append(m)
@@ -4746,7 +4753,7 @@ def scr_team(i):
     text = (f"<b>{esc(t)}</b> · {len(ms)}\n\nЛюди з доступом до бота в цій команді. Натисніть на людину — роль, доступи, команди. "
             "Людина може бути в кількох командах. ⏳ — доступ дозволено заздалегідь, людина ще не натиснула «Старт».")
     rows = [[member_btn(m)] + ([("🚫", f"m:prex:{m['user_id']}")] if m.get("pre") else []) for m in ms]
-    if t != NO_TEAM and RL().is_staff(CHAT.get() or 0):  # 👥 заборони й обмеження — одразу для всієї команди
+    if t not in (NO_TEAM, STAFF_GROUP) and RL().is_staff(CHAT.get() or 0):  # 👥 заборони й обмеження — одразу для всієї команди
         text += ("\n\n🔐 Права команди діють на всіх її людей; окреме налаштування людини важливіше за командне. "
                  "Якщо людина в кількох командах — діє найсуворіше.")
         rows.append([("🔐 Доступ команди", f"m:rls:team{i}:0:"), ("⌨️ Команди (/) команди", f"m:rlc:team{i}")])
@@ -4819,7 +4826,7 @@ def scr_member(user_id):
         r_ = RL().rec(user_id)
         rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{user_id}"),
                      ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{user_id}")])
-    if RL().can_edit(CHAT.get(), user_id):
+    if RL().can_edit(CHAT.get(), user_id) and not RL().is_staff(user_id):
         rows.append([("👥 Команди: " + (", ".join(teams_of(user_id)) or "немає"), f"m:rltm:{user_id}")])
     rows.append([("📊 Статистика користування", f"m:mst:{user_id}"), ("📡 Спільні чати", f"m:mch:{user_id}")])
     if CHAT.get() in ALLOWED_USERS:  # історію інших людей бачить лише власник — завжди: люди пишуть саме його боту
@@ -7723,7 +7730,7 @@ async def whatsnew_maybe(bot, uid):
         return
     try:
         await bot.send_message(uid, "🆕 <b>Бот оновився.</b> Головне (торкніться — відкриється):\n" + "\n".join(whatsnew_lines(items)),
-                               parse_mode=ParseMode.HTML, disable_notification=True,
+                               parse_mode=ParseMode.HTML, disable_notification=True, disable_web_page_preview=True,
                                reply_markup=kb([[("🆕 Усе нове", "m:news"), ("✖️", "m:dismiss")]]))
     except Exception:  # noqa: BLE001
         pass
@@ -7888,7 +7895,9 @@ def teams_fix_1():
             RL().save(k, r_)
         for m in members_list("approved"):
             uid = m["user_id"]
-            gp = uid in gp_uids or (m.get("username") or "").lower() in TEAM_GP_KEYS or uid in ENV_OWNERS[:1]
+            if RL().is_staff(uid):
+                continue  # власник і співвласники — поза командами
+            gp = uid in gp_uids or (m.get("username") or "").lower() in TEAM_GP_KEYS
             r_ = RL().rec(uid)
             r_["teams"] = ["🌱 GreenPost"] if gp else ["👥 Команда 2"]
             RL().save(uid, r_)
