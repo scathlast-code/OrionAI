@@ -7656,6 +7656,65 @@ def people_fix_2():
         log.exception("люди: архів не вдався")
 
 
+GP_SOCIALS = """https://t.me/greenpostua
+https://www.instagram.com/greenpost.ua
+https://www.facebook.com/share/1CT1iMeteK/
+https://x.com/greenpost_news
+https://www.tumblr.com/greenpostua
+https://www.tiktok.com/@greenpost.ua
+https://youtube.com/@greenpost_media
+https://greenpost.ua/"""
+PARTNER_PROGRESYVNI = """https://www.instagram.com/progresyvni_project
+https://www.facebook.com/share/1MzB1eNHnv/
+https://www.threads.com/@progresyvni_project"""
+
+
+def people_fix_3():
+    """30.11 (власник): @aliona_ndk — Альона, @Nadiia_Mos — Надя (Надія); Атанайя; партнерський проєкт «Прогресивні»
+    (ведуть Альона й Надія) і сторінки GreenPost — у списки моніторингу."""
+    red = PLUGINS.get("red")
+    if not red or kv_get("people_fix3") == "1":
+        return
+    try:
+        import names as N
+        N.merge("НАДЯ", "НАДІЯ")
+        red.add_account("АЛЬОНА", uid_of("@aliona_ndk"), "aliona_ndk")
+        red.add_account("НАДЯ", uid_of("@Nadiia_Mos"), "Nadiia_Mos")
+        with closing(red.db()) as con, con:
+            con.execute("INSERT INTO people(name,src,added) VALUES('АТАНАЙЯ','manual',?) ON CONFLICT(name) DO NOTHING", (time.time(),))
+        kv_set("partners", json.dumps({"Прогресивні": {"people": ["АЛЬОНА", "НАДЯ"], "pages": PARTNER_PROGRESYVNI.split()}}, ensure_ascii=False))
+        news_ = PLUGINS.get("news")
+        if news_:
+            from plugins.newsroom.lists import parse_text as _pt
+            for name, auto, text in (("🏠 Наші канали й чати", "ours", GP_SOCIALS), ("🤝 Партнер: Прогресивні", "", PARTNER_PROGRESYVNI)):
+                lid = news_.lists.auto_list("ours") if auto else (next((x["id"] for x in news_.lists.lists() if x["name"] == name), None)
+                                                                   or news_.lists.create_list(name))
+                groups, _e = _pt(text)
+                news_.lists.add_entries(lid, [i for _g, its in groups for i in its])
+        kv_set("people_fix3", "1")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: оновлення 3 не вдалося")
+
+
+def people_fix_4():
+    """Повернути власника: «Саша» потрапила у «Видалені» ще до того, як Саша = Олександр, і разом із нею сховався весь Олександр."""
+    red = PLUGINS.get("red")
+    if not red or kv_get("people_fix4") == "1":
+        return
+    try:
+        from names import canon
+        with closing(red.db()) as con, con:
+            for (n,) in con.execute("SELECT name FROM people WHERE src IN ('removed','archived')").fetchall():
+                if canon(n) == "ОЛЕКСАНДР":
+                    con.execute("DELETE FROM people WHERE name=?", (n,))
+            con.execute("INSERT INTO people(name,src,added) VALUES('ОЛЕКСАНДР','manual',?) ON CONFLICT(name) DO UPDATE SET src='manual'", (time.time(),))
+        red.add_account("ОЛЕКСАНДР", uid_of("@itescvh"), "itescvh")
+        kv_set("people_fix4", "1")
+        log.info("люди: Олександра (власника) повернуто")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: повернення Олександра не вдалося")
+
+
 def people_dedupe():
     """Одна людина — один запис акаунта: рядки «з ніком» і «без ніка» того самого імені зливаються (ID + нік разом)."""
     red = PLUGINS.get("red")
@@ -14025,6 +14084,8 @@ async def main():
         names_load()
         people_fix_once()
         people_fix_2()
+        people_fix_3()
+        people_fix_4()
         people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику

@@ -142,3 +142,14 @@ def test_personal_settings_are_per_user(tmp_path):
     assert any(u == 2 and "Нове завдання" in t for u, t in sent) and not any(u == 1 and "Нове завдання" in t for u, t in sent)
     t, _ = p.me_screen(2)
     assert "ЛАРИСА" in t and "лише нові завдання" in t
+
+
+def test_owner_never_removed(tmp_path):
+    from plugins.editorial import Plugin
+    from plugins import Host as H
+    p = Plugin(H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True))
+    p.set_person("ОЛЕКСАНДР", "manual")
+    p.set_person("Саша", "removed")
+    p.set_person("Василіск", "archived")
+    assert "ОЛЕКСАНДР" in [x.upper() for x in p.people()]
+    assert p.people_off("removed") == [] and p.people_off("archived") == []

@@ -71,7 +71,10 @@ def parse_day(t, today):
     return False
 
 
-class Plugin(Base):
+from .greet import GreetUI
+
+
+class Plugin(GreetUI, Base):
     id = "red"
     icon = "🗞"
     title = "Редакція"
@@ -79,7 +82,7 @@ class Plugin(Base):
     admin_only = False
     summary = ("Новини, завдання, рішення й обговорення з редакційних чатів — списками з посиланнями на повідомлення й відповідальними; "
                "завдання з контент-плану з виконавцями. У чати бот сам нічого не пише.")
-    VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg"}
+    VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg", "gr"}
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
     def __init__(self, host):
@@ -124,7 +127,12 @@ class Plugin(Base):
         with closing(self.db()) as con:
             return sorted(r[0] for r in con.execute("SELECT name FROM people WHERE src=?", (src,)))
 
+    OWNER = "ОЛЕКСАНДР"  # власник і розробник бота (Саша, Василіск, itescvh): ніколи не видаляється й не архівується
+
     def set_person(self, name, src):
+        from names import canon
+        if src in ("removed", "archived") and canon(name) == self.OWNER:
+            return
         with closing(self.db()) as con, con:
             con.execute("INSERT INTO people(name,src,added) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET src=excluded.src", (name, src, time.time()))
             if src == "removed":  # помилково додане — прибираємо прив'язки й з усіх завдань
@@ -394,6 +402,7 @@ class Plugin(Base):
         rows = [[(f"{KINDS['task']} · {c['task']}", self.cb("l", "task")), (f"📰 Новини · {c['news'] + drafts}", self.cb("l", "news"))],
                 [(f"{TALK} · {c['decision'] + c['talk']}", self.cb("l", "talk"))],
                 [("💬 Редакційні чати", self.cb("ch")), ("👥 Люди", self.cb("pp"))],
+                [("🎉 Привітання", self.cb("gr"))],
                 [("📋 Контент-план", "m:pl:news:obcp"), ("📊 Звіт", self.cb("rep"))],
                 [("⚙️ Мої налаштування", self.cb("me"))]]
         return text, rows
@@ -804,6 +813,7 @@ class Plugin(Base):
         self._pd = {}
         self._loop = asyncio.get_running_loop().create_task(self.posts_loop())
         self._rep = asyncio.get_running_loop().create_task(self.report_watch())
+        self._greet = asyncio.get_running_loop().create_task(self.greet_loop())
 
     # ---------------------------------------------------------------- 📊 звіт (лише читаємо; правки — людьми)
     def report_file(self):
@@ -904,6 +914,21 @@ class Plugin(Base):
         y = args[2] if len(args) > 2 else None
         if a == "l":
             return None, self.list_screen(chat, x or "task", y or 0, args[3] if len(args) > 3 else None)
+        if a == "gr":
+            return None, self.greet_screen(chat)
+        if a == "grm" and x:
+            c = self.gcfg()
+            c["main_chat"] = int(x)
+            self.gsave(c)
+            return "🎉 Головний чат обрано", self.greet_screen(chat)
+        if a == "gron":
+            c = self.gcfg()
+            c["on"] = not c["on"]
+            self.gsave(c)
+            return None, self.greet_screen(chat)
+        if a == "grp":
+            msgs = await self.greet_today(dry=True)
+            return None, (("👁 <b>Сьогодні буде:</b>\n\n" + "\n\n".join(msgs)) if msgs else "👁 Сьогодні привітань немає.", [[("« Привітання", self.cb("gr"))]])
         if a == "me":
             return None, self.me_screen(chat)
         if a == "mef" and x in UDEF and isinstance(UDEF[x], bool):
