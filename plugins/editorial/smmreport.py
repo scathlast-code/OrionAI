@@ -15,6 +15,22 @@ MONTH_NAMES = ["Січень", "Лютий", "Березень", "Квітень
                "Листопад", "Грудень"]
 NET_ICON = {"FACEBOOK": "📘", "INSTAGRAM": "📸", "TELEGRAM": "✈️", "TIKTOK": "🎵", "YOUTUBE": "▶️", "X": "✖️", "TWITTER": "✖️",
             "THREADS": "🧵", "TUMBLR": "📓", "САЙТ": "🌐", "SITE": "🌐", "LINKEDIN": "💼", "VIBER": "💜"}
+_LOOK = str.maketrans("АВЕКМНОРСТХІаеорсіху", "ABEKMHOPCTXIaeopcixy")
+
+
+def icon(name):
+    """Емодзі соцмережі — і для назв із кириличними «двійниками» літер (TЕLEGRAM з кириличною Е тощо)."""
+    n = str(name or "").translate(_LOOK).upper().strip()
+    if n in NET_ICON:
+        return NET_ICON[n]
+    for k, v in NET_ICON.items():
+        if len(k) > 2 and k in n:
+            return v
+    if "ТЕЛЕГР" in str(name).upper():
+        return "✈️"
+    return "🔹"
+
+
 HEAD_WORDS = ("тип", "мета", "показники", "ріст", "підписал", "відписал", "звіт")
 NUM = re.compile(r"[-−–+]?\s*\d[\d\s  .,]*")
 
@@ -228,7 +244,7 @@ def render(rep, label):
     if not rep["nets"]:
         return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
     for n in rep["nets"]:
-        L.append(f"{NET_ICON.get(n['name'], '🔹')} <b>{esc(n['name'].title())}</b>")
+        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>")
         for r in n["rows"]:
             name = r["type"] or r["goal"]
             goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
@@ -269,7 +285,7 @@ def context_block(ctx):
         L.append("🔗 <b>Переходи за UTM-мітками</b>")
         L.append(f"• Кліків за місяць: <b>{fmt(u['clicks'])}</b>" + (f" (ще {fmt(u['shortio_all_time'])} у Short.io за весь час)" if u.get("shortio_all_time") else ""))
         if u.get("networks"):
-            L.append("• Звідки: " + ", ".join(f"{esc(str(k))} {fmt(n)}" for k, n in u["networks"]))
+            L.append("• Звідки: " + ", ".join(f"{icon(k)} {esc(str(k))} {fmt(n)}" for k, n in u["networks"]))
         if u.get("articles"):
             L.append("• Найбільше переходів: " + "; ".join(f"{esc(str(k).split('//')[-1][:45])} — {fmt(n)}" for k, n in u["articles"]))
         L.append("")
@@ -290,7 +306,7 @@ def advice(rep, ctx):
     T = []
     for n in rep["nets"]:
         rr = {kind(r): r for r in n["rows"]}
-        nm = n["name"].title()
+        nm = icon(n["name"]) + " " + n["name"].title()
         re_, en, su = rr.get("reach"), rr.get("eng"), rr.get("subs")
         if re_ and re_["start"] and (re_["end"] - re_["start"]) / re_["start"] <= -0.1:
             if en and en["start"] and en["end"] >= en["start"]:
@@ -310,19 +326,19 @@ def advice(rep, ctx):
     u = (ctx or {}).get("utm")
     if u is not None:
         if not u.get("clicks"):
-            T.append("UTM: переходів за місяць майже немає — публікуйте саме короткі посилання з міток, тоді видно, яка мережа веде людей на сайт.")
+            T.append("🔗 UTM: переходів за місяць майже немає — публікуйте саме короткі посилання з міток, тоді видно, яка мережа веде людей на сайт.")
         elif u.get("networks"):
             best = u["networks"][0][0]
-            T.append(f"UTM: найбільше людей на сайт приводить {best} — ставте туди посилання на ключові матеріали першими.")
+            T.append(f"🔗 UTM: найбільше людей на сайт приводить {icon(best)} {best} — ставте туди посилання на ключові матеріали першими.")
     t = (ctx or {}).get("tg")
     if t:
         if t.get("prev_avg") and t["avg"] < t["prev_avg"] * 0.85:
-            T.append("Телеграм: перегляди на допис нижчі, ніж місяцем раніше — менше дрібних дописів, більше сильних тем і фото/відео.")
+            T.append("✈️ Телеграм-канал: перегляди на допис нижчі, ніж місяцем раніше — менше дрібних дописів, більше сильних тем і фото/відео.")
         if t.get("best_hour") is not None:
-            T.append(f"Телеграм: найбільше переглядів збирають дописи близько {t['best_hour']:02d}:00 — важливе публікуйте в цей час; "
+            T.append(f"✈️ Телеграм-канал: найбільше переглядів збирають дописи близько {t['best_hour']:02d}:00 — важливе публікуйте в цей час; "
                      f"найактивніший день — {WD_NAMES[t['busy_wd']]}.")
         if t.get("top"):
-            T.append("Телеграм: теми з топу місяця варто продовжити й розкласти на інші мережі (картка, відео, допис).")
+            T.append("✈️ Телеграм-канал: теми з топу місяця варто продовжити й розкласти на інші мережі (картка, відео, допис).")
     return T
 
 
@@ -403,7 +419,7 @@ def render_pretty(rep, label, ctx=None, extras=True):
     if len(reach) > 1 and tot["reach"][1]:
         L += ["", "📶 <b>Частка охоплення</b>"]
         for v, nm in sorted(reach, reverse=True):
-            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {NET_ICON.get(nm, '🔹')} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
+            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {icon(nm)} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
     # мережі: один рядок + деталі в блоці, що розгортається
     L += ["", "🗂 <b>Мережі</b>"]
     for n, rr in per:
@@ -414,7 +430,7 @@ def render_pretty(rep, label, ctx=None, extras=True):
             bits.append(f"💬 {short(rr['eng']['end'])} {pct(rr['eng']['start'], rr['eng']['end'])}")
         if "subs" in rr:
             bits.append(f"👥 {short(rr['subs']['end'])} {pct(rr['subs']['start'], rr['subs']['end'])}")
-        L.append(f"{NET_ICON.get(n['name'], '🔹')} <b>{esc(n['name'].title())}</b>  " + " · ".join(bits))
+        L.append(f"{icon(n['name'])} <b>{esc(n['name'].title())}</b>  " + " · ".join(bits))
         det = []
         for r in n["rows"]:
             nm = r["type"] or r["goal"]
