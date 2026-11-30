@@ -165,3 +165,13 @@ def test_smm_report_parse_and_render():
     assert "Аналітика" in t and "Facebook" in t and "▼" in t
     q = S.aggregate([r, r])
     assert q["nets"][0]["rows"][1]["sub"] == 148
+
+
+def test_smm_report_duplicate_net_keeps_latest():
+    from plugins.editorial import smmreport as S
+    r = S.parse("Звіт|TELEGRAM|457|440|➖ 17|➕ 1|➖ 18|FACEBOOK|Охоплення|Впізнаваність|10|20|➕ 10|TELEGRAM|457|449|➖ 8 (1,8%)|➕ 2|➖ 10".split("|"))
+    names = [n["name"] for n in r["nets"]]
+    assert names.count("TELEGRAM") == 1 and r["nets"][0]["rows"][0]["end"] == 449 and r["nets"][0]["rows"][0]["type"] == "Підписники"
+    assert r["older"][0]["rows"][0]["end"] == 440
+    t = S.render_pretty(r, "Листопад 2026", {})
+    assert "Головне" in t and t.count("Telegram") >= 1

@@ -915,8 +915,20 @@ class Plugin(GreetUI, Base):
         when = dt.datetime.fromtimestamp(d.get("t") or time.time(), self.tz())
         key = S.period_key(rep.get("period"), when)
         h = self.report_hist()
+        changed = False
         if rep["nets"] and (h.get(key) or {}).get("nets") != rep["nets"]:
             h[key] = {"title": rep["title"], "nets": rep["nets"], "t": d.get("t")}
+            changed = True
+        if rep.get("older"):  # застаріла верхня частина звіту — це минулий місяць: доповнюємо його історію
+            y, m = map(int, key.split("-"))
+            pk = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+            ph = h.setdefault(pk, {"title": rep["title"], "nets": [], "t": d.get("t")})
+            have = {n["name"] for n in ph["nets"]}
+            add = [n for n in rep["older"] if n["name"] not in have]
+            if add:
+                ph["nets"] += add
+                changed = True
+        if changed:
             self.report_hist(h)
         return key, rep
 
@@ -934,11 +946,11 @@ class Plugin(GreetUI, Base):
             ks = sorted(k for k in h if S.quarter(k) == key)
             rep = S.aggregate([h[k] for k in ks])
             y, q = key.split("-Q")
-            text = S.render(rep, f"{q} квартал {y}" + (f" · дані за {len(ks)} з 3 міс." if len(ks) < 3 else ""))
+            text = S.render_pretty(rep, f"{q} квартал {y}" + (f" · дані за {len(ks)} з 3 міс." if len(ks) < 3 else ""))
         elif mode == "y" and key:
             ks = sorted(k for k in h if k.startswith(key + "-"))
             rep = S.aggregate([h[k] for k in ks])
-            text = S.render(rep, f"{key} рік" + (f" · дані за {len(ks)} міс." if len(ks) < 12 else ""))
+            text = S.render_pretty(rep, f"{key} рік" + (f" · дані за {len(ks)} міс." if len(ks) < 12 else ""))
         else:
             key = key if mode == "m" and key in h else cur_key
             rep = h.get(key) or cur
@@ -948,7 +960,7 @@ class Plugin(GreetUI, Base):
                 sctx = ctxf(key) if ctxf else {}
             except Exception:  # noqa: BLE001
                 sctx = {}
-            text = S.render_full(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
+            text = S.render_pretty(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
                                                      "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")
         months = sorted(h, reverse=True)
         if months:
