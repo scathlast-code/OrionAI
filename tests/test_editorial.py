@@ -214,4 +214,4 @@ def test_meta_business_blocks_kept():
     r = S.parse("Звіт|FACEBOOK|Охоплення|В|10|20|➕|TELEGRAM|457|440|➖ 17|FACEBOOK|Охоплення|В|100|200|➕|TELEGRAM|457|449|➖ 8".split("|"))
     names = [n["name"] for n in r["nets"]]
     assert names == ["FACEBOOK", "TELEGRAM", "FACEBOOK · META BUSINESS"] and r["nets"][1]["rows"][0]["end"] == 449
-    assert "Facebook · Meta Business" in S.render_pretty(r, "Листопад 2026", {})
+    assert "Meta Facebook" in S.render_pretty(r, "Листопад 2026", {})

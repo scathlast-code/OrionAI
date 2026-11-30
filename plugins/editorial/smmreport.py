@@ -221,7 +221,7 @@ def analytics(rep):
     sub = uns = 0
     moves = []
     er = []
-    for n in rep["nets"]:
+    for n in [x for x in rep["nets"] if "META" not in x["name"]]:
         rr = {kind(r): r for r in n["rows"]}
         for k in tot:
             if k in rr:
@@ -324,7 +324,7 @@ def context_block(ctx):
 def advice(rep, ctx):
     """💡 Подальші поради — з цифр самого звіту, UTM-переходів і каналу (без ШІ, нічого не вигадуємо)."""
     T = []
-    for n in rep["nets"]:
+    for n in [x for x in rep["nets"] if "META" not in x["name"]]:
         rr = {kind(r): r for r in n["rows"]}
         nm = icon(n["name"]) + " " + n["name"].title()
         re_, en, su = rr.get("reach"), rr.get("eng"), rr.get("subs")
@@ -374,6 +374,24 @@ def render_full(rep, label, ctx=None):
 
 
 SHORT_KIND = {"reach": "Охоплення", "eng": "Взаємодії", "subs": "Підписники"}
+
+
+def net_title(name):
+    """«FACEBOOK · META BUSINESS» → «Meta Facebook»; інші — «Facebook»."""
+    n = str(name)
+    if "META" in n.upper():
+        return "Meta " + n.split("·")[0].strip().title()
+    return n.title()
+
+
+def dot(a, b):
+    """Зміна для таблички: 🟢▲4,6% / 🔴▼4,6% / ⚪0%."""
+    if not a:
+        return ""
+    p = (b - a) / a * 100
+    v = f"{abs(p):.1f}" if abs(p) >= 0.1 else f"{abs(p):.2f}"
+    v = v.rstrip("0").rstrip(".").replace(".", ",")
+    return ("🟢▲" if p > 0 else "🔴▼" if p < 0 else "⚪") + v + "%"
 
 
 def exact(v):
@@ -456,6 +474,9 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
     per = []
     for n in rep["nets"]:
         rr = {kind(r): r for r in n["rows"]}
+        per.append((n, rr))
+        if "META" in n["name"]:
+            continue  # Meta — ті самі дані іншим підрахунком: у підсумки не додаємо, щоб не рахувати двічі
         for k in tot:
             if k in rr:
                 tot[k][0] += rr[k]["start"] or 0
@@ -463,7 +484,6 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
         if "subs" in rr:
             sub += rr["subs"].get("sub") or 0
             uns += rr["subs"].get("unsub") or 0
-        per.append((n, rr))
     L += ["", "📌 <b>Головне</b>"]
     if tot["reach"][0]:
         L.append(f"👁 Охоплення: <b>{exact(tot['reach'][1])}</b> {pct(*tot['reach'])}")
@@ -474,43 +494,51 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
                  + (f" · ➕{fmt(sub)} ➖{fmt(uns)} = <b>{'+' if sub >= uns else '−'}{fmt(abs(sub - uns))}</b>" if sub or uns else ""))
     # лідер і просідання за охопленням
     mv = sorted(((rr["reach"]["end"] - rr["reach"]["start"]) / rr["reach"]["start"] * 100, n["name"]) for n, rr in per
-                if "reach" in rr and rr["reach"]["start"])
+                if "reach" in rr and rr["reach"]["start"] and "META" not in n["name"])
     if mv:
         if mv[-1][0] > 0:
             L.append(f"🏆 Охоплення найкраще росте: {icon(mv[-1][1])} <b>{esc(mv[-1][1].title())}</b>")
         if mv[0][0] < 0:
             L.append(f"⚠️ Охоплення найбільше просіло: {icon(mv[0][1])} <b>{esc(mv[0][1].title())}</b>")
     # частки охоплення
-    reach = [(rr["reach"]["end"] or 0, n["name"]) for n, rr in per if "reach" in rr]
+    reach = [(rr["reach"]["end"] or 0, n["name"]) for n, rr in per if "reach" in rr and "META" not in n["name"]]
     if len(reach) > 1 and tot["reach"][1] and compact < 2:
         L += ["", "📶 <b>Частка охоплення</b>"]
         for v, nm in sorted(reach, reverse=True):
             L.append(f"<code>{bar(v, tot['reach'][1])}</code> {icon(nm)} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
-    # мережі: табличка «було · стало · зміна» (🟢▲/🔴▼), під нею — шкали частки охоплення й залученості; без «</>» і без повторів
+    # мережі: табличка (<pre>) «було · стало · зміна» з 🟢/🔴; під нею — шкали частки охоплення й залученості, далі згорнуті топ-дописи.
+    # Meta Facebook / Meta Instagram (ті самі дані, інша система підрахунку) — наприкінці, як окремі мережі, без топ-дописів.
     L += ["", "🗂 <b>Мережі</b>"]
     ers = [rr["eng"]["end"] / rr["reach"]["end"] * 100 for _n, rr in per if "reach" in rr and "eng" in rr and rr["reach"]["end"]]
     er_max = max(ers) if ers else 0
-    for n, rr in per:
-        L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
-        head = f"{'':<11}{'було':>10}{'стало':>10}"
-        lines = [f"<code>{esc(head)}</code>  зміна"]
-        notes = []
+    ordered = [x for x in per if "META" not in x[0]["name"]] + [x for x in per if "META" in x[0]["name"]]
+    for n, rr in ordered:
+        L.append(f"{icon_html(n['name'])} <b>{esc(net_title(n['name']))}</b>")
+        cells = []
         for r in n["rows"]:
             nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:11]
-            row = f"{nm:<11}{exact(r['start']):>10}{exact(r['end']):>10}"
-            lines.append(f"<code>{esc(row)}</code>  {pct(r['start'], r['end'])}")  # точні цифри; 🟢▲/🔴▼ — останньою колонкою
-            if r.get("sub") is not None or r.get("unsub") is not None:
-                notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
-        if "reach" in rr and tot["reach"][1] and len(reach) > 1:
+            cells.append((nm, exact(r["start"]), exact(r["end"]), dot(r["start"], r["end"])))
+        w1 = max([len(c[0]) for c in cells] + [0])
+        w2 = max([len(c[1]) for c in cells] + [4])
+        w3 = max([len(c[2]) for c in cells] + [5])
+        t = [f"{'':<{w1}} {'було':>{w2}} {'стало':>{w3}} зміна"] + [f"{a:<{w1}} {b:>{w2}} {c:>{w3}} {d}" for a, b, c, d in cells]
+        L.append("<pre>" + esc("\n".join(t)) + "</pre>")
+        under = []
+        if "reach" in rr and tot["reach"][1] and len(reach) > 1 and "META" not in n["name"]:
             v = rr["reach"]["end"] or 0
-            lines.append(f"<code>{'Частка':<11}{bar(v, tot['reach'][1])}</code>  {round(v / tot['reach'][1] * 100)}% охоплення")
+            under.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
         if "reach" in rr and "eng" in rr and rr["reach"]["end"]:
             er = rr["eng"]["end"] / rr["reach"]["end"] * 100
-            lines.append(f"<code>{'Залученість':<11}{bar(er, er_max or er)}</code>  {er:.1f}%".replace(".", ","))
-        L.append("\n".join(lines) + (("\n" + " · ".join(notes)) if notes else ""))
-        tb = top_block((rep.get("top") or {}).get(n["name"]) or (rep.get("top") or {}).get(str(n["name"]).translate(_LOOK).upper()))
-        if tb:
-            L.append(tb)
+            under.append(f"<code>{bar(er, er_max or er)}</code> Залученість {er:.1f}%".replace(".", ","))
+        subs = next((r for r in n["rows"] if r.get("sub") is not None or r.get("unsub") is not None), None)
+        if subs:
+            under.append(f"Прийшло {fmt(subs.get('sub') or 0)}, пішло {fmt(subs.get('unsub') or 0)}")
+        if under:
+            L.append("\n".join(under))
+        if "META" not in n["name"]:
+            tb = top_block((rep.get("top") or {}).get(n["name"]) or (rep.get("top") or {}).get(str(n["name"]).translate(_LOOK).upper()))
+            if tb:
+                L.append(tb)
         L.append("")
     extra = context_block(ctx) if extras else []
     if compact >= 3:
