@@ -8135,6 +8135,21 @@ def people_fix_3():
         log.exception("люди: оновлення 3 не вдалося")
 
 
+def site_fix_1():
+    """30.11 (власник): сайт greenpost.ua — у постійний моніторинг «Наших» (через RSS); з ним звіряється стиль великих статей."""
+    news_ = PLUGINS.get("news")
+    if not news_ or kv_get("site_fix1") == "1":
+        return
+    try:
+        from plugins.newsroom.lists import parse_text as _pt
+        lid = news_.lists.auto_list("ours")
+        groups, _e = _pt("rss:https://greenpost.ua/")
+        news_.lists.add_entries(lid, [dict(i, label="greenpost.ua") for _g, its in groups for i in its])
+        kv_set("site_fix1", "1")
+    except Exception:  # noqa: BLE001
+        log.exception("сайт GreenPost у моніторинг")
+
+
 def people_fix_4():
     """Повернути власника: «Саша» потрапила у «Видалені» ще до того, як Саша = Олександр, і разом із нею сховався весь Олександр."""
     red = PLUGINS.get("red")
@@ -14879,6 +14894,7 @@ async def main():
         people_fix_4()
         teams_fix_1()
         people_fix_5()
+        site_fix_1()
         asyncio.create_task(uinfo_warm())  # 👤 імена людей, доданих за ID чи ніком
         people_dedupe()
         await PLUGINS.start()

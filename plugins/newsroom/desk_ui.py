@@ -206,6 +206,13 @@ class DeskUI:
             ex = ""
         if ex:
             prompt += "\n\n" + ex
+        if size == "big":  # 📰 біг ньюз — звіряємося зі стилем великих статей сайту greenpost.ua
+            try:
+                sx = await self.gp_site_examples(" ".join((i.get("title") or "") + " " + (i.get("text") or "")[:800] for i in items))
+            except Exception:  # noqa: BLE001
+                sx = ""
+            if sx:
+                prompt += "\n\n" + sx
         sysp = system_prompt(self.store.get("rules") or "")
         # запам'ятовуємо промт: його можна скопіювати в будь-який інший ШІ або повторити іншою моделлю
         self.store.set(f"lastcomp:{chat}", json.dumps({"finds": [dict(f) for f in finds[:5]], "size": size, "tkey": tkey, "note": extra_note,
