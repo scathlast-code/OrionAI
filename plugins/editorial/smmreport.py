@@ -50,6 +50,8 @@ def parse(lines):
     cur = None
     row = None
     for ln in lines:
+        if not re.search(r"[\wА-Яа-яІіЇїЄєҐґ]", ln):  # лише значки (➖, —) — пропускаємо
+            continue
         if is_net(ln) and not any(ln.lower().startswith(w) for w in HEAD_WORDS):
             cur = {"name": ln.strip().upper(), "rows": []}
             out["nets"].append(cur)
@@ -84,7 +86,22 @@ def parse(lines):
             uns = next((v[0] for v in rest if v[1] < 0), None)
             rows.append({"type": r["type"], "goal": r["goal"], "start": start, "end": end, "sub": sub, "unsub": uns})
         n["rows"] = rows
-    out["nets"] = [n for n in out["nets"] if n["rows"]]
+    nets = [n for n in out["nets"] if n["rows"]]
+    for n in nets:  # рядок без «Типу» (об'єднана клітинка) — це підписники
+        for r in n["rows"]:
+            if not r["type"] and not r["goal"]:
+                r["type"] = "Підписники"
+    # одна мережа двічі = той самий звіт, але верхня частина застаріла (минулий місяць), нижня — поточна: лишаємо нижню
+    last = {}
+    for n in nets:
+        last[n["name"]] = n
+    out["older"] = [n for n in nets if last[n["name"]] is not n]
+    seen, uniq = set(), []
+    for n in nets:
+        if n["name"] not in seen:
+            seen.add(n["name"])
+            uniq.append(last[n["name"]])
+    out["nets"] = uniq
     return out
 
 
@@ -308,3 +325,100 @@ def render_full(rep, label, ctx=None):
     if tips:
         base += "\n\n💡 <b>Що робити далі</b>\n<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"
     return base
+
+
+def short(v):
+    """261 289 → «261,3 тис»; 1 040 000 → «1,04 млн»."""
+    if v is None:
+        return "—"
+    a = abs(v)
+    if a >= 1_000_000:
+        return f"{v / 1_000_000:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " млн"
+    if a >= 10_000:
+        return f"{v / 1000:.1f}".rstrip("0").rstrip(".").replace(".", ",") + " тис"
+    return fmt(v)
+
+
+def pct(a, b):
+    if not a:
+        return ""
+    p = (b - a) / a * 100
+    arrow = "🟢▲" if p > 0 else ("🔴▼" if p < 0 else "⚪️")
+    v = f"{abs(p):.1f}" if abs(p) >= 0.1 else f"{abs(p):.2f}"
+    return f"{arrow}{v.rstrip('0').rstrip('.').replace('.', ',')}%"
+
+
+def bar(part, total, width=10):
+    n = round(width * part / total) if total else 0
+    return "▰" * n + "▱" * (width - n)
+
+
+def render_pretty(rep, label, ctx=None):
+    """Наочний звіт: головне зверху, мережі одним рядком, деталі — у розгортаних блоках, частки — смужками."""
+    title = re.sub(r"\s+(за|—|-)\s+.*$", "", rep.get("title") or "Звіт по SMM")
+    L = [f"📊 <b>{esc(title)}</b> · {esc(label)}"]
+    if not rep["nets"]:
+        return "\n".join(L + ["", "Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
+    tot = {"reach": [0, 0], "eng": [0, 0], "subs": [0, 0]}
+    sub = uns = 0
+    per = []
+    for n in rep["nets"]:
+        rr = {kind(r): r for r in n["rows"]}
+        for k in tot:
+            if k in rr:
+                tot[k][0] += rr[k]["start"] or 0
+                tot[k][1] += rr[k]["end"] or 0
+        if "subs" in rr:
+            sub += rr["subs"].get("sub") or 0
+            uns += rr["subs"].get("unsub") or 0
+        per.append((n, rr))
+    L += ["", "📌 <b>Головне</b>"]
+    if tot["reach"][0]:
+        L.append(f"👁 Охоплення: <b>{short(tot['reach'][1])}</b> {pct(*tot['reach'])}")
+    if tot["eng"][0]:
+        L.append(f"💬 Взаємодії: <b>{short(tot['eng'][1])}</b> {pct(*tot['eng'])}")
+    if tot["subs"][0]:
+        L.append(f"👥 Підписники: <b>{short(tot['subs'][1])}</b> {pct(*tot['subs'])}"
+                 + (f" · ➕{fmt(sub)} ➖{fmt(uns)} = <b>{'+' if sub >= uns else '−'}{fmt(abs(sub - uns))}</b>" if sub or uns else ""))
+    # лідер і просідання за охопленням
+    mv = sorted(((rr["reach"]["end"] - rr["reach"]["start"]) / rr["reach"]["start"] * 100, n["name"]) for n, rr in per
+                if "reach" in rr and rr["reach"]["start"])
+    if mv:
+        if mv[-1][0] > 0:
+            L.append(f"🏆 Росте найкраще: <b>{esc(mv[-1][1].title())}</b> {pct(100, 100 + mv[-1][0])}")
+        if mv[0][0] < 0:
+            L.append(f"⚠️ Просіло найбільше: <b>{esc(mv[0][1].title())}</b> {pct(100, 100 + mv[0][0])}")
+    # частки охоплення
+    reach = [(rr["reach"]["end"] or 0, n["name"]) for n, rr in per if "reach" in rr]
+    if len(reach) > 1 and tot["reach"][1]:
+        L += ["", "📶 <b>Частка охоплення</b>"]
+        for v, nm in sorted(reach, reverse=True):
+            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {NET_ICON.get(nm, '🔹')} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
+    # мережі: один рядок + деталі в блоці, що розгортається
+    L += ["", "🗂 <b>Мережі</b> (торкніться блоку — деталі)"]
+    for n, rr in per:
+        bits = []
+        if "reach" in rr:
+            bits.append(f"👁 {short(rr['reach']['end'])} {pct(rr['reach']['start'], rr['reach']['end'])}")
+        if "eng" in rr:
+            bits.append(f"💬 {short(rr['eng']['end'])} {pct(rr['eng']['start'], rr['eng']['end'])}")
+        if "subs" in rr:
+            bits.append(f"👥 {short(rr['subs']['end'])} {pct(rr['subs']['start'], rr['subs']['end'])}")
+        L.append(f"{NET_ICON.get(n['name'], '🔹')} <b>{esc(n['name'].title())}</b>  " + " · ".join(bits))
+        det = []
+        for r in n["rows"]:
+            nm = r["type"] or r["goal"]
+            det.append(f"{esc(nm)}" + (f" ({esc(r['goal'])})" if r["goal"] and r["type"] else "")
+                       + f": {fmt(r['start'])} → <b>{fmt(r['end'])}</b> {delta(r['start'], r['end'])}"
+                       + (f"\n   ➕ {fmt(r['sub'])} підписалось · ➖ {fmt(r['unsub'])} відписалось" if r.get("sub") is not None or r.get("unsub") is not None else ""))
+        rr_ = rr
+        if "reach" in rr_ and "eng" in rr_ and rr_["reach"]["end"]:
+            det.append(f"Залученість: {rr_['eng']['end'] / rr_['reach']['end'] * 100:.1f}%".replace(".", ","))
+        L.append("<blockquote expandable>" + "\n".join(det) + "</blockquote>")
+    extra = context_block(ctx)
+    if extra:
+        L += ["", "🔎 <b>Поруч зі звітом</b>", "<blockquote expandable>" + "\n".join(x for x in extra if x).replace("<b>", "").replace("</b>", "") + "</blockquote>"]
+    tips = advice(rep, ctx)
+    if tips:
+        L += ["", "💡 <b>Що робити далі</b>", "<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"]
+    return "\n".join(L)

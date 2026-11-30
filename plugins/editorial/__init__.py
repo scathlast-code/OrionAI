@@ -88,7 +88,7 @@ class Plugin(GreetUI, Base):
         if args and args[0] == "rep":
             return len(args) < 2 or args[1] != "ai"
         if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
-            return len(args) == 1 or args[1] == "p"
+            return len(args) == 1 or args[1] in ("p", "q")
         return not args or args[0] in self.VIEWS
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
@@ -915,8 +915,20 @@ class Plugin(GreetUI, Base):
         when = dt.datetime.fromtimestamp(d.get("t") or time.time(), self.tz())
         key = S.period_key(rep.get("period"), when)
         h = self.report_hist()
+        changed = False
         if rep["nets"] and (h.get(key) or {}).get("nets") != rep["nets"]:
             h[key] = {"title": rep["title"], "nets": rep["nets"], "t": d.get("t")}
+            changed = True
+        if rep.get("older"):  # застаріла верхня частина звіту — це минулий місяць: доповнюємо його історію
+            y, m = map(int, key.split("-"))
+            pk = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+            ph = h.setdefault(pk, {"title": rep["title"], "nets": [], "t": d.get("t")})
+            have = {n["name"] for n in ph["nets"]}
+            add = [n for n in rep["older"] if n["name"] not in have]
+            if add:
+                ph["nets"] += add
+                changed = True
+        if changed:
             self.report_hist(h)
         return key, rep
 
@@ -934,11 +946,11 @@ class Plugin(GreetUI, Base):
             ks = sorted(k for k in h if S.quarter(k) == key)
             rep = S.aggregate([h[k] for k in ks])
             y, q = key.split("-Q")
-            text = S.render(rep, f"{q} квартал {y}" + (f" · дані за {len(ks)} з 3 міс." if len(ks) < 3 else ""))
+            text = S.render_pretty(rep, f"{q} квартал {y}" + (f" · дані за {len(ks)} з 3 міс." if len(ks) < 3 else ""))
         elif mode == "y" and key:
             ks = sorted(k for k in h if k.startswith(key + "-"))
             rep = S.aggregate([h[k] for k in ks])
-            text = S.render(rep, f"{key} рік" + (f" · дані за {len(ks)} міс." if len(ks) < 12 else ""))
+            text = S.render_pretty(rep, f"{key} рік" + (f" · дані за {len(ks)} міс." if len(ks) < 12 else ""))
         else:
             key = key if mode == "m" and key in h else cur_key
             rep = h.get(key) or cur
@@ -948,7 +960,7 @@ class Plugin(GreetUI, Base):
                 sctx = ctxf(key) if ctxf else {}
             except Exception:  # noqa: BLE001
                 sctx = {}
-            text = S.render_full(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
+            text = S.render_pretty(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
                                                      "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")
         months = sorted(h, reverse=True)
         if months:
@@ -999,6 +1011,11 @@ class Plugin(GreetUI, Base):
             return None, self.greet_screen(chat)
         if a == "gr" and not x:
             return None, self.greet_screen(chat)
+        if a == "gr" and x == "q" and y:
+            _c, q = self.q_get(y)
+            return None, ((self.q_text(q), self.q_rows(q)) if q else self.greet_screen(chat))
+        if a == "gr" and x in ("ok", "no", "now", "lt", "tm", "ed") and y:
+            return await self.greet_action(chat, x, y, args[3] if len(args) > 3 else None)
         if a == "gr" and x == "p":
             msgs = await self.greet_today(dry=True)
             return None, (("👁 <b>Сьогодні буде:</b>\n\n" + "\n\n".join(msgs)) if msgs else "👁 Сьогодні привітань немає.", [[("« Привітання", self.cb("gr"))]])
@@ -1219,6 +1236,8 @@ class Plugin(GreetUI, Base):
 
     async def on_text(self, update, ctx, chat, key, data, text):
         t = text.strip()
+        if key in ("gred", "grtm"):
+            return self.greet_text_input(chat, key, data, t)
         if key == "remind":
             m = re.search(r"(\d{1,2})[:.](\d{2})", t)
             if t in ("0", "-", "ні", "вимкнути"):
