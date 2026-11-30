@@ -4542,7 +4542,10 @@ async def scr_today(chat_id):
     """🌅 Сьогодні: мій список дня (винесене з розмов, завдань, нотаток, просторів) + зведення дня (дати, свята, погода, прикмети)."""
     news, wx = PLUGINS.get("news"), PLUGINS.get("wx")
     ag_text, ag_rows = agenda_block(chat_id)
-    extra = ag_rows + [[("🌤 Погода детально", "m:pl:wx"), ("🔄 Оновити", "m:today")]]
+    extra = ag_rows + [[("🌤 Погода детально", "m:pl:wx"), ("🔄 Оновити", "m:today")], [("💡 Поради", "m:tips")]]
+    tod = tip_of_day()
+    if tod:
+        ag_text = f"💡 <i>{esc(tod)}</i>\n\n" + ag_text
     if news and is_admin_id(chat_id) and hasattr(news, "obs_digest"):
         try:
             text, rows = await news.obs_digest(chat_id)
@@ -4650,7 +4653,7 @@ def scr_access():
                  f"{link_html(request_link())}")
     rows = [[("🔗 Одноразове запрошення", "m:inv:1"), ("♾ На 7 днів", "m:inv:0")], [("➕ Додати за @ім'ям чи ID", "m:addmem")],
             [("📋 Скопіювати заявку", "copy:" + request_link()), ("📤 Надіслати заявку", "url:" + share_url(request_link()))],
-            [("♻️ Нове посилання-заявка", "m:reqnew")], [("📊 Статистика всіх учасників", "m:mstall")]]
+            [("♻️ Нове посилання-заявка", "m:reqnew")], [("📊 Статистика всіх учасників", "m:mstall"), ("🗄 Архів доступу", "m:accarc")]]
     rows += [[(f"🚫 {id_label(x['key']) or '(порожній запис)'} · скасувати", f"m:prex:{x['key']}")]
              + ([("⚙️ права", f"m:rlp:{x['key']}")] if x['key'] else []) for x in pre]  # права — ще до «Старт»  # ім'я й ID — на початку, щоб не обрізались
     for m in pending:
@@ -4730,7 +4733,7 @@ def scr_member(user_id):
         r_ = RL().rec(user_id)
         rows.append([(f"🌱 GreenPost: {'так' if r_['gp'] else 'ні'}", f"m:rlg:{user_id}"),
                      ("👁 Закрите: " + ("сховане" if r_["vis"] == "hide" else "з 🔒"), f"m:rlv:{user_id}")])
-    rows.append([("📊 Статистика користування", f"m:mst:{user_id}")])
+    rows.append([("📊 Статистика користування", f"m:mst:{user_id}"), ("📡 Спільні чати", f"m:mch:{user_id}")])
     if CHAT.get() in ALLOWED_USERS:  # історію інших людей бачить лише власник — завжди: люди пишуть саме його боту
         rows.append([("📮 Що писав(-ла) вам", f"m:pl:inb:t:{user_id}")])
         rows.append([(f"💬 Розмови з ШІ · {n}", f"m:mdl:{user_id}")])
@@ -7060,7 +7063,8 @@ def ac_offer(chat_id, text, photo=None, fwd=False):
     elif kind == "photo":
         rows = [[("💬 Що на фото", f"m:ac:{tok}:ai"), ("✍️ Новина з фото", f"m:ac:{tok}:rw")]]
     else:
-        rows = [[("✍️ Новина для рерайту", f"m:ac:{tok}:rw"), ("📝 Нотаткою", f"m:ac:{tok}:note")]]
+        rows = [[("✍️ Новина для рерайту", f"m:ac:{tok}:rw"), ("📝 Нотаткою", f"m:ac:{tok}:note")],
+                [("🧐 Перевірити: помилки, стиль, факти", f"m:ac:{tok}:fact")]]
     col = f"📥 У зведення «{TS.label(tops[0]).split(' ', 1)[1]}»" if tops else "📥 У зведення"
     rows.append([(col, f"m:ac:{tok}:col")] + ([("💬 Відповісти", f"m:ac:{tok}:ai")] if kind != "photo" else []))
     if text and kind != "link":
@@ -7447,6 +7451,114 @@ def whatsnew_items(limit=6):
     return [f"{d[:5]} · {t}" for d, t in heads[::-1][:limit]]
 
 
+TEXT_CHECK_SYS = ("Ти — коректор і фактчекер редакції GreenPost. Перевіряєш український текст і відповідаєш українською, стисло, пунктами. "
+                  "Нічого не вигадуй: якщо не знаєш, чи факт правдивий, — пиши «перевірити», а не «неправда».")
+
+
+async def text_check(text):
+    """🧐 Перевірка тексту: помилки, стиль, сумнівні твердження (можлива неправда) — з поясненнями й виправленнями."""
+    text = (text or "").strip()
+    if not text:
+        return "Немає тексту для перевірки."
+    prompt = ("Перевір текст і дай звіт у 4 розділах:\n1) ✍️ Помилки (орфографія, пунктуація, граматика) — «було → стало»;\n"
+              "2) 🎨 Стиль — канцелярит, русизми, повтори, задовгі речення, тон (порівняй з голосом GreenPost);\n"
+              "3) 🧐 Факти — кожне твердження з цифрами, датами, іменами, цитатами: ✅ загальновідоме / ⚠️ перевірити (чому й де) / "
+              "🚨 схоже на неправду чи маніпуляцію (чому). Познач емоційні маніпуляції й однобокість;\n"
+              "4) 📝 Короткий висновок і що виправити насамперед.\n\nТЕКСТ:\n" + text[:6000])
+    try:
+        out, model = await asyncio.wait_for(_plugin_ai(prompt, system=TEXT_CHECK_SYS, label="🧐 Перевірка тексту"), timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        return f"🧐 Перевірка не вдалася: {esc(type(exc).__name__)} — моделі ШІ не відповіли. Спробуйте ще раз за хвилину."
+    return f"🧐 <b>Перевірка тексту</b> · {esc(model or '')}\n\n{esc((out or '').strip())[:3700]}"
+
+
+POLICY = """🔏 <b>Політика конфіденційності OrionAI</b>
+
+<b>1. Що бот зберігає</b>
+• Ваш Telegram ID, ім'я, нікнейм — щоб знати, хто має доступ.
+• Ваші розмови з ШІ, нотатки, завдання, налаштування — щоб бот їх пам'ятав.
+• Журнал дій (які кнопки натискали, коли) — для статистики й пошуку збоїв; секретні введення (ключі, паролі) приховуються.
+• Завантажені файли — тимчасово, для обробки; посилання — у вашому списку, доки ви їх не приберете.
+
+<b>2. Хто це бачить</b>
+• Ви — усе своє. Власник і співвласники — журнал дій, статистику і те, що ви пишете їм як адміністраторам.
+• Розмови з ШІ інших людей власник бачить лише через «💬 Розмови з ШІ» в картці людини.
+• Третім особам дані не продаються й не передаються. Реклами немає.
+
+<b>3. Кому йдуть запити</b>
+• Тексти для відповіді ШІ — безкоштовним моделям (Gemini, OpenRouter тощо); файли для перевірки — лише хешем (VirusTotal), не сам файл.
+• Завантаження відео й музики — напряму з платформ.
+
+<b>4. Ваші права</b>
+• Прибрати будь-що своє: нотатки, завдання, посилання, розмови — у відповідних розділах (🗑).
+• Попросити власника видалити всі ваші дані або закрити доступ.
+• Перестати користуватись ботом у будь-який момент.
+
+<b>5. Безпека</b>
+• Ключі й паролі — лише в налаштуваннях сервера, ніколи в чаті. Номери банківських карток бот не зберігає.
+• Резервна копія даних — у закріпленому повідомленні власника.
+
+<b>6. Зміни</b>
+Про зміни політики бот повідомить у «🆕 Що нового»."""
+
+TIPS_SEED = [
+    "Публікуйте в години найбільшої активності — «📈 Статистика тижня» покаже, коли вас читають найбільше.",
+    "Перший рядок допису — суть і 1–3 емодзі теми: так GreenPost впізнають у стрічці.",
+    "Перед новою темою натисніть «🔎 Перевірити в архіві» — повтор можна подати як розвиток історії.",
+    "Додавайте посилання на свій сайт («Подробиці 👈🏻») — це повертає читачів на сайт.",
+    "Відео до 60 секунд із написами краще дивляться без звуку — додайте субтитри в Медійці.",
+    "Сплануйте теми дня заздалегідь: «📋 Контент-план» показує, кого з авторів немає на тиждень.",
+    "Пишіть боту побажання своїми словами — він сам знайде потрібний розділ.",
+]
+
+
+def tips_all():
+    try:
+        t = json.loads(kv_get("tips") or "null")
+    except ValueError:
+        t = None
+    if t is None:
+        t = [{"text": x, "by": "OrionAI", "at": 0} for x in TIPS_SEED]
+    return t
+
+
+def tips_save(t):
+    kv_set("tips", json.dumps(t[-200:], ensure_ascii=False))
+
+
+def tip_of_day():
+    t = tips_all()
+    return t[datetime.now(TZ).toordinal() % len(t)]["text"] if t else ""
+
+
+def scr_tips(page=0):
+    t = tips_all()
+    per = 10
+    page = max(0, min(page, max(0, (len(t) - 1) // per)))
+    lines = [f"💡 <b>Довідник порад · {len(t)}</b>", "Поради щодо бота, ведення сторінок і створення контенту. "
+             "Бот додає нові з досвіду роботи, а ви можете додавати свої й прибирати застарілі.", ""]
+    for i, x in enumerate(t[page * per:(page + 1) * per], page * per + 1):
+        lines.append(f"<b>{i}.</b> {esc(x['text'])}" + (f" <i>— {esc(x.get('by') or '')}</i>" if x.get("by") and x["by"] != "OrionAI" else ""))
+    rows = [[("➕ Своя порада", "m:tipadd"), ("🤖 Нова від ШІ", "m:tipai")]]
+    dels = [(f"🗑{i}", f"m:tipdel:{i}") for i in range(page * per + 1, min(len(t), (page + 1) * per) + 1)]
+    rows += [dels[k:k + 5] for k in range(0, len(dels), 5)]
+    nav = ([("◀️", f"m:tips:{page - 1}")] if page else []) + ([("▶️", f"m:tips:{page + 1}")] if (page + 1) * per < len(t) else [])
+    if nav:
+        rows.append(nav)
+    rows.append([HOME])
+    return "\n".join(lines)[:4000], rows
+
+
+async def tip_ai():
+    """🤖 Нова порада — з урахуванням того, що вже є в довіднику й чим займається редакція (GreenPost)."""
+    have = "\n".join("- " + x["text"] for x in tips_all()[-30:])
+    prompt = ("Дай ОДНУ нову практичну пораду (1–2 речення, українською) для редакції екологічного медіа GreenPost: "
+              "як краще вести Telegram-канал і соцмережі, створювати контент, користуватися ботом-помічником (новинарня, моніторинг, "
+              "контент-план, медійка). Не повторюй наявні поради:\n" + have + "\n\nВідповідь — лише текст поради.")
+    out, _m = await asyncio.wait_for(_plugin_ai(prompt, system="Ти — досвідчений SMM-редактор.", label="💡 Порада"), timeout=60)
+    return re.sub(r"^[\-•\d.\s]+", "", (out or "").strip())[:400]
+
+
 def scr_whatsnew():
     items = whatsnew_items(12)
     text = "🆕 <b>Що нового в боті</b>\n\n" + ("\n".join(f"• {esc(x)}" for x in items) or "Поки нічого.") + \
@@ -7492,7 +7604,7 @@ def people_fix_once():
             con.execute("UPDATE items SET who='ОЛЕКСАНДР' WHERE upper(who) IN ('САША','ОЛЕКСАНДР')")
             con.execute("UPDATE accounts SET name='ОЛЕКСАНДР' WHERE upper(name)='САША'")
             con.execute("INSERT INTO people(name,src,added) VALUES('КАТЕРИНА','manual',?) ON CONFLICT(name) DO UPDATE SET src='manual'", (time.time(),))
-        for extra in ("САША", "Саша", "АЛЕНА", "Алена", "АЛЬОНА"):
+        for extra in ("САША", "Саша"):
             red.set_person(extra, "removed")
         for name, nicks in PEOPLE_FIX.items():
             with closing(red.db()) as con, con:
@@ -7505,6 +7617,42 @@ def people_fix_once():
         log.info("люди: виправлено (Олександр/Саша, Катерина, прив'язки ніків)")
     except Exception:  # noqa: BLE001
         log.exception("люди: виправлення не вдалося")
+
+
+PEOPLE_ARCHIVE = ["АЛЬОНА", "ЛІЛЯ", "НАДЯ", "АНТІН", "РАДИМ"]  # 30.11: власник — не видаляти, а в архів людей
+
+
+def names_load():
+    """👥 Прив'язки імен конкретних людей (Саша = Олександр тощо) — з бази; перший раз — типові, як сказав власник."""
+    import names as N
+    try:
+        g = json.loads(kv_get("name_aliases") or "null")
+    except ValueError:
+        g = None
+    if g is None:
+        kv_set("name_aliases", json.dumps(N.ALIASES, ensure_ascii=False))
+    else:
+        N.load(g)
+
+
+def people_fix_2():
+    red = PLUGINS.get("red")
+    if not red or kv_get("people_fix2") == "1":
+        return
+    try:
+        with closing(red.db()) as con:
+            rows = [(r[0], r[1]) for r in con.execute("SELECT name, src FROM people")]
+        from names import canon
+        for nm, src in rows:  # «Алену» раніше прибрало як помилкову — повертаємо в архів
+            if canon(nm) in PEOPLE_ARCHIVE:
+                red.set_person(nm, "archived")
+        have = {canon(n) for n, _s in rows}
+        for nm in PEOPLE_ARCHIVE:
+            if nm not in have:
+                red.set_person(nm, "archived")
+        kv_set("people_fix2", "1")
+    except Exception:  # noqa: BLE001
+        log.exception("люди: архів не вдався")
 
 
 def people_dedupe():
@@ -9054,7 +9202,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
-VIEW_ACTIONS = {"news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
+VIEW_ACTIONS = {"tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
                 "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
 
 
@@ -9151,6 +9299,8 @@ HUBS = {
         ("🧪 Пісочниця", "m:sbx", 2, "all"),
         ("🐞 Помилки й ідеї", "m:imp", 2, "all"),
         ("📤 Запросити людину", "m:share", 2, "all"),
+        ("💡 Довідник порад", "m:tips", 3, "open"),
+        ("🔏 Політика конфіденційності", "m:policy", 0, "open"),
     ]),
 }
 HUB_BUILDING = contextvars.ContextVar("hub_building", default=False)
@@ -9971,6 +10121,10 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                 toast, screen = med.start_quick(chat_id, url, _rel.parse_instr(src["text"])) or "⬇️ Завантажую — стан і файл прийдуть сюди", None
             else:
                 toast, screen = "Завантаження вимкнене", None
+        elif act == "fact":  # 🧐 перевірка тексту
+            if q:
+                await q.answer("🧐 Перевіряю…")
+            toast, screen = None, (await text_check(src["text"] or ""), [[HOME]])
         elif act == "mon":  # 📡 канал за посиланням — у джерела новинарні для регулярного моніторингу
             news_ = PLUGINS.get("news")
             m_ = re.search(r"(?i)(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z]\w{3,})", src["text"] or "")
@@ -10276,7 +10430,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         tid = create_planned_task(chat_id, old["history_text"], old.get("dialog_id"), old.get("folder_id"))
         screen = scr_when(tid)
     # спільний доступ (лише власник)
-    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp") or a.startswith("bk")) and not is_admin_id(chat_id):
+    elif (a in ("acc", "inv", "invx", "accok", "accno", "accrm", "accfull", "bpn", "lb", "lbnow", "lbauto", "lbj", "mem", "mdl", "mdv", "mdc", "addmem", "reqnew", "prex", "backup", "mview", "mst", "mstall", "mch", "accarc", "accback", "rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv", "rlp") or a.startswith("bk")) and not is_admin_id(chat_id):
         toast = "Лише для власника бота"
         screen = scr_home(chat_id)
     elif a == "acc":
@@ -11021,6 +11175,65 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             "Це дозвіл заздалегідь: щойно людина сама натисне «Старт», доступ до бота й застосунку відкриється одразу — без жодних підтверджень.",
             [CANCEL_ROW],
         )
+    elif a == "accarc":  # 🗄 усі, хто колись мав доступ
+        gone = [m for m in members_list() if m["status"] in ("removed", "blocked")]
+        red_ = PLUGINS.get("red")
+        lines = [f"🗄 <b>Архів доступу · {len(gone)}</b>", "Усі, хто колись мав доступ або просився. «♻️» — повернути: доступ, роль, права "
+                 "й прив'язки до людей у планах повертаються автоматично (вони зберігаються за ID).", ""]
+        rows_ = []
+        for m in gone[:40]:
+            nm = m["name"] or str(m["user_id"])
+            linked = ", ".join(red_.my_names(m["user_id"])) if red_ else ""
+            lines.append(f"{'🚫' if m['status'] == 'blocked' else '🗄'} {esc(nm)}" + (f" · @{esc(m['username'])}" if m["username"] else "")
+                         + f" · {m['user_id']}" + (f" → {esc(linked)}" if linked else ""))
+            rows_.append([(f"♻️ {nm[:24]}", f"m:accback:{m['user_id']}"), ("👤", f"m:mem:{m['user_id']}")])
+        if not gone:
+            lines.append("Порожньо.")
+        screen = ("\n".join(lines)[:4000], rows_ + [[("« Доступ", "m:acc")]])
+    elif a == "accback" and arg:
+        uid = int(arg)
+        member_set(uid, "approved")
+        await open_app_for(ctx.bot, uid)
+        try:
+            await ctx.bot.send_message(uid, "🎉 Доступ до бота й застосунку відновлено.", reply_markup=menu_kb(uid))
+        except Exception:  # noqa: BLE001
+            pass
+        toast, screen = "♻️ Доступ повернуто", scr_member(uid)
+    elif a == "mch" and arg:  # 📡 у яких спільних з ботом чатах і каналах людина
+        uid = int(arg)
+        if q:
+            await q.answer("📡 Перевіряю чати…")
+        chats = {}
+        news_ = PLUGINS.get("news")
+        try:
+            if news_:
+                for lst in news_.lists.lists():
+                    if lst.get("auto") in ("bot", "ours"):
+                        for e in news_.lists.entries(lst["id"]):
+                            if e.get("chat_id"):
+                                chats[str(e["chat_id"])] = e.get("title") or e.get("ref") or e["chat_id"]
+                pc = news_.store.get("publish_chat")
+                if pc:
+                    chats.setdefault(str(pc), "канал публікацій")
+        except Exception:  # noqa: BLE001
+            log.exception("спільні чати: список")
+        yes, no, err = [], [], []
+        for cid, title in list(chats.items())[:60]:
+            try:
+                mm = await ctx.bot.get_chat_member(int(cid), uid)
+                (yes if mm.status in ("member", "administrator", "creator", "restricted") else no).append((title, mm.status))
+            except Exception as exc:  # noqa: BLE001
+                err.append((title, type(exc).__name__))
+            await asyncio.sleep(0.05)
+        m_ = member_get(uid) or {"name": str(uid)}
+        st_name = {"member": "підписник", "administrator": "адмін", "creator": "власник", "restricted": "обмежений", "left": "вийшов", "kicked": "заблокований"}
+        lines = [f"📡 <b>Спільні чати й канали · {esc(m_.get('name') or str(uid))}</b>",
+                 f"Перевірено чатів і каналів, де є бот: {len(chats)}.", ""]
+        lines += [f"✅ {esc(str(t))} — {st_name.get(s_, s_)}" for t, s_ in yes] or ["Ні в одному з них людини немає."]
+        if err:
+            lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
+        lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
+        screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
     elif a == "rlp" and arg:  # 👑 права людини, якої ще немає (дозволено заздалегідь за @ніком чи ID)
         screen = scr_prerights(arg.lower())
     elif a in ("rlr", "rls", "rlx", "rlc", "rlcx", "rlg", "rlv") and arg:
@@ -11059,6 +11272,83 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             r_ = RL().rec(uid)
             RL().set(uid, vis="lock" if r_["vis"] == "hide" else "hide")
             screen = member_card(uid)
+    elif a in ("fchk", "fls", "ftx") and arg and arg.isdigit():  # 🛡 файл: перевірка, уміст архіву, текст
+        import filecheck as FC
+        batch = FILE_BATCH.get(chat_id, [])
+        i = int(arg) - 1
+        if not 0 <= i < len(batch) or not Path(batch[i]).exists():
+            return await q.answer("Файл уже прибрано з добірки — надішліть його ще раз", show_alert=True) if q else None
+        path = batch[i]
+        nm = path.name.split("_", 1)[-1]
+        if a == "fls":
+            kind, items, note = FC.list_archive(path)
+            if not items and not note:
+                screen = (f"📂 <b>{esc(nm)}</b> — це не архів (або формат невідомий).", [[HOME]])
+            else:
+                lines = [f"📂 <b>{esc(nm)}</b> · {kind} · файлів: {len(items)}" + (f" · {note}" if note else ""),
+                         "<blockquote expandable>" + "\n".join(f"{esc(n[:80])} · {FC.human_size(sz)}" for n, sz in items[:120])
+                         + (f"\n… ще {len(items) - 120}" if len(items) > 120 else "") + "</blockquote>"]
+                screen = ("\n".join(lines)[:4000], [[("🛡 Перевірити", f"m:fchk:{arg}"), ("📄 Текст", f"m:ftx:{arg}")], [HOME]])
+        elif a == "fchk":
+            if q:
+                await q.answer("🛡 Перевіряю…")
+            rs = FC.risks(path, nm)
+            vt, link = None, None
+            try:
+                async with httpx.AsyncClient() as c_:
+                    vt, link = await FC.virustotal(path, os.environ.get("VIRUSTOTAL_API_KEY", ""), c_)
+            except Exception as exc:  # noqa: BLE001
+                vt = f"VirusTotal не відповів: {type(exc).__name__}"
+            lines = [f"🛡 <b>Перевірка: {esc(nm)}</b>", f"SHA-256: <code>{FC.sha256(path)}</code>", ""]
+            lines += [esc(x) for x in rs] or ["✅ Ознак небезпеки за власними правилами не знайдено."]
+            lines.append("")
+            lines.append(esc(vt) if vt else "ℹ️ Перевірки десятками антивірусів немає: у Railway не задано VIRUSTOTAL_API_KEY "
+                         "(безкоштовний ключ — virustotal.com). Можна перевірити вручну за посиланням нижче.")
+            lines.append("\n<i>Що перевірено: розширення, маскування, макроси, виконувані файли в архівах, паролі, дозволи застосунків Android. "
+                         "Це не повноцінний антивірус — гарантії немає.</i>")
+            link = link or f"https://www.virustotal.com/gui/file/{FC.sha256(path)}"
+            screen = ("\n".join(lines)[:4000], [[("🔎 VirusTotal", "url:" + link)], [HOME]])
+        else:
+            txt = FC.read_text(path)
+            screen = ((f"📄 <b>{esc(nm)}</b>\n\n<blockquote expandable>{esc(txt[:3500])}</blockquote>" if txt.strip()
+                       else f"📄 У «{esc(nm)}» немає тексту, який бот уміє прочитати (текстові файли, DOCX, текстові файли в ZIP)."),
+                      [[("🧐 Перевірити текст", f"m:ftc:{arg}")] if txt.strip() else [], [HOME]])
+    elif a == "ftc" and arg and arg.isdigit():  # 🧐 перевірка тексту з файлу
+        import filecheck as FC
+        batch = FILE_BATCH.get(chat_id, [])
+        i = int(arg) - 1
+        txt = FC.read_text(batch[i]) if 0 <= i < len(batch) else ""
+        if q:
+            await q.answer("🧐 Перевіряю текст…")
+        screen = (await text_check(txt), [[HOME]])
+    elif a == "policy":
+        screen = (POLICY, [[("💡 Поради", "m:tips"), HOME]])
+    elif a == "tips":
+        screen = scr_tips(int(arg) if arg and arg.isdigit() else 0)
+    elif a == "tipadd":
+        ask_input(chat_id, "tipadd")
+        screen = ("💡 Напишіть пораду — вона з'явиться в довіднику для всіх.", [CANCEL_ROW])
+    elif a == "tipai":
+        if q:
+            await q.answer("🤖 Придумую пораду…")
+        try:
+            tip = await tip_ai()
+        except Exception as exc:  # noqa: BLE001
+            tip = ""
+            toast = f"ШІ не відповів ({type(exc).__name__}) — спробуйте пізніше"
+        if tip:
+            t_ = tips_all()
+            t_.append({"text": tip, "by": "OrionAI", "at": int(time.time())})
+            tips_save(t_)
+            toast = "💡 Додано нову пораду"
+        screen = scr_tips(max(0, (len(tips_all()) - 1) // 10))
+    elif a == "tipdel" and arg and arg.isdigit():
+        t_ = tips_all()
+        if 0 < int(arg) <= len(t_):
+            t_.pop(int(arg) - 1)
+            tips_save(t_)
+            toast = "Прибрано"
+        screen = scr_tips((int(arg) - 1) // 10)
     elif a == "news":
         screen = scr_whatsnew()
     elif a == "share":  # 📤 будь-хто з доступом може поділитися посиланням-заявкою; доступ схвалює власник
@@ -11494,6 +11784,12 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         custom_save(r)
         t, rows = scr_custom(data)
         return await reply_html(update, "✅ Збережено\n\n" + t, kb(rows))
+    if action == "tipadd":
+        t_ = tips_all()
+        t_.append({"text": text.strip()[:400], "by": (update.effective_user.first_name or "") if update.effective_user else "", "at": int(time.time())})
+        tips_save(t_)
+        tt, rr = scr_tips(max(0, (len(t_) - 1) // 10))
+        return await reply_html(update, "✅ Пораду додано\n\n" + tt, kb(rr))
     if action == "addmem":
         if not re.fullmatch(r"@?[A-Za-z0-9_]{4,32}|\d{5,15}", text):
             ask_input(chat_id, "addmem")
@@ -12157,7 +12453,9 @@ async def on_file_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         batch.append(target)
     except Exception as exc:
         return await update.message.reply_text(f'⚠️ Не вдалося отримати файл: {type(exc).__name__}. Перевірте розмір і доступність.')
-    await update.message.reply_text(f'📎 Додано {len(batch)}/10: {doc.file_name or name}. /pack — ZIP; /unpack — розпакувати останній архів; /collage — колаж із зображень; /clearfiles — очистити добірку.')
+    await update.message.reply_text(f'📎 Додано {len(batch)}/10: {doc.file_name or name}. /pack — ZIP; /unpack — розпакувати останній архів; /collage — колаж із зображень; /clearfiles — очистити добірку.',
+                                    reply_markup=kb([[("🛡 Перевірити файл", f"m:fchk:{len(batch)}"), ("📂 Що всередині", f"m:fls:{len(batch)}")],
+                                                     [("📄 Текст із файлу", f"m:ftx:{len(batch)}")]]))
 
 async def cmd_clearfiles(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update): return await deny(update)
@@ -13723,7 +14021,9 @@ async def main():
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
         asyncio.create_task(silent_refresh_all(tg_app.bot))  # 🆕 оновлення доходить до всіх без /start
+        names_load()
         people_fix_once()
+        people_fix_2()
         people_dedupe()
         await PLUGINS.start()
         try:  # 🩺 сторож здоров'я: тихі поломки сервісів і заповнення диска — повідомленням власнику

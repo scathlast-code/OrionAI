@@ -18,6 +18,7 @@ import httpx
 
 from plugins import esc
 from . import daybook as DB
+from names import canon
 from . import dayextra as DX
 from .store import normalize
 
@@ -405,6 +406,7 @@ class ObservancesUI:
                  ("План: " + MONTHS[int(nxt[4:]) - 1].lower() + " ▶️", self.cb("obcp", nxt))],
                 [(w, "m:noop") for w in WD]]
         week = [(" ", "m:noop")] * dt.date(y, m, 1).weekday()
+        summary = []
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             its = data.get(x.isoformat(), [])
@@ -413,7 +415,10 @@ class ObservancesUI:
             mark = "ˣ" if len(kinds) == 3 else "".join(kinds)
             imp = IMP_MARK if any(self.db_imp_title(i.get("title")) for i in its) else ""
             suf = (imp + mark)[:2]
-            label = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
+            # у клітинці — лише число (7 кнопок у ряд на телефоні вміщають 2–3 знаки); кількість і позначки — у тексті над календарем
+            label = f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}"
+            if its:
+                summary.append(f"<b>{day}</b>₍{len(its)}₎{suf}")
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
             if len(week) == 7:
                 rows.append(week)
@@ -424,8 +429,9 @@ class ObservancesUI:
         rows.append([("🗓 Загальний календар", self.cb("obc", sel.strftime("%Y%m"))), ("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
-                 "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
-                 "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
+                 "<b>Дні з темами</b> (число₍скільки тем₎ · ˢ сайт · ᵇ блог · ᵐ соцмережі · ˣ усе · ꜝ важлива):",
+                 "<blockquote>" + (" · ".join(summary) or "тем немає") + "</blockquote>",
+                 "У календарі: ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️ {k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
@@ -443,7 +449,7 @@ class ObservancesUI:
             order = sorted(enumerate(items, 1), key=lambda p: -self.db_imp_title(p[1].get("title")))  # ❗ важливе — першим
             gone = self.hidden_people()
             for k, it in order:
-                if str(it.get("author") or "").upper() in gone:
+                if canon(it.get("author")) in gone:
                     it = {**it, "author": ""}
                 im = self.db_imp_title(it.get("title"))
                 lines.append(("‼️ " if im == 2 else "❗ " if im else "") + f"{k}. {esc(it['title'])}"
@@ -687,7 +693,7 @@ class ObservancesUI:
         """Люди з «🗞 Редакції», яких заархівували (вже не працюють) або видалили (додані помилково) — їх не показуємо в плані."""
         red = self.host.extra.get("plugin", lambda pid: None)("red")
         try:
-            return {n.upper() for n in red.people_off("archived") + red.people_off("removed")} if red else set()
+            return {canon(n) for n in red.people_off("archived") + red.people_off("removed")} if red else set()
         except Exception:  # noqa: BLE001
             return set()
 
@@ -993,10 +999,10 @@ class ObservancesUI:
             if not hit:
                 return ""
             gone = self.hidden_people()
-            hit = [({**i, "author": ""} if str(i.get("author") or "").upper() in gone else i) for i in hit]
+            hit = [({**i, "author": ""} if canon(i.get("author")) in gone else i) for i in hit]
             hit = [i for i in hit if i.get("author")] or hit
             seen_ = set()
-            key_ = lambda i: (str(i.get("author") or "").upper(), i.get("where") or "")  # той самий автор із плану й з «Редакції» — один раз
+            key_ = lambda i: (canon(i.get("author")), i.get("where") or "")  # той самий автор (Лара = Лариса) — один раз
             hit = [i for i in hit if not (key_(i) in seen_ or seen_.add(key_(i)))]
             ref = "" if r.get("source") == "Контент-план" else " · " + self.cplan_ref(d)
             if not any(i.get("author") for i in hit):  # ◽ сірий — за день ніхто не відповідає (призначити — у «🗞 Редакція»)
@@ -1343,7 +1349,7 @@ class ObservancesUI:
         for it in (self.store.get("cplan_data") or {}).get(self.today().isoformat(), []):
             a_ = str(it.get("author") or "").strip()
             if a_:
-                auth[a_.upper()] = a_
+                auth[canon(a_)] = a_
         if auth:  # ✍️ виконавці дня — натиснути й побачити їхні найближчі завдання
             btns = [(f"✍️ {k.title()}", self.cb("obau", k[:40])) for k, n in sorted(auth.items())]
             rows += [btns[i:i + 3] for i in range(0, len(btns), 3)]
@@ -1757,12 +1763,15 @@ class ObservancesUI:
         today = self.today()
         rows = [[(w, "m:noop") for w in WD]]
         week = [(" ", "m:noop")] * dt.date(y, m, 1).weekday()
+        summary = []
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             rs = self.obs_on(x, chat)
             top = max((r["imp_"] for r in rs if r["kind"] == "day"), default=-1)
-            mark = IMP_MARK * 2 if top == 2 else IMP_MARK if top == 1 else ("˟" if any(r["fav"] for r in rs) else "")  # надрядкові знаки — цифра завжди видна
-            label = (f"▸{day}" if x == today else str(day)) + sub_count(len(rs)) + mark
+            mark = IMP_MARK * 2 if top == 2 else IMP_MARK if top == 1 else ("˟" if any(r["fav"] for r in rs) else "")
+            if rs:
+                summary.append(f"<b>{day}</b>₍{len(rs)}₎{mark}")
+            label = f"▸{day}" if x == today else str(day)  # у клітинці лише число — так вміщається на телефоні
             week.append((label, self.cb("obd", x.strftime("%Y%m%d"))))
             if len(week) == 7:
                 rows.append(week)
@@ -1773,8 +1782,9 @@ class ObservancesUI:
         nxt = (dt.date(y, m, 28) + dt.timedelta(days=5)).strftime("%Y%m")
         rows.append([("◀️ " + MONTHS[int(prev[4:]) - 1], self.cb("obc", prev)), (MONTHS[int(nxt[4:]) - 1] + " ▶️", self.cb("obc", nxt))])
         rows.append([("➕ Свій день", self.cb("oba")), ("« Теми дня", self.cb("obh"))])
-        return (f"🗓 <b>{MONTHS[m - 1]} {y}</b>\nꜝꜝ дуже важливий · ꜝ важливий · ˟ обраний · ₍₃₎ — скільки днів · ▸ — сьогодні.\n"
-                "Торкніться дня — теми, списки, додавання й редагування."), rows
+        return (f"🗓 <b>{MONTHS[m - 1]} {y}</b>\n<b>Дні</b> (число₍скільки днів відзначається₎ · ꜝꜝ дуже важливий · ꜝ важливий · ˟ обраний):\n"
+                "<blockquote expandable>" + (" · ".join(summary) or "немає") + "</blockquote>\n"
+                "У календарі: ▸ — сьогодні. Торкніться дня — теми, списки, додавання й редагування."), rows
 
     def obs_day(self, ymd, chat=None):
         x = dt.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
@@ -1949,7 +1959,7 @@ class ObservancesUI:
             except ValueError:
                 continue
             for it in items:
-                if str(it.get("author") or "").strip().upper() != name.upper():
+                if canon(it.get("author")) != canon(name):
                     continue
                 if today <= day <= today + dt.timedelta(days=days):
                     up.append((day, it))
