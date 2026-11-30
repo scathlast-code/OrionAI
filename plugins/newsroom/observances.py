@@ -693,7 +693,8 @@ class ObservancesUI:
         """Люди з «🗞 Редакції», яких заархівували (вже не працюють) або видалили (додані помилково) — їх не показуємо в плані."""
         red = self.host.extra.get("plugin", lambda pid: None)("red")
         try:
-            return {canon(n) for n in red.people_off("archived") + red.people_off("removed")} if red else set()
+            import names as N
+            return ({canon(n) for n in red.people_off("archived") + red.people_off("removed")} if red else set()) | set(N.EXCLUDE)
         except Exception:  # noqa: BLE001
             return set()
 

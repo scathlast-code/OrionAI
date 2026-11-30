@@ -89,8 +89,8 @@ class GreetUI:
         (self.dir / "greet.json").write_text(json.dumps(c, ensure_ascii=False), "utf-8")
 
     def gone_people(self):
-        from names import canon
-        return {canon(n) for n in self.people_off("archived") + self.people_off("removed")}
+        import names as N
+        return {N.canon(n) for n in self.people_off("archived") + self.people_off("removed")} | set(N.EXCLUDE)
 
     async def present(self, chat_id, name):
         """Акаунти людини, які є в головному чаті: [(uid, username)]."""
@@ -117,7 +117,10 @@ class GreetUI:
         keys = {x.upper() for x in all_names(name)}
         rows = []
         with self.db() as con:
+            from names import excluded
             for r in con.execute("SELECT author, text FROM items WHERE author!='' ORDER BY id DESC LIMIT 3000"):
+                if excluded(r[0]) or "СИСАДМ" in (r[0] or "").upper():  # тезка — інша людина
+                    continue
                 first = (r[0] or "").split()[0].upper() if r[0] else ""
                 if first in keys or (r[0] or "").upper() in keys:
                     rows.append(r[1][:200])
@@ -264,8 +267,9 @@ class GreetUI:
         for name, md in sorted(c["bdays"].items(), key=lambda x: x[1]):
             st = "🗄 в архіві — не вітаємо" if canon(name) in gone else ("лише нагадування іншим (автор бота)" if canon(name) == AUTHOR else "")
             L.append(f"• {md[3:]}.{md[:2]} — {esc(name.title())}" + (f" · {st}" if st else ""))
-        L += ["", "<b>🎄 Свята</b>"] + [f"• {k[3:5]}.{k[:2]} {HOL_TIMES.get(k, c['hm'])} — {v}" + (" (лише жінки)" if k in WOMEN_ONLY else "") for k, v in sorted(HOLIDAYS.items(), key=lambda x: (x[0][:5], HOL_TIMES.get(x[0], c['hm'])))] + ["• Великдень (щороку свій день) " + c["hm"]]
-        L.append(f"• {easter(dt.date.today().year):%d.%m} — Великдень (щороку інша дата)")
-        rows = [[(("● " if i == c["main_chat"] else "") + (t or str(i))[:30], self.cb("grm", i))] for i, t in chats[:8]]
-        rows.append([("🟢 Увімкнено" if c["on"] else "⚪️ Вимкнено", self.cb("gron")), ("👁 Що буде сьогодні", self.cb("grp"))])
+        L += ["", "<b>🎄 Свята</b>"] + [f"• {k[3:5]}.{k[:2]} {HOL_TIMES.get(k, c['hm'])} — {v}" + (" (лише жінки)" if k in WOMEN_ONLY else "") for k, v in sorted(HOLIDAYS.items(), key=lambda x: (x[0][:5], HOL_TIMES.get(x[0], c['hm'])))]
+        L.append(f"• {easter(dt.date.today().year):%d.%m} {c['hm']} — Великдень (щороку інша дата)")
+        L.append("\n🔐 Хто може відкривати й змінювати привітання — у «Доступ» людини: 🗞 Редакція → 🎉 Привітання (✅ / ⚠️ лише перегляд / 🚫).")
+        rows = [[(("● " if i == c["main_chat"] else "") + (t or str(i))[:30], self.cb("gr", "m", i))] for i, t in chats[:8]]
+        rows.append([("🟢 Увімкнено" if c["on"] else "⚪️ Вимкнено", self.cb("gr", "on")), ("👁 Що буде сьогодні", self.cb("gr", "p"))])
         return "\n".join(L)[:4000], rows + [[("« Редакція", self.cb())]]

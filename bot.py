@@ -7634,6 +7634,17 @@ def names_load():
         kv_set("name_aliases", json.dumps(N.ALIASES, ensure_ascii=False))
     else:
         N.load(g)
+    N.SAVE_EXCL = lambda lst: kv_set("name_excluded", json.dumps(sorted(lst), ensure_ascii=False))
+    try:
+        N.load_excluded(json.loads(kv_get("name_excluded") or "null"))
+    except ValueError:
+        pass
+    if kv_get("names_fix5") != "1":  # 30.11: Олександр ще й SMM; «Олександр сисадмін» — інша людина
+        N.set_names("ОЛЕКСАНДР", list(N.all_names("ОЛЕКСАНДР")) + ["САША", "АЛЕКСАНДР", "ВАСИЛІСК", "СММ", "SMM"])
+        for x in list(N.ALIASES):
+            if N.excluded(x):
+                N.ALIASES.pop(x, None)
+        kv_set("names_fix5", "1")
 
 
 def people_fix_2():
