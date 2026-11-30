@@ -6,13 +6,54 @@ from __future__ import annotations
 
 ALIASES = {
     "ЛЮДА": ["ЛЮДМИЛА", "ЛЮДА", "ЛЮДОЧКА", "РАДЧЕНКО ЛЮДМИЛА", "RADCHENKO_LYUDMYLA"],
-    "ОЛЕКСАНДР": ["САША", "ОЛЕКСАНДР", "АЛЕКСАНДР", "ВАСИЛІСК", "ITESCVH"],
+    "ОЛЕКСАНДР": ["САША", "ОЛЕКСАНДР", "АЛЕКСАНДР", "ВАСИЛІСК", "СММ", "SMM", "ITESCVH"],
     "ЛАРИСА": ["ЛАРА", "ЛАРИСА", "LARANIKOS"],
     "КАТЕРИНА": ["КАТЯ", "КАТЕРИНА", "КАТРУСЯ", "ЕКАТЕРИНА"],
     "ВАЛЕНТИН": ["ВАЛЕНТИН", "VALENTINBEZPEKA"],
     "АЛЬОНА": ["АЛЬОНА", "АЛЕНА", "АЛЁНА"],
 }
 _MAP = {a.upper(): k for k, v in ALIASES.items() for a in v}
+# Інші люди з таким самим іменем, яких бот НЕ вважає «нашими»: не вітає, не позначає в контент-плані й серед авторів.
+# У головному чаті два Олександри: «Олександр сисадмін» — зовсім інша людина, ніж Олександр (Саша, Василіск, SMM).
+EXCLUDE = {"ОЛЕКСАНДР СИСАДМІН", "САША СИСАДМІН", "СИСАДМІН"}
+SAVE_EXCL = None
+
+
+def excluded(name):
+    n = " ".join(str(name or "").replace("@", "").split()).upper()
+    return n in EXCLUDE
+
+
+def load_excluded(lst):
+    global EXCLUDE
+    if isinstance(lst, list) and lst:
+        EXCLUDE = {" ".join(str(x).split()).upper() for x in lst}
+
+
+def label(name):
+    """«САША · ОЛЕКСАНДР · ВАСИЛІСК» — імена людини (без нікнеймів латиницею з «_»)."""
+    c = canon(name)
+    cyr = lambda x: any("А" <= ch <= "ЯЄІЇҐ" or ch in "ЄІЇҐЁ" for ch in x)
+    rest = [x for x in ALIASES.get(c, []) if x != c and (cyr(x) or len(x) <= 4)]
+    return " · ".join([c] + rest[:4])
+
+
+def set_names(name, new, keep=()):
+    """Записати людині імена одним махом: «Саша, Олександр, Василіск, SMM». Нікнейми (з «_»/латиницею з акаунтів) лишаються."""
+    global _MAP
+    c = canon(name)
+    vals = [" ".join(x.split()).upper() for x in new if x and x.strip()]
+    vals = [v for v in vals if not excluded(v)]
+    keep = [x for x in ALIASES.get(c, []) if "_" in x or x in {k.upper() for k in keep}]
+    for v in vals:  # ім'я, що було в іншої людини, переходить сюди
+        o = _MAP.get(v)
+        if o and o != c:
+            ALIASES[o] = [x for x in ALIASES.get(o, []) if x != v]
+    ALIASES[c] = sorted(set(vals) | set(keep) | {c})
+    _MAP = {a: k for k, v in ALIASES.items() for a in v + [k]}
+    if SAVE:
+        SAVE(ALIASES)
+    return c
 
 
 def load(groups):

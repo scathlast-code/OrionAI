@@ -112,11 +112,11 @@ class Plugin(GreetUI, Base):
         with closing(self.db()) as con:
             names.update(r[0] for r in con.execute("SELECT name FROM people"))
             gone = {r[0] for r in con.execute("SELECT name FROM people WHERE src IN ('removed', 'archived')")}
-        from names import canon
+        from names import canon, excluded
         gone_u = {canon(g) for g in gone}
         out = {}
         for n in names:  # «Лариса», «ЛАРИСА», «Лара» — одна людина (показуємо одне ім'я)
-            if n and canon(n) not in gone_u:
+            if n and canon(n) not in gone_u and not excluded(n):
                 k = canon(n)
                 if k not in out or (n.strip().upper() == k and not out[k].strip().upper() == k):
                     out[k] = n.strip()
@@ -627,7 +627,8 @@ class Plugin(GreetUI, Base):
         for n in ppl:
             acc = self.accounts(n)
             tg = (" → " + ", ".join(("@" + esc(a["username"])) if a.get("username") else "акаунт" for a in acc)) if acc else ""
-            lines.append(f"• <code>{esc(n.upper())}</code>{tg}")
+            from names import label
+            lines.append(f"• <code>{esc(label(n))}</code>{tg}")
         btns = [(n, self.cb("pc", k)) for k, n in enumerate(ppl)][:30]
         arch, rem = self.people_off("archived"), self.people_off("removed")
         extra = ([(f"🗄 Архів · {len(arch)}", self.cb("parc"))] if arch else []) + ([(f"🗑 Видалені · {len(rem)}", self.cb("prem"))] if rem else [])
@@ -688,7 +689,8 @@ class Plugin(GreetUI, Base):
         n = ppl[int(k)]
         acc = self.accounts(n)
         name_of = self.host.extra.get("user_name", lambda c: "")
-        lines = [f"👤 <b><code>{esc(n.upper())}</code></b>", "", f"Акаунти Telegram · {len(acc)}:" if acc else "Акаунти Telegram: не прив'язано"]
+        from names import label
+        lines = [f"👤 <b><code>{esc(n.upper())}</code></b>", "Імена: " + esc(label(n)), "", f"Акаунти Telegram · {len(acc)}:" if acc else "Акаунти Telegram: не прив'язано"]
         for a in acc:
             has = self.host.extra.get("has_access", lambda u: False)
             lines.append("• " + (f"@{esc(a['username'])}" if a.get("username") else "") + (f" {esc(name_of(a['uid']))} · ID {a['uid']}" if a.get("uid") else "")
@@ -707,7 +709,7 @@ class Plugin(GreetUI, Base):
         n_open = self.open_tasks_of(n)
         if n_open:
             lines.append(f"\n📌 Відкритих завдань: {n_open}")
-        rows += [[("🔗 Поєднати з іншою людиною", self.cb("pmg", n[:24]))],
+        rows += [[("✏️ Імена (кілька одразу)", self.cb("pnames", k)), ("🔗 Поєднати", self.cb("pmg", n[:24]))],
                  [("🗄 Архівувати (вже не працює)", self.cb("parch", k))], [("🗑 Видалити (додано помилково)", self.cb("pdelq", k))],
                  [("« Люди", self.cb("pp"))]]
         return "\n".join(lines), rows
@@ -1021,7 +1023,8 @@ class Plugin(GreetUI, Base):
             return None, self.people_screen(chat)
         if a == "ppadd":
             self.ask(chat, "pp")
-            return None, ("➕ Напишіть ім'я (можна кілька через кому).", [[("« Люди", self.cb("pp"))]])
+            return None, ("➕ Напишіть людину — усі її імена через кому: <code>Катя, Катерина</code>.\n"
+                          "Кілька людей — кожна з нового рядка:\n<code>Лара, Лариса\nЛюда, Людмила</code>", [[("« Люди", self.cb("pp"))]])
         if a in ("ppdel", "pdel", "parch", "pdelq"):
             ppl = self.people()
             if not (x and x.isdigit() and int(x) < len(ppl)):
@@ -1066,6 +1069,14 @@ class Plugin(GreetUI, Base):
                 return "Недоступно", self.person_screen(chat, x)
             res = await grant(str(r["uid"]) if r["uid"] else "@" + r["username"])
             return "🔓 " + res[:150], self.person_screen(chat, x)
+        if a == "pnames":
+            ppl = self.people()
+            if not (x and x.isdigit() and int(x) < len(ppl)):
+                return None, self.people_screen(chat)
+            from names import label
+            self.ask(chat, "pnames", int(x))
+            return None, (f"✏️ Усі імена цієї людини через кому, напр.: <code>Саша, Олександр, Василіск, SMM</code>\n\nЗараз: {esc(label(ppl[int(x)]))}\n"
+                          "Перше ім'я лишається головним. Ім'я, яке було в іншої людини, перейде сюди.", [[("« Назад", self.cb("pc", x))]])
         if a in ("pme", "pnick", "punl"):
             ppl = self.people()
             if not (x and x.isdigit() and int(x) < len(ppl)):
@@ -1205,8 +1216,27 @@ class Plugin(GreetUI, Base):
                 return "Потрібен @нікнейм або числовий ID", self.person_screen(chat, data)
             return ("🔗 Прив'язано" if ok else "Уже прив'язано"), self.person_screen(chat, data)
         if key == "pp":
-            with closing(self.db()) as con, con:
-                for n in [x.strip() for x in t.split(",") if x.strip()][:20]:
-                    con.execute("INSERT INTO people(name,src,added) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET src='manual'", (n[:60], "manual", time.time()))
-            return "Додано", self.people_screen(chat)
+            import names as N
+            added = []
+            for line in [x for x in re.split(r"[\n;]+", t) if x.strip()][:20]:
+                parts = [p.strip()[:60] for p in re.split(r"[,/]| або | чи ", line) if p.strip()]
+                if not parts or N.excluded(parts[0]):
+                    continue
+                main = N.canon(parts[0])
+                with closing(self.db()) as con, con:
+                    con.execute("INSERT INTO people(name,src,added) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET src='manual'", (main, "manual", time.time()))
+                if len(parts) > 1:
+                    N.set_names(main, list(N.all_names(main)) + parts)
+                added.append(N.label(main))
+            return ("Додано: " + "; ".join(added))[:190] if added else "Нічого не додано", self.people_screen(chat)
+        if key == "pnames":
+            import names as N
+            ppl = self.people()
+            if data is None or int(data) >= len(ppl):
+                return None, self.people_screen(chat)
+            parts = [p.strip()[:60] for p in re.split(r"[,;\n/]", t) if p.strip()]
+            if not parts:
+                return "Потрібні імена через кому", self.person_screen(chat, data)
+            c = N.set_names(ppl[int(data)], parts, keep=[a.get("username") or "" for a in self.accounts(ppl[int(data)])])
+            return "✏️ Імена: " + N.label(c)[:150], self.people_screen(chat)
         return None, self.home(chat)

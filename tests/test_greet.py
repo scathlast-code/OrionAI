@@ -14,3 +14,16 @@ def test_easter_and_holidays():
     from plugins.editorial.greet import slots_on
     assert slots_on(dt.date(2027, 1, 1), (), True) == ["00:00", "09:00"]
     assert slots_on(dt.date(2026, 12, 24)) == ["17:00"]
+
+
+def test_names_many_and_namesake_excluded():
+    import names as N
+    old = dict(N.ALIASES)
+    try:
+        c = N.set_names("Катя", ["Катя", "Катерина", "Катруся"])
+        assert c == "КАТЕРИНА" and N.canon("катруся") == "КАТЕРИНА"
+        assert N.canon("SMM") == "ОЛЕКСАНДР" and N.canon("Василіск") == "ОЛЕКСАНДР"
+        assert N.canon("Олександр сисадмін") != "ОЛЕКСАНДР" and N.excluded("олександр  сисадмін")
+        assert "ITESCVH" not in N.label("Саша") and "ВАСИЛІСК" in N.label("Саша")
+    finally:
+        N.load(old)

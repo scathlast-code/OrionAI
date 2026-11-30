@@ -89,8 +89,8 @@ class GreetUI:
         (self.dir / "greet.json").write_text(json.dumps(c, ensure_ascii=False), "utf-8")
 
     def gone_people(self):
-        from names import canon
-        return {canon(n) for n in self.people_off("archived") + self.people_off("removed")}
+        import names as N
+        return {N.canon(n) for n in self.people_off("archived") + self.people_off("removed")} | set(N.EXCLUDE)
 
     async def present(self, chat_id, name):
         """Акаунти людини, які є в головному чаті: [(uid, username)]."""
@@ -117,7 +117,10 @@ class GreetUI:
         keys = {x.upper() for x in all_names(name)}
         rows = []
         with self.db() as con:
+            from names import excluded
             for r in con.execute("SELECT author, text FROM items WHERE author!='' ORDER BY id DESC LIMIT 3000"):
+                if excluded(r[0]) or "СИСАДМ" in (r[0] or "").upper():  # тезка — інша людина
+                    continue
                 first = (r[0] or "").split()[0].upper() if r[0] else ""
                 if first in keys or (r[0] or "").upper() in keys:
                     rows.append(r[1][:200])
