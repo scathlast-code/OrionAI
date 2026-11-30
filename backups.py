@@ -62,6 +62,14 @@ URLS = {  # можна підмінити в тестах
 }
 
 
+def railway_info():
+    """☁️ Railway без секретів: ID проєкту, сервісу, середовища, домен, коміт і НАЗВИ змінних (значень немає)."""
+    bad = ("TOKEN", "SECRET", "KEY", "PASS", "PWD", "JSON", "AUTH", "COOKIE", "SESSION", "PRIVATE")
+    info = {k: v for k, v in os.environ.items() if k.startswith("RAILWAY_") and not any(b in k for b in bad)}
+    return {"railway": info, "variable_names": sorted(os.environ.keys()),
+            "note": "Значення змінних (ключі, токени) навмисно не збережено — їх треба внести в Railway Variables вручну."}
+
+
 class BackupError(Exception):
     pass
 
@@ -227,13 +235,14 @@ class Backups:
 
     def _safe_project_files(self):
         """Файли коду/документації без секретів, БД, кешів і старих копій."""
-        allowed_ext = {".py", ".md", ".txt", ".yml", ".yaml", ".json", ".toml", ".ini"}
+        allowed_ext = {".py", ".md", ".txt", ".yml", ".yaml", ".json", ".toml", ".ini", ".html", ".js", ".css", ".svg", ".gz", ".csv",
+                       ".sh", ".cfg", ".xml", ".png", ".jpg", ".webp", ".ttf", ".otf"}
         allowed_names = {"Dockerfile", "Caddyfile", "requirements.txt", ".env.example"}
         out = []
         root = self.project_root
         data_dir = os.path.dirname(os.path.abspath(self.db_path))  # там node.json з ключами зв'язку — не беремо
         for base, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", ".venv", "venv", "node_modules", "tests", "simulation", "data"}
+            dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", ".venv", "venv", "node_modules", "logs"}
                        and os.path.abspath(os.path.join(base, d)) != data_dir]
             if os.path.abspath(base) == data_dir:
                 continue
@@ -248,7 +257,7 @@ class Backups:
                 if fn not in allowed_names and Path(fn).suffix.lower() not in allowed_ext:
                     continue
                 try:
-                    if os.path.getsize(full) > 5 * 1024 * 1024:
+                    if os.path.getsize(full) > 15 * 1024 * 1024:
                         continue
                     with open(full, "rb") as f:
                         out.append((f"project/{rel}", f.read()))
@@ -275,6 +284,7 @@ class Backups:
                 continue
         if scope == "full":
             entries.extend(self._safe_project_files())
+            entries.append(("railway.json", json.dumps(railway_info(), ensure_ascii=False, indent=2).encode()))
         return entries
 
     VOLATILE_TABLES = {"journal", "usage", "pstate", "sqlite_sequence", "feed"}
