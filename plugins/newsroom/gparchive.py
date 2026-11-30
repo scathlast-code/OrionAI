@@ -2,7 +2,7 @@
 
 - Імпорт архіву (data/greenpost_archive.json.gz) у «наші публікації» (ours_posts) — один раз, у фоні.
 - Повнота: нові дописи приходять самі (бот — адмін каналу), пропуски між експортом і сьогоднішнім днем
-  та між перезапусками бот дотягує з вебпревʼю t.me/s/greenpostua (або службовим акаунтом, якщо він є).
+  та між перезапусками бот дотягує з вебпревʼю t.me/s/greenpostua (кожні 15 хв) (або службовим акаунтом, якщо він є).
 - 🔎 Перевірка в архіві: чи було щось на тему, коли й скільки разів; відповідь на питання з архіву;
   знайдене — у збір для зведення «по минулих темах».
 - Теми дня з архіву (data/greenpost_days.json) — у календар; дата з допису або з позначкою «неточна».
@@ -169,7 +169,7 @@ class GPArchiveUI:
                 await self.gp_sync()
             except Exception as exc:  # noqa: BLE001
                 self.store.set("gp_sync_err", str(exc)[:200])
-            await asyncio.sleep(1800)
+            await asyncio.sleep(900)  # кожні 15 хв: нові дописи й лічильники свіжих (🔥 сигнали)
 
     def gp_add(self, pid, text, at=None, metrics=None):
         """Один допис каналу -> архів. -> True, якщо новий."""
@@ -189,6 +189,7 @@ class GPArchiveUI:
         user = self.gp_user()
         got, before = [], None
         c = await self.web._c()
+        fresh = []  # перша сторінка — щоразу: оновлюємо лічильники свіжих дописів (для «🔥 незвично швидко набирає»)
         for _ in range(pages):
             r = await c.get(f"https://t.me/s/{user}" + (f"?before={before}" if before else ""))
             if r.status_code != 200:
@@ -196,6 +197,8 @@ class GPArchiveUI:
             _t, posts = parse_preview(r.text)
             if not posts:
                 break
+            if before is None:
+                fresh = posts
             got += [p for p in posts if p["id"] > last]
             if posts[0]["id"] <= last + 1:
                 break
@@ -209,9 +212,54 @@ class GPArchiveUI:
             except ValueError:
                 pass
             added += self.gp_add(p["id"], p["text"], at=at, metrics=p.get("metrics"))
+        for p in fresh:
+            if p.get("metrics"):
+                self.desk.set_metrics("u:" + post_url(p["id"], user), p["metrics"])
         self.store.set("gp_sync_at", time.time())
         self.store.set("gp_sync_err", "")
+        try:
+            await self.viral_check()
+        except Exception:  # noqa: BLE001
+            log.exception("viral check")
         return added
+
+    VIRAL_K = 2.0  # у скільки разів більше за звичне
+
+    def viral_candidates(self, now_=None):
+        """Дописи до 36 год, які вже перевищили звичні для нас показники (медіана за останні ~60 дописів старших за 2 доби)."""
+        now_ = now_ or time.time()
+        base = self.desk.q("SELECT views, likes, reposts, comments FROM ours_posts WHERE source=? AND at<? AND metrics_at>0 "
+                           "ORDER BY at DESC LIMIT 60", (GP_SRC, now_ - 2 * 86400))
+        if len(base) < 10:
+            return []
+
+        def med(col):
+            xs = sorted(int(r[col] or 0) for r in base)
+            return xs[len(xs) // 2]
+        norm = {c: med(c) for c in ("views", "likes", "reposts", "comments")}
+        out = []
+        for r in self.desk.q("SELECT id, url, title, at, views, likes, reposts, comments FROM ours_posts WHERE source=? AND at>? AND metrics_at>0",
+                             (GP_SRC, now_ - 36 * 3600)):
+            hrs = max(0.5, (now_ - r["at"]) / 3600)
+            hits = [(c, int(r[c] or 0), norm[c]) for c in norm if norm[c] >= (3 if c != "views" else 50) and int(r[c] or 0) >= self.VIRAL_K * norm[c]]
+            if hits:
+                out.append((dict(r), hits, hrs))
+        return out
+
+    async def viral_check(self):
+        """🔥 Сигнал: допис незвично швидко набирає перегляди, реакції, поширення чи коментарі."""
+        seen = set(self.store.get("viral_seen") or [])
+        names = {"views": "переглядів", "likes": "реакцій", "reposts": "поширень", "comments": "коментарів"}
+        for r, hits, hrs in self.viral_candidates():
+            key = f"{r['id']}:" + ",".join(c for c, _v, _n in hits)
+            if key in seen:
+                continue
+            seen.add(key)
+            what = "; ".join(f"{v} {names[c]} (звично ~{n}, ×{v / max(1, n):.1f})" for c, v, n in hits)
+            await self.host.notify_admins(f"🔥 <b>Допис незвично швидко набирає</b> — за {hrs:.0f} год: {what}\n"
+                                          f"<a href=\"{esc(r['url'])}\">{esc((r['title'] or '')[:120])}</a>",
+                                          [[("📈 Статистика тижня", self.cb("ws"))]])
+        self.store.set("viral_seen", list(seen)[-500:])
 
     # ----------------------------------------------------------- канал
     async def gp_channel_post(self, post):

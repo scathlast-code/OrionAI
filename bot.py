@@ -7625,6 +7625,7 @@ PEOPLE_ARCHIVE = ["АЛЬОНА", "ЛІЛЯ", "НАДЯ", "АНТІН", "РАД�
 def names_load():
     """👥 Прив'язки імен конкретних людей (Саша = Олександр тощо) — з бази; перший раз — типові, як сказав власник."""
     import names as N
+    N.SAVE = lambda groups: kv_set("name_aliases", json.dumps(groups, ensure_ascii=False))
     try:
         g = json.loads(kv_get("name_aliases") or "null")
     except ValueError:
