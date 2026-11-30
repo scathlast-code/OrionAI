@@ -619,11 +619,11 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         return taken
 
     async def _check_social(self, e, force=False):
-        """Соцмережа або RSS зі списку: X, Threads, Instagram, Facebook, Tumblr, YouTube, RSS."""
+        """Соцмережа або RSS зі списку: X, Threads, Instagram, Facebook, Tumblr, YouTube, RSS, 📻 ефір радіо/ТБ."""
         from . import social
         platform = social.split(e["ref"])[0]
         ours = e.get("auto") == "ours"
-        gap = {"x": 1800, "ig": 1200, "fb": 900, "threads": 900}.get(platform, 0)   # бережемо ліміти API
+        gap = {"x": 1800, "ig": 1200, "fb": 900, "threads": 900, "air": 1800}.get(platform, 0)   # бережемо ліміти API; ефір — раз на 30 хв
         if gap and not force and time.time() - float(e["last_check"] or 0) < gap:
             return 0
         try:

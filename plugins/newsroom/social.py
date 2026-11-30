@@ -40,9 +40,11 @@ PLATFORMS = {
     "tumblr": ("🌀", "Tumblr"),
     "yt": ("▶️", "YouTube"),
     "rss": ("🌐", "RSS"),
+    "air": ("📻", "Ефір радіо/ТБ"),
 }
 PREFIX = {"x": "x", "twitter": "x", "tw": "x", "threads": "threads", "th": "threads", "ig": "ig", "instagram": "ig",
-          "insta": "ig", "fb": "fb", "facebook": "fb", "tumblr": "tumblr", "tb": "tumblr", "yt": "yt", "youtube": "yt", "rss": "rss"}
+          "insta": "ig", "fb": "fb", "facebook": "fb", "tumblr": "tumblr", "tb": "tumblr", "yt": "yt", "youtube": "yt", "rss": "rss",
+          "air": "air", "radio": "air", "tv": "air", "ефір": "air", "радіо": "air"}
 HANDLE = re.compile(r"^[A-Za-z0-9_.\-]{1,80}$")
 NOT_USER = {"x": {"home", "search", "explore", "i", "intent", "share", "hashtag", "settings"},
             "ig": {"p", "reel", "reels", "explore", "stories", "accounts", "tv"},
@@ -63,10 +65,12 @@ def parse(raw: str):
     if m and m.group(1).lower() in PREFIX and not m.group(2).startswith("//"):
         p = PREFIX[m.group(1).lower()]
         h = m.group(2).strip()
-        if p in ("rss", "yt") and h.startswith("http"):
+        if p in ("rss", "yt", "air") and h.startswith("http"):
             return "social", f"{p}:{h}"
         h = _clean(h)
         return ("social", f"{p}:{h.lower() if p != 'yt' else h}") if HANDLE.match(h) else None
+    if re.search(r"(?i)\.(m3u8|m3u|pls|aac|mp3|opus|ogg)(\?|$)|/(stream|live|listen|icecast|radio)(/|$|\?)|:\d{4,5}/", s):
+        return "social", "air:" + (s if s.lower().startswith("http") else "https://" + s)  # 📻 потік радіо чи ТБ
     u = re.match(r"(?i)^(?:https?://)?(?:www\.|m\.|mobile\.)?([a-z0-9.\-]+\.[a-z]{2,})(/[^\s]*)?$", s)
     if not u:
         return None
@@ -114,7 +118,7 @@ def split(ref):
 def display(ref):
     p, h = split(ref)
     icon, name = PLATFORMS.get(p, ("🌐", p))
-    if p == "rss":
+    if p in ("rss", "air"):
         return f"{icon} {re.sub(r'^https?://', '', h)[:60]}"
     return f"{icon} {name} · {'@' if p in ('x', 'threads', 'ig') else ''}{h}"
 
@@ -123,7 +127,7 @@ def link(ref):
     p, h = split(ref)
     return {"x": f"https://x.com/{h}", "threads": f"https://www.threads.net/@{h}", "ig": f"https://www.instagram.com/{h}/",
             "fb": f"https://www.facebook.com/{h}", "tumblr": f"https://{h}.tumblr.com", "yt": f"https://www.youtube.com/channel/{h}",
-            "rss": h}.get(p, "")
+            "rss": h, "air": h}.get(p, "")
 
 
 def _ts(s):
@@ -187,6 +191,7 @@ def configured():
         "tumblr": "Tumblr API" if e("TUMBLR_API_KEY") else "RSS (без ключа)",
         "yt": "RSS (без ключа)",
         "rss": "RSS (без ключа)",
+        "air": "запис 1,5 хв ефіру раз на 30 хв + розпізнавання мовлення (посилання на потік .m3u8/.mp3, YouTube live)",
     }
 
 
@@ -372,4 +377,39 @@ class SocialCollector:
             return await self._feed(h if h.startswith("http") else f"https://www.youtube.com/feeds/videos.xml?channel_id={h}")
         if p == "rss":
             return await self._feed(h)
+        if p == "air":
+            return await self.air(h)
         raise RuntimeError(f"невідома мережа: {p}")
+
+    async def air(self, url, seconds=90):
+        """📻 Ефір: записуємо ~1,5 хв потоку радіо чи ТБ (лише звук) і розпізнаємо мовлення — один «допис» за перевірку."""
+        import asyncio as _a
+        import tempfile as _t
+        from pathlib import Path as _P
+        out = _P(_t.mkdtemp(prefix="air_")) / "a.mp3"
+        src = url
+        if re.search(r"(?i)youtube\.com|youtu\.be|twitch\.tv", url):  # ▶️ ефір YouTube/Twitch — справжню адресу потоку дає yt-dlp
+            p_ = await _a.create_subprocess_exec("yt-dlp", "-g", "-f", "bestaudio/best", "--no-playlist", url,
+                                                 stdout=_a.subprocess.PIPE, stderr=_a.subprocess.PIPE)
+            o_, e_ = await _a.wait_for(p_.communicate(), 90)
+            src = (o_ or b"").decode().strip().splitlines()[0] if o_ and o_.strip() else ""
+            if not src:
+                raise RuntimeError("не вдалося отримати потік ефіру: " + (e_ or b"").decode("utf-8", "ignore")[-160:])
+        proc = await _a.create_subprocess_exec("ffmpeg", "-y", "-loglevel", "error", "-t", str(seconds), "-i", src, "-vn", "-ac", "1",
+                                               "-ar", "16000", "-b:a", "48k", str(out), stderr=_a.subprocess.PIPE)
+        try:
+            _o, err = await _a.wait_for(proc.communicate(), seconds + 60)
+        except _a.TimeoutError:
+            proc.kill()
+            raise RuntimeError("ефір не відповідає — потік недоступний")
+        if proc.returncode != 0 or not out.exists() or out.stat().st_size < 4000:
+            raise RuntimeError("не вдалося записати ефір: " + (err or b"").decode("utf-8", "ignore")[-160:])
+        import media as STT  # розпізнавання мовлення (Groq / Gemini / Cloudflare)
+        text, _prov, _errs = await STT.transcribe(out.read_bytes(), "air.mp3")
+        now = int(dt.datetime.now().timestamp())
+        host = re.sub(r"^https?://", "", url).split("/")[0]
+        if not (text or "").strip() or len(text.split()) < 8:
+            return f"📻 {host}", []  # музика чи тиша — не матеріал
+        stamp = dt.datetime.now().strftime("%d.%m %H:%M")
+        return f"📻 {host}", [{"id": str(now), "text": f"📻 Ефір {host} · {stamp}\n\n{text.strip()}", "url": url, "at": now, "photo": "",
+                                "metrics": {}}]
