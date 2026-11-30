@@ -433,6 +433,7 @@ class MontageUI:
         rows = []
         if v or a:
             rows.append([("✂️ Вирізати фрагмент", self.cb("mt", "cut")), ("🔊 Звук окремо (MP3)", self.cb("mt", "mp3"))])
+            rows.append([("📝 Текст зі звуку (слова, пісні, таймкоди)", self.cb("mt", "txt"))])
         if len(v) >= 2 or len(a) >= 2:
             rows.append([("🔗 Зшити по черзі", self.cb("mt", "join"))])
         if v and a:
@@ -558,6 +559,11 @@ class MontageUI:
             hint = "\n".join(f"{i + 1}. {esc(s['files'][i]['name'])}" for i in media)
             return None, (f"✂️ Напишіть номер файлу й час «від–до», напр. <code>{media[-1] + 1} 0:15-0:45</code>\n"
                           f"(без номера — останній файл)\n\n{hint}", [[("« Монтаж", self.cb("mt"))]])
+        elif x == "txt" and media:
+            self.ask(chat, "mttxt", None)
+            hint = "\n".join(f"{i + 1}. {esc(s['files'][i]['name'])}" for i in media)
+            return None, ("📝 Що розпізнати? Напишіть <code>весь</code> (останній файл), номер файлу або фрагмент, напр. "
+                          f"<code>{media[-1] + 1} 1:00-3:30</code>.\nПідійде й для слів пісні, якщо голос чути.\n\n{hint}", [[("« Монтаж", self.cb("mt"))]])
         elif x == "mp3" and media:
             idx = media[-1]
             self.mt_run(chat, self.mt_mp3(chat, idx), "Звук")
@@ -595,3 +601,64 @@ class MontageUI:
             return f"Файл триває лише {int(dur)} с", None
         self.mt_run(chat, self.mt_cut(chat, idx, a, min(b, dur) if dur else b), "Фрагмент")
         return "✂️ Вирізаю…", self.mt_screen(chat, "✂️ Фрагмент прийде окремим повідомленням.")
+
+
+def _mmss(t):
+    t = int(t)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60:02d}:{t % 60:02d}"
+
+
+def _srt_time(t):
+    ms = int(round(t * 1000))
+    return f"{ms // 3600000:02d}:{ms % 3600000 // 60000:02d}:{ms % 60000 // 1000:02d},{ms % 1000:03d}"
+
+
+class TranscribeUI:
+    """Мікс до Монтажу: 📝 текст зі звуку (усього файлу чи фрагмента) — з таймкодами, чистим текстом і .srt."""
+
+    async def mt_transcribe(self, chat, idx, a=None, b=None):
+        import media as STT  # кореневий модуль розпізнавання мовлення (Groq / Gemini / Cloudflare)
+        f = self.mt_state(chat)["files"][idx]
+        out = Path(f["path"]).with_name("stt.mp3")
+        args = (["-ss", str(a), "-to", str(b)] if a is not None else []) + ["-i", f["path"], "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k"]
+        await _ff(*args, str(out))
+        data = out.read_bytes()
+        if len(data) > 19 * 1024 * 1024:
+            raise RuntimeError("запис задовгий для розпізнавання — виріжте фрагмент до ~50 хвилин")
+        segs, prov = await STT.transcribe_timed(data, "audio.mp3")
+        off = a or 0
+        if not segs:
+            raise RuntimeError("мовлення не розпізнано — можливо, у записі лише музика")
+        timed = "\n".join(f"[{_mmss(s + off)}] {t}" for s, _e, t in segs)
+        plain = " ".join(t for _s, _e, t in segs)
+        srt = "\n\n".join(f"{i}\n{_srt_time(s + off)} --> {_srt_time(e + off)}\n{t}" for i, (s, e, t) in enumerate(segs, 1))
+        bot = self.host.bot()
+        head = f"📝 <b>Текст зі звуку</b> · «{esc(f['name'])}»" + (f" · {_mmss(a)}–{_mmss(b)}" if a is not None else "") + f" · {esc(prov)}\n\n"
+        body = esc(timed)
+        for k in range(0, len(body), 3800):
+            await bot.send_message(chat, (head if k == 0 else "") + body[k:k + 3800], parse_mode="HTML")
+        await bot.send_document(chat, io.BytesIO(("З таймкодами\n\n" + timed + "\n\n\nСуцільним текстом\n\n" + plain).encode()),
+                                filename="text.txt", caption="📄 Текст: з таймкодами й суцільний")
+        await bot.send_document(chat, io.BytesIO(srt.encode()), filename="subtitles.srt", caption="💬 Субтитри .srt — для монтажу й YouTube")
+
+    def mt_txt_text(self, chat, text):
+        import re as _re
+        s = self.mt_state(chat)
+        media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
+        if not media:
+            return "Спершу надішліть відео чи аудіо", None
+        t = (text or "").strip().lower()
+        m = _re.match(r"\s*(?:(\d+)\s*)?(?:([\d:.,]+)\s*[-–—]\s*([\d:.,]+))?\s*$", t)
+        if t in ("весь", "все", "усе", "увесь", "всё", "all") or not t:
+            idx, a, b = media[-1], None, None
+        elif m and (m.group(1) or m.group(2)):
+            idx = int(m.group(1)) - 1 if m.group(1) else media[-1]
+            a, b = (parse_time(m.group(2)), parse_time(m.group(3))) if m.group(2) else (None, None)
+            if idx not in media or (m.group(2) and (a is None or b is None or b <= a)):
+                self.ask(chat, "mttxt", None)
+                return "Перевірте номер і час: напр. «весь», «2» або «2 1:00-3:30»", None
+        else:
+            self.ask(chat, "mttxt", None)
+            return "Напишіть «весь», номер файлу або «номер від–до»", None
+        self.mt_run(chat, self.mt_transcribe(chat, idx, a, b), "Текст зі звуку")
+        return "📝 Розпізнаю…", self.mt_screen(chat, "📝 Текст прийде окремими повідомленнями: з таймкодами, файлом і субтитрами .srt.")
