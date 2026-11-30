@@ -255,6 +255,9 @@ def render(rep, label):
         return "\n".join(L + ["Не вдалося розібрати таблицю звіту — відкрийте оригінал."])
     for n in rep["nets"]:
         L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
+        if "reach" in rr and tot["reach"][1] and len(reach) > 1:  # своя шкала частки охоплення
+            v = rr["reach"]["end"] or 0
+            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
         for r in n["rows"]:
             name = r["type"] or r["goal"]
             goal = f" <i>({esc(r['goal'])})</i>" if r["goal"] and r["type"] else ""
@@ -366,6 +369,15 @@ def render_full(rep, label, ctx=None):
 SHORT_KIND = {"reach": "Охоплення", "eng": "Взаємодії", "subs": "Підписники"}
 
 
+def exact(v):
+    """Точне число з пробілами: 1 000 000; дробове — з комою."""
+    if v is None:
+        return "—"
+    if isinstance(v, float) and not v.is_integer():
+        return f"{v:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{int(v):,}".replace(",", " ")
+
+
 def cnum(v):
     """Коротко для таблиці: 5 500 · 261,3к · 1,4м."""
     if v is None:
@@ -447,11 +459,11 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
         per.append((n, rr))
     L += ["", "📌 <b>Головне</b>"]
     if tot["reach"][0]:
-        L.append(f"👁 Охоплення: <b>{short(tot['reach'][1])}</b> {pct(*tot['reach'])}")
+        L.append(f"👁 Охоплення: <b>{exact(tot['reach'][1])}</b> {pct(*tot['reach'])}")
     if tot["eng"][0]:
-        L.append(f"💬 Взаємодії: <b>{short(tot['eng'][1])}</b> {pct(*tot['eng'])}")
+        L.append(f"💬 Взаємодії: <b>{exact(tot['eng'][1])}</b> {pct(*tot['eng'])}")
     if tot["subs"][0]:
-        L.append(f"👥 Підписники: <b>{short(tot['subs'][1])}</b> {pct(*tot['subs'])}"
+        L.append(f"👥 Підписники: <b>{exact(tot['subs'][1])}</b> {pct(*tot['subs'])}"
                  + (f" · ➕{fmt(sub)} ➖{fmt(uns)} = <b>{'+' if sub >= uns else '−'}{fmt(abs(sub - uns))}</b>" if sub or uns else ""))
     # лідер і просідання за охопленням
     mv = sorted(((rr["reach"]["end"] - rr["reach"]["start"]) / rr["reach"]["start"] * 100, n["name"]) for n, rr in per
@@ -471,12 +483,15 @@ def _render_pretty(rep, label, ctx=None, extras=True, compact=0):
     L += ["", "🗂 <b>Мережі</b>"]
     for n, rr in per:
         L.append(f"{icon_html(n['name'])} <b>{esc(n['name'].title())}</b>")
-        t = [f"{'':<10}{'було':>7}{'стало':>7}"]
+        if "reach" in rr and tot["reach"][1] and len(reach) > 1:  # своя шкала частки охоплення
+            v = rr["reach"]["end"] or 0
+            L.append(f"<code>{bar(v, tot['reach'][1])}</code> {round(v / tot['reach'][1] * 100)}% усього охоплення")
+        t = [f"{'':<10}{'було':>10}{'стало':>10}"]
         chg = [" зміна"]
         notes = []
         for r in n["rows"]:
             nm = SHORT_KIND.get(kind(r)) or (r["type"] or r["goal"])[:10]
-            t.append(f"{nm:<10}{cnum(r['start']):>7}{cnum(r['end']):>7}")
+            t.append(f"{nm:<10}{exact(r['start']):>10}{exact(r['end']):>10}")  # точні цифри, без округлень
             chg.append(" " + pct(r["start"], r["end"]))  # 🟢▲ / 🔴▼ — після таблиці, щоб емодзі не ламали вирівнювання
             if r.get("sub") is not None or r.get("unsub") is not None:
                 notes.append(f"прийшло {fmt(r.get('sub') or 0)}, пішло {fmt(r.get('unsub') or 0)}")
