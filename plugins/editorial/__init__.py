@@ -86,7 +86,7 @@ class Plugin(GreetUI, Base):
 
     def is_view(self, args):
         if args and args[0] == "rep":
-            return len(args) < 2 or args[1] in ("m", "q", "y", "e", "er")
+            return len(args) < 2 or args[1] in ("m", "q", "y", "e", "er", "x")
         if args and args[0] == "gr":  # 🎉 екран і «👁 що буде» — перегляд; вибір чату й перемикач — зміни
             return len(args) == 1 or args[1] in ("p", "q")
         return not args or args[0] in self.VIEWS
@@ -963,7 +963,11 @@ class Plugin(GreetUI, Base):
                 sctx = ctxf(key) if ctxf else {}
             except Exception:  # noqa: BLE001
                 sctx = {}
-            text = S.render_pretty(rep, S.key_label(key), sctx) + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
+            text = S.render_pretty(rep, S.key_label(key), sctx)
+            if S.visible_len(text) > 3800:  # усе не влазить в одне повідомлення — UTM, канал і поради окремою кнопкою
+                text = S.render_pretty(rep, S.key_label(key), sctx, extras=False)
+                rows.append([("🔎 UTM, канал і 💡 поради", self.cb("rep", "x", key))])
+            text = text + (f"\n\n<i>Оновлено {dt.datetime.fromtimestamp(t, self.tz()).strftime('%d.%m %H:%M')} · "
                                                      "бот лише читає звіт і щопівгодини перевіряє зміни.</i>" if t else "")
         months = sorted(h, reverse=True)
         if months:
@@ -1329,6 +1333,17 @@ class Plugin(GreetUI, Base):
                     return None, (f"⚠️ Не вдалося записати у файл: {esc(str(exc)[:200])}\n\nПоділіться файлом звіту з адресою "
                                   f"<code>{esc(G.email() or 'сервісного акаунта')}</code> як «Редактор».", [[("« Звіт", self.cb("rep"))]])
                 return "✅ Записано в презентацію", self.report_screen(chat)
+        if a == "rep" and x == "x" and y:
+            from plugins.editorial import smmreport as S
+            h = self.report_hist()
+            ctxf = self.host.extra.get("smm_context")
+            try:
+                sctx = ctxf(y) if ctxf else {}
+            except Exception:  # noqa: BLE001
+                sctx = {}
+            rep = h.get(y) or (self.report_current()[1] or {"nets": []})
+            from footnotes import html_cut
+            return None, (html_cut(S.extras_text(rep, S.key_label(y), sctx), 4000), [[("« Звіт", self.cb("rep", "m", y))]])
         if a == "rep" and x == "ai":
             return None, await self.report_ai(chat, y or "")
         if a == "rep":

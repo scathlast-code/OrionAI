@@ -363,7 +363,7 @@ def bar(part, total, width=10):
     return "▰" * n + "▱" * (width - n)
 
 
-def render_pretty(rep, label, ctx=None):
+def render_pretty(rep, label, ctx=None, extras=True):
     """Наочний звіт: головне зверху, мережі одним рядком, деталі — у розгортаних блоках, частки — смужками."""
     title = re.sub(r"\s+(за|—|-)\s+.*$", "", rep.get("title") or "Звіт по SMM")
     L = [f"📊 <b>{esc(title)}</b> · {esc(label)}"]
@@ -405,7 +405,7 @@ def render_pretty(rep, label, ctx=None):
         for v, nm in sorted(reach, reverse=True):
             L.append(f"<code>{bar(v, tot['reach'][1])}</code> {NET_ICON.get(nm, '🔹')} {esc(nm.title())} {round(v / tot['reach'][1] * 100)}%")
     # мережі: один рядок + деталі в блоці, що розгортається
-    L += ["", "🗂 <b>Мережі</b> (торкніться блоку — деталі)"]
+    L += ["", "🗂 <b>Мережі</b>"]
     for n, rr in per:
         bits = []
         if "reach" in rr:
@@ -424,11 +424,11 @@ def render_pretty(rep, label, ctx=None):
         rr_ = rr
         if "reach" in rr_ and "eng" in rr_ and rr_["reach"]["end"]:
             det.append(f"Залученість: {rr_['eng']['end'] / rr_['reach']['end'] * 100:.1f}%".replace(".", ","))
-        L.append("<blockquote expandable>" + "\n".join(det) + "</blockquote>")
-    extra = context_block(ctx)
+        L.append("<blockquote>" + "\n".join(det) + "</blockquote>")  # деталі мереж — одразу повністю, без згортання
+    extra = context_block(ctx) if extras else []
     if extra:
         L += ["", "🔎 <b>Поруч зі звітом</b>", "<blockquote expandable>" + "\n".join(x for x in extra if x).replace("<b>", "").replace("</b>", "") + "</blockquote>"]
-    tips = advice(rep, ctx)
+    tips = advice(rep, ctx) if extras else []
     if tips:
         L += ["", "💡 <b>Що робити далі</b>", "<blockquote expandable>" + "\n".join("• " + esc(x) for x in tips[:10]) + "</blockquote>"]
     return "\n".join(L)
@@ -464,3 +464,17 @@ def changes_for(row, field, value):
         b = value if field == "end" else row["end"]
         ch[idx["delta"]] = delta_text(a, b)
     return ch
+
+
+def extras_text(rep, label, ctx):
+    """🔎 UTM і канал + 💡 поради — окремим екраном, якщо в одне повідомлення все не вміщається."""
+    L = [f"🔎 <b>До звіту · {esc(label)}</b>", ""] + context_block(ctx)
+    tips = advice(rep, ctx)
+    if tips:
+        L += ["💡 <b>Що робити далі</b>"] + ["• " + esc(x) for x in tips[:12]]
+    return "\n".join(L)
+
+
+def visible_len(html):
+    import html as _h
+    return len(_h.unescape(re.sub(r"<[^>]+>", "", html)))
