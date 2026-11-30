@@ -449,9 +449,33 @@ def bar(part, total, width=10):
     return "▰" * n + "▱" * (width - n)
 
 
-def render_pretty(rep, label, ctx=None, extras=True, compact=0):
+def totals(rep):
+    """Підсумки звіту без Meta (щоб не рахувати двічі): {"reach": кінець, "eng": …, "subs": …}."""
+    out = {"reach": 0, "eng": 0, "subs": 0}
+    for n in rep.get("nets", []):
+        if "META" in n["name"]:
+            continue
+        for r in n["rows"]:
+            k = kind(r)
+            if k in out:
+                out[k] += r.get("end") or 0
+    return out
+
+
+def render_pretty(rep, label, ctx=None, extras=True, compact=0, prev=None, prev_label=""):
     """compact: 2 — без смужок частки; 3 — ще коротші поради й блок «поруч»."""
-    return _render_pretty(rep, label, ctx, extras, compact)
+    t = _render_pretty(rep, label, ctx, extras, compact)
+    if prev and prev.get("nets"):  # 📅 порівняно з попереднім місяцем — з історії, яку бот зберігає сам
+        a, b = totals(prev), totals(rep)
+        names = {"reach": "👁 охоплення", "eng": "💬 взаємодії", "subs": "👥 підписники"}
+        bits = [f"{names[k]} {exact(a[k])} → {exact(b[k])} {pct(a[k], b[k])}" for k in names if a[k] and b[k]]
+        if bits:
+            line = f"\n📅 <b>Порівняно з попереднім місяцем</b> ({esc(prev_label)})\n" + "\n".join(bits)
+            t = t.replace("\n\n", "\n\n📌", 1) if False else t
+            i = t.find("\n", t.find("📌 <b>Головне</b>") + 1)
+            j = t.find("\n\n", i) if i > 0 else -1
+            t = (t[:j] + line + t[j:]) if j > 0 else (t + line)
+    return t
 
 
 def render_fit(rep, label, ctx=None, limit=3900):
