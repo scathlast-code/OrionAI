@@ -421,8 +421,9 @@ class MontageUI:
     def mt_screen(self, chat, note=""):
         s = self.mt_state(chat)
         self.armed[chat] = "mt"
-        kinds = {"video": "🎞", "audio": "🎵", "photo": "🖼"}
-        lines = ["✂️ <b>Монтаж</b>", "Надішліть сюди відео, аудіо чи фото (до 20 МБ кожне) — вони стануть у список по черзі.", ""]
+        kinds = {"video": "🎞", "audio": "🎵", "photo": "🖼", "subs": "💬"}
+        lines = ["✂️ <b>Монтаж</b>", "Надішліть сюди відео, аудіо (свій звук чи музику), фото або свої субтитри .srt (до 20 МБ кожне) — "
+                 "вони стануть у список по черзі.", ""]
         lines += [f"{i}. {kinds[f['kind']]} {esc(f['name'])}" + (f" · {int(f['dur']) // 60}:{int(f['dur']) % 60:02d}" if f.get("dur") else "")
                   for i, f in enumerate(s["files"], 1)] or ["Поки порожньо."]
         if note:
@@ -440,7 +441,9 @@ class MontageUI:
         if len(v) >= 2 or len(a) >= 2:
             rows.append([("🔗 Зшити по черзі", self.cb("mt", "join"))])
         if v and a:
-            rows.append([("🎵 Музика поверх звуку", self.cb("mt", "mix", "mix")), ("🎵 Замість звуку", self.cb("mt", "mix", "rep"))])
+            rows.append([("🎵 Свій звук поверх", self.cb("mt", "mix", "mix")), ("🎵 Свій звук замість", self.cb("mt", "mix", "rep"))])
+        if v and any(f["kind"] == "subs" for f in s["files"]):
+            rows.append([("💬 Накласти свої субтитри на відео", self.cb("mt", "sub"))])
         if len(p) >= 2:
             lay = [(("● " if s["layout"] == k else "") + f"{c}×{r}", self.cb("mt", "lay", k)) for k, (c, r) in LAYOUTS.items()]
             rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
@@ -450,7 +453,10 @@ class MontageUI:
     async def mt_file(self, msg):
         s = self.mt_state(msg.chat_id)
         f, kind, name = None, "", ""
-        if msg.video or msg.video_note or (msg.document and (msg.document.mime_type or "").startswith("video/")):
+        dn = ((msg.document.file_name if msg.document else "") or "").lower()
+        if msg.document and dn.endswith((".srt", ".vtt", ".ass", ".ssa")):
+            f, kind = msg.document, "subs"
+        elif msg.video or msg.video_note or (msg.document and (msg.document.mime_type or "").startswith("video/")):
             f, kind = msg.video or msg.video_note or msg.document, "video"
         elif msg.audio or msg.voice or (msg.document and (msg.document.mime_type or "").startswith("audio/")):
             f, kind = msg.audio or msg.voice or msg.document, "audio"
@@ -465,11 +471,11 @@ class MontageUI:
             await msg.reply_text("У списку вже 20 файлів — очистіть або зробіть щось із наявними.")
             return True
         tmp = Path(tempfile.mkdtemp(prefix="mt_"))
-        ext = {"video": ".mp4", "audio": ".m4a", "photo": ".jpg"}[kind]
+        ext = {"video": ".mp4", "audio": ".m4a", "photo": ".jpg", "subs": ".srt"}[kind]
         name = getattr(f, "file_name", None) or f"{kind}{len(s['files']) + 1}{ext}"
         path = tmp / ("in" + (Path(name).suffix or ext))
         await (await f.get_file()).download_to_drive(str(path))
-        dur = (await _probe(path))[0] if kind != "photo" else 0
+        dur = (await _probe(path))[0] if kind in ("video", "audio") else 0
         s["files"].append({"kind": kind, "path": str(path), "name": name[:40], "dur": dur})
         t, rows = self.mt_screen(msg.chat_id)
         await msg.reply_text(t, parse_mode="HTML", reply_markup=self.host.extra["kb"](rows))
@@ -542,6 +548,22 @@ class MontageUI:
                   "-c:v", "copy", "-c:a", "aac", "-t", str(dur), str(out))
         await self.mt_send(chat, out, "video", "🎵 Музику додано" + (" поверх звуку відео" if mode == "mix" and ha else " замість звуку"))
 
+    async def mt_burn(self, chat):
+        """💬 Свої субтитри (.srt/.vtt/.ass) — вшити в останнє відео шрифтом GreenPost (Lora)."""
+        from plugins.newsroom.tools import sub_filter
+        s = self.mt_state(chat)
+        v = [f for f in s["files"] if f["kind"] == "video"][-1]
+        sb = [f for f in s["files"] if f["kind"] == "subs"][-1]
+        src = Path(sb["path"])
+        if src.suffix.lower() in (".vtt",):  # WebVTT → SRT
+            fixed = src.with_suffix(".srt")
+            await _ff("-i", str(src), str(fixed))
+            src = fixed
+        out = Path(v["path"]).with_name("subbed.mp4")
+        vf = sub_filter(src) if src.suffix.lower() == ".srt" else f"subtitles='{str(src)}'"
+        await _ff("-i", v["path"], "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", str(out), timeout=1200)
+        await self.mt_send(chat, out, "video", f"💬 Субтитри «{sb['name']}» на «{v['name']}»")
+
     async def mt_mp3(self, chat, idx):
         f = self.mt_state(chat)["files"][idx]
         out = Path(f["path"]).with_name("sound.mp3")
@@ -573,6 +595,11 @@ class MontageUI:
             idx = media[-1]
             self.mt_run(chat, self.mt_mp3(chat, idx), "Звук")
             return "🔊 Витягую звук…", self.mt_screen(chat, "🔊 Звук останнього файлу прийде окремим повідомленням.")
+        elif x == "sub":
+            if not any(f["kind"] == "subs" for f in s["files"]) or not any(f["kind"] == "video" for f in s["files"]):
+                return "Потрібні відео й файл субтитрів .srt", self.mt_screen(chat)
+            self.mt_run(chat, self.mt_burn(chat), "Субтитри")
+            return "💬 Накладаю субтитри…", self.mt_screen(chat, "💬 Відео із субтитрами прийде окремим повідомленням.")
         elif x == "join":
             self.mt_run(chat, self.mt_join(chat), "Зшивання")
             return "🔗 Зшиваю…", self.mt_screen(chat, "🔗 Зшиваю по черзі — результат прийде окремим повідомленням.")

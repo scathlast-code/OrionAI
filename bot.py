@@ -6775,6 +6775,47 @@ def diag_collect(chat_id):
             "customs": len(customs), "models": len(PROVIDERS)}
 
 
+def server_memory_lines():
+    """💾 Скільки пам'яті зайнято на сервері: оперативна (бот і весь контейнер) та диск (дані бота й увесь том)."""
+    out = []
+    try:
+        rss = 0
+        with open("/proc/self/status") as fh:
+            for ln in fh:
+                if ln.startswith("VmRSS:"):
+                    rss = int(ln.split()[1]) * 1024
+        used = limit = None
+        for up, lp in (("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+                       ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes")):
+            if os.path.exists(up):
+                used = int(open(up).read().strip())
+                lim = open(lp).read().strip() if os.path.exists(lp) else "max"
+                limit = int(lim) if lim.isdigit() and int(lim) < 1 << 50 else None
+                break
+        mb = lambda b: f"{b / 1048576:.0f} МБ" if b < 1 << 30 else f"{b / (1 << 30):.2f} ГБ"
+        line = f"🧠 Оперативна: бот {mb(rss)}"
+        if used:
+            line += f" · увесь сервер {mb(used)}" + (f" з {mb(limit)} ({used * 100 // limit}%)" if limit else "")
+        out.append(line)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        dd = DATA_DIR if "DATA_DIR" in globals() else os.path.dirname(DB_PATH)
+        total = 0
+        for root, _d, files in os.walk(dd):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        du = shutil.disk_usage(dd)
+        gb = lambda b: f"{b / (1 << 30):.2f} ГБ" if b >= 1 << 30 else f"{b / 1048576:.0f} МБ"
+        out.append(f"💽 Диск: дані бота {gb(total)} · том зайнято {gb(du.used)} з {gb(du.total)} ({du.used * 100 // max(1, du.total)}%), вільно {gb(du.free)}")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def scr_diag(chat_id, tab="sum"):
     d = diag_collect(chat_id)
     for k in ("ok", "bad", "tips", "conflicts", "good"):
@@ -6810,6 +6851,7 @@ def scr_diag(chat_id, tab="sum"):
                 f"⚠️ Суперечностей: <b>{len(d['conflicts'])}</b> · 💡 порад: <b>{len(d['tips'])}</b> · 🤝 гармонійно: <b>{len(d['good'])}</b>",
                 f"💬 {n['dialogs']} розмов · ⏰ {n['tasks_open']} відкритих завдань · 📝 {n['notes']} нотаток · 🖼 {n['media']} медіа",
                 f"📈 Відповідей ШІ: {n['answers']}"]
+        body[1:1] = server_memory_lines()  # 🖥 пам'ять сервера — одразу під загальним станом (видно й у розділі «🖥 Сервер»)
         if d["bad"]:
             body += ["", "<b>Головне зараз:</b>", *d["bad"][:3]]
         elif d["conflicts"]:
