@@ -234,6 +234,8 @@ class DeskUI:
             self.desk.add_ref(story_id, "draft", did, data["headline"], relation=tkey)
         for f in finds[:5]:
             self.desk.update_find(f["id"], status="used")
+        if finds:  # 🔙 звідки чернетка: після відхилення — назад до того самого списку знайденого
+            self.store.set(f"draft_finds:{did}", {"origin": finds[0].get("origin"), "ref": finds[0].get("ref"), "ids": [f["id"] for f in finds[:5]]})
         await self.host.notify(chat, *self.card(did))
         if size == "big" and self.store.get("word_bilingual"):
             await self.send_word(chat, did)
@@ -470,6 +472,8 @@ class DeskUI:
         f = self.desk.find(fid)
         if not f:
             return "Не знайдено.", [[("🔎 Знайти й написати", self.cb("D"))]]
+        if f["status"] == "deleted":  # «Назад» до видаленого — показуємо список, з якого її відкривали, а не саму знахідку
+            return self.finds_screen(f.get("origin"), f.get("ref")) if f.get("origin") else ("🗑 Цю знахідку видалено.", [[("🔎 Знайти й написати", self.cb("D"))]])
         sc = f["score"]
         st = self.desk.story(f["story_id"]) if f["story_id"] else None
         text = (f"{prio_mark(f['priority'])} <b>{esc(f['title'])}</b>\n\n"
@@ -721,7 +725,10 @@ class DeskUI:
             D.update_find(x, folder="" if y == "none" else y)
             return "Переміщено", self.F_card(int(x))
         if a == "Fdel":
+            f = D.find(x)
             D.update_find(x, status="deleted")
+            if f and f.get("origin"):  # одразу назад до списку, з якого її відкрили
+                return "🗑 Знахідку видалено", self.finds_screen(f["origin"], f["ref"])
             return "Видалено", ("🗑 Знахідку видалено.", [[("🔎 Знайти й написати", self.cb("D"))]])
         if a == "Fbl":
             f = D.find(x)
