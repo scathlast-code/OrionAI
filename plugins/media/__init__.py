@@ -1816,6 +1816,12 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
         msg = update.message
         if not msg or msg.chat.type != "private" or not msg.text:
             return False
+        if self.armed.get(msg.chat_id) == "mt" and re.search(r"(?i)\b(?:лого|логотип|logo)\b", msg.text) and not G.URL.search(msg.text):
+            # ✂️ Монтаж відкрито і в чаті є відео: «додати лого» → лого GreenPost на відео (а не відповідь ШІ)
+            if any(f["kind"] == "video" for f in self.mt_state(msg.chat_id)["files"]):
+                self.mt_run(msg.chat_id, self.mt_logo(msg.chat_id), "Лого")
+                await self.host.notify(msg.chat_id, *self.mt_screen(msg.chat_id, "🏷 Накладаю лого GreenPost — відео прийде окремим повідомленням."))
+                return True
         m_find = re.match(r"(?is)\s*(?:знайди|пошукай|покажи|шукай)\s+(?:мені\s+)?(?:(?:усе|все|всі|усі)\s+)?"
                           r"(?:скачан\w*|завантажен\w*)\s*(?:відео|дописи|файли)?\s*(.*)", msg.text)
         if m_find and not G.URL.search(msg.text):  # 🔎 «знайди скачане про снігопад з Карпат»

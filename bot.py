@@ -4639,9 +4639,6 @@ async def scr_today(chat_id):
     news, wx = PLUGINS.get("news"), PLUGINS.get("wx")
     ag_text, ag_rows = agenda_block(chat_id)
     extra = ag_rows + [[("🌤 Погода детально", "m:pl:wx"), ("🔄 Оновити", "m:today")], [("💡 Поради", "m:tips")]]
-    tod = tip_of_day()
-    if tod:
-        ag_text = f"💡 <i>{esc(tod)}</i>\n\n" + ag_text
     if news and is_admin_id(chat_id) and hasattr(news, "obs_digest"):
         try:
             text, rows = await news.obs_digest(chat_id)
@@ -7940,7 +7937,7 @@ def tips_all():
     return [x for x in t if not str(x.get("text", "")).startswith(TIPS_HIDDEN)]
 
 
-TIPS_HIDDEN = ("Перший рядок допису",)  # технічні правила для самого бота (стиль GreenPost) — користувачам не показуємо
+TIPS_HIDDEN = ("Перший рядок допису", "Публікуйте в години найбільшої активності", "Додавайте посилання на свій сайт")  # технічні правила для самого бота (стиль GreenPost) — користувачам не показуємо
 
 
 def tips_save(t):

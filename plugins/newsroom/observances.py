@@ -777,7 +777,14 @@ class ObservancesUI:
         with closing(self.store.db()) as con:
             rs = [dict(r) for r in con.execute("SELECT * FROM daybook WHERE md=? AND cat=? AND hidden=? AND owner IN (0, ?) ORDER BY owner DESC, id",
                                                (md, cat, 1 if hidden else 0, int(chat or 0)))]
-        return rs
+        out, seen = [], set()  # одне й те саме свято з двох джерел (Святвечір / Святий Вечір) — один пункт; спершу ваш запис
+        for r in rs:
+            k = DB.canon(DB.clean_text(r.get("text") or ""))
+            if k and k in seen:
+                continue
+            seen.add(k)
+            out.append(r)
+        return out
 
     @staticmethod
     def db_imp(it):
@@ -792,7 +799,7 @@ class ObservancesUI:
         if notes is not None:
             src = notes.mark(it.get("url"), _src_label(it.get("url"))) if str(it.get("url") or "").startswith("http") else \
                 (" · <i>ваш запис</i>" if it.get("owner") else "")
-        text = re.sub(r"\s*\([^)]*[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af][^)]*\)", "", it["text"])  # ієрогліфи в дужках — геть
+        text = DB.clean_text(re.sub(r"\s*\([^)]*[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af][^)]*\)", "", it["text"]))  # ієрогліфи в дужках — геть
         emo = (DB.topic_emoji(text) + " " if it.get("cat") in ("born", "died", "history", "discover")
                else DB.lore_emoji(text, "🌿" if it.get("cat") == "lore" else "🪔") + " " if it.get("cat") in ("lore", "trad") else "")
         body = esc(text)
@@ -1065,15 +1072,16 @@ class ObservancesUI:
                 if len(items) > cap:
                     body.append(self.more_line(cat, len(items) - cap, d))
                 out.append((cat, DB.CATS[cat][0], [x for x in body if x]))
-        x = self.store.get(f"dayx:{d.isoformat()}") or {}
+        x = dict(self.store.get(f"dayx:{d.isoformat()}") or {})
+        for k_ in ("astro", "astrol", "astrol_fc"):  # склеєні пункти, старі роки й повтори — прибираємо до показу
+            if x.get(k_):
+                x[k_] = DX.clean_items(x[k_], d)
         if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2)):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
         if notes is not None and x.get("trad"):  # 🪔 традиції з джерел (якщо в списку дня їх ще немає)
             same = x.get("trad_day") == d.isoformat()
             tday = dt.date.fromisoformat(x["trad_day"]) if x.get("trad_day") else d
-            nm = x.get("trad_name") or self.holiday_of(tday)
-            when = "сьогодні" if tday == self.today() else f"{tday.day} {MONTHS_GEN[tday.month - 1]}"
-            body = ([f"<i>Свято: <b>{esc(nm)}</b> · {when}</i>"] if nm else []) + [
+            body = [
                 DB.lore_emoji(it.get("head", "") + " " + it["text"], "🪔") + " " + (f"<b>{esc(it['head'])}</b> — " if it.get("head") else "")
                 + esc(DX.tidy(it["text"]) if not it.get("head") else it["text"]) + notes.mark(it["url"], it["host"])
                 for it in x["trad"][:3 if compact else 8]]
