@@ -79,9 +79,16 @@ def attributed(text: str, url: str, brands: list[str]) -> bool:
     return any(b and b.lower() in low for b in brands)
 
 
+OWN_HOSTS = ("greenpost.ua", "t.me/greenpostua", "t.me/greenpost")  # наш сайт і наш канал — це не чужий плагіат, а свій допис
+
+
+def is_own(url: str) -> bool:
+    return any(h in (url or "").lower() for h in OWN_HOSTS)
+
+
 def classify(new_text: str, ours_text: str, brands: list[str], fwd_ours=False, url="") -> tuple[str | None, float]:
     """-> (вид, оцінка) або (None, 0). Детерміновано, без ШІ — щоб не плутати рерайт із плагіатом."""
-    if fwd_ours:
+    if fwd_ours or is_own(url):  # репост свого або матеріал із нашого сайту/каналу — ніколи не «плагіат»
         return "repost", 1.0
     sim, cont = overlap(new_text, ours_text)
     att = attributed(new_text, url, brands)
