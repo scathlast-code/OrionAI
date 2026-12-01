@@ -444,6 +444,8 @@ class MontageUI:
             rows.append([("🎵 Свій звук поверх", self.cb("mt", "mix", "mix")), ("🎵 Свій звук замість", self.cb("mt", "mix", "rep"))])
         if v and any(f["kind"] == "subs" for f in s["files"]):
             rows.append([("💬 Накласти свої субтитри на відео", self.cb("mt", "sub"))])
+        if v:
+            rows.append([("🏷 Лого GreenPost на відео", self.cb("mt", "logo"))])
         if len(p) >= 2:
             lay = [(("● " if s["layout"] == k else "") + f"{c}×{r}", self.cb("mt", "lay", k)) for k, (c, r) in LAYOUTS.items()]
             rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
@@ -564,6 +566,24 @@ class MontageUI:
         await _ff("-i", v["path"], "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", str(out), timeout=1200)
         await self.mt_send(chat, out, "video", f"💬 Субтитри «{sb['name']}» на «{v['name']}»")
 
+    async def mt_logo(self, chat):
+        """🏷 Лого GreenPost на останнє відео — по центру, як на фото GreenPost; перші 3 с або весь час (налаштування Студії)."""
+        from .studio import logo_filter, LOGO
+        s = self.mt_state(chat)
+        v = [f for f in s["files"] if f["kind"] == "video"][-1]
+        proc = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                                    "stream=width,height", "-of", "csv=p=0:s=x", v["path"], stdout=asyncio.subprocess.PIPE)
+        out_w, _e = await proc.communicate()
+        try:
+            w, h = (int(x) for x in out_w.decode().strip().split("x")[:2])
+        except ValueError:
+            raise RuntimeError("не вдалося прочитати розмір відео")
+        out = Path(v["path"]).with_name("logo.mp4")
+        start_only = bool(self.pref(chat, "studio_logo_start", True))
+        await _ff("-i", v["path"], "-i", str(LOGO), "-filter_complex", logo_filter(w, h, start_only=start_only),
+                  "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", str(out), timeout=1200)
+        await self.mt_send(chat, out, "video", f"🏷 Лого GreenPost на «{v['name']}»")
+
     async def mt_mp3(self, chat, idx):
         f = self.mt_state(chat)["files"][idx]
         out = Path(f["path"]).with_name("sound.mp3")
@@ -600,6 +620,11 @@ class MontageUI:
                 return "Потрібні відео й файл субтитрів .srt", self.mt_screen(chat)
             self.mt_run(chat, self.mt_burn(chat), "Субтитри")
             return "💬 Накладаю субтитри…", self.mt_screen(chat, "💬 Відео із субтитрами прийде окремим повідомленням.")
+        elif x == "logo":
+            if not any(f["kind"] == "video" for f in s["files"]):
+                return "Спершу надішліть відео", self.mt_screen(chat)
+            self.mt_run(chat, self.mt_logo(chat), "Лого")
+            return "🏷 Накладаю лого…", self.mt_screen(chat, "🏷 Відео з логотипом прийде окремим повідомленням.")
         elif x == "join":
             self.mt_run(chat, self.mt_join(chat), "Зшивання")
             return "🔗 Зшиваю…", self.mt_screen(chat, "🔗 Зшиваю по черзі — результат прийде окремим повідомленням.")

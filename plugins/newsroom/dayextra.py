@@ -34,7 +34,7 @@ def sentences(snippet):
 
 def tidy(text, date=""):
     """Охайний рядок: без обривків «] … [», з пробілом перед тире; дата на початку, що збігається з показаною, — прибрана."""
-    t = re.sub(r"\[\s*(?:\.\.\.|…)?\s*\]", " ", text or "")
+    t = re.sub(r"\[\s*(?:\.\.\.|…)?\s*\]", " ", text or "").replace("[", " ").replace("]", " ")  # уламки обрізаних фрагментів
     t = re.sub(r"\s+", " ", t).strip(" ,:;—–-[](){}…»«\"'")
     t = re.sub(r"(?<=\S)\s*([—–])\s*(?=\S)", r" \1 ", t)
     t = re.sub(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\s]+", "", t)  # смайлик на початку — дата вже стоїть окремо
@@ -49,6 +49,25 @@ def tidy(text, date=""):
         except ValueError:
             pass
     return (t[0].upper() + t[1:]) if t else t
+
+
+def clean_items(items, d):
+    """Розбиває склеєні пункти «…• Гороскоп…• Гороскоп…» на окремі, відкидає старі роки (2024 при 2026) і повтори одного тексту."""
+    out, seen = [], set()
+    for it in items or []:
+        for part in re.split(r"\s*•\s*", it.get("text", "")):
+            part = re.sub(r"\s+", " ", part).strip(" .·,;:")
+            if not part:
+                continue
+            years = {int(y) for y in re.findall(r"\b(20\d{2})\b", part)}
+            if years and not years <= {d.year, d.year + 1}:
+                continue
+            k = re.sub(r"[^а-яіїєґa-z]+", "", re.sub(r"\d+", "", part.lower()))
+            if len(k) < 8 or k in seen:
+                continue
+            seen.add(k)
+            out.append(dict(it, text=part))
+    return out
 
 
 def dedupe(items):

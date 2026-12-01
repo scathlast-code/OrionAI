@@ -272,5 +272,17 @@ def test_traditions_explained_and_astrology_fallback(tmp_path):
     p.store.set("dayx:2026-11-21", {"done": 1, "trad_v": 2, "trad_day": "2026-11-21", "trad_name": "Введення в храм Пресвятої Богородиці",
                                     "trad": [{"head": "Не сваряться", "text": "щоб рік минув у мирі.", "url": "https://a.ua/t", "host": "a.ua"}]})
     t, _r = p.obs_home()
-    assert "Свято: <b>Введення в храм Пресвятої Богородиці</b> · сьогодні" in t and "<b>Не сваряться</b> — щоб рік минув у мирі." in t and "🕊" in t
+    # без рядка «Свято: …» у традиціях (свято — лише в «Сьогодні відзначається»)
+    assert "Свято: <b>Введення в храм" not in t and "<b>Не сваряться</b> — щоб рік минув у мирі." in t and "🕊" in t
     assert "Сонце в знаку" in t  # астрологія є навіть без найближчих подій
+
+
+def test_day_items_cleanup_helpers():
+    from plugins.newsroom import daybook as DB, dayextra as DX
+    d = dt.date(2026, 11, 30)
+    raw = [{"text": "Отже, 13 листопада закінчується ретроградний рух Меркурія. • Гороскоп на 30 листопада. • Гороскоп на 30 листопада 2024 року."}]
+    parts = [i["text"] for i in DX.clean_items(raw, d)]
+    assert parts == ["Отже, 13 листопада закінчується ретроградний рух Меркурія", "Гороскоп на 30 листопада"]  # один гороскоп; 2024-рік відкинуто
+    assert DB.canon("Святий Вечір") == DB.canon("Святвечір") == DB.canon("Святвечір (24 грудня)")
+    assert "[" not in DB.clean_text("зорепад Гемініди [.") and "]" not in DB.clean_text("] - дивилися, який сьогодні день")
+    assert "[" not in DX.tidy("зорепад [. Далі")
