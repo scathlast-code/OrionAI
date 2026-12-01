@@ -418,12 +418,9 @@ class Community:
                 return await self.notify(f"🚪 Бота прибрали з «{esc(chat.title)}».")
             owner = str(by.id) in {str(o) for o in self.owners()}
             if self.only_owner_add() and not owner and not self.q("SELECT id FROM cm_chats WHERE id=? AND state='active'", (cid,), one=True):
+                # бот сам нікуди не виходить (власник вирішує): лише попередження й очікування
                 await self.notify(f"🛑 Хтось ({esc(by.full_name)}, @{esc(by.username or '—')}) додав бота в «{esc(chat.title)}». "
-                                  "Бот вийшов звідти: додавати його може лише власник (змінити: 🏘 Спільноти → 🔒).")
-                try:
-                    await ctx.bot.leave_chat(chat.id)
-                except Exception:  # noqa: BLE001
-                    pass
+                                  "Бот не вийшов сам: чат очікує рішення власника (змінити: 🏘 Спільноти → 🔒).")
                 return
             self.bot = ctx.bot
             rights = await self.tg_rights(chat.id)
