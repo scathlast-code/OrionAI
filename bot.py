@@ -3661,6 +3661,8 @@ def scr_home(chat_id, open_group=None):
         for g in L.chain(chat_id, L.where(chat_id, "acc")[2:]) if L.where(chat_id, "acc").startswith("g:") else []:
             badges[g] = f" · 🔔 {pending}"
     rows = [[("📌 Де просідаємо — звіт", "m:pl:news:rp")]] if banner else []
+    if teams_of(chat_id) or RL().is_staff(chat_id):  # 🏢 простори своєї команди
+        rows.append([("🏢 Простори", "m:spc")])
     app = miniapp_url()
     if app:  # застосунок — одним натиском з головного меню
         rows.insert(0, [("🧩 Відкрити застосунок", "app:" + app)])
@@ -4829,6 +4831,73 @@ def member_btn(m):
         pass
     return (f"{ROLE_ICON.get(RL().role(m['user_id']), '👤')} {m['name'] or 'ID ' + str(m['user_id'])}" + (f" · @{m['username']}" if m["username"] else " · без нікнейму")
             + f" · {m['user_id']}" + (f" → {names_}" if names_ else ""), f"m:mem:{m['user_id']}")
+
+
+# ---------------------------------------------------------------- 🏢 простори команд
+def spaces_all():
+    try:
+        v = json.loads(kv_get("spaces") or "[]")
+    except ValueError:
+        v = []
+    return v if isinstance(v, list) else []
+
+
+def spaces_save(v):
+    kv_set("spaces", json.dumps(v, ensure_ascii=False))
+
+
+def spaces_visible(chat_id):
+    """Простори, які бачить людина: лише своїх команд; власник і співвласники — усі."""
+    staff = RL().is_staff(chat_id)
+    mine = set(teams_of(chat_id))
+    return [x for x in spaces_all() if staff or x.get("team") in mine]
+
+
+def space_get(chat_id, sid):
+    return next((x for x in spaces_visible(chat_id) if str(x.get("id")) == str(sid)), None)
+
+
+def scr_spaces(chat_id):
+    staff = RL().is_staff(chat_id)
+    mine = teams_of(chat_id)
+    vis = spaces_visible(chat_id)
+    L_ = ["🏢 <b>Простори</b>", "Кожна команда бачить лише свої простори: записи, посилання й домовленості для спільної роботи."
+          + (" Ви — власник чи співвласник, тож бачите простори всіх команд." if staff else ""), ""]
+    rows = []
+    teams = teams_all() if staff else mine
+    if not teams:
+        return ("🏢 <b>Простори</b>\n\nВи поки не в жодній команді — попросіть власника додати вас до команди в «Доступі».", [[HOME]])
+    for t in teams:
+        sp = [x for x in vis if x.get("team") == t]
+        L_.append(f"<b>{esc(t)}</b> · {len(sp)}")
+        rows += [[(f"{x.get('emoji') or '🗂'} {x['name'][:30]} · {len(x.get('items', []))}", f"m:spc:o:{x['id']}")] for x in sp]
+    L_ += ["", "Торкніться простору, щоб відкрити."]
+    rows.append([("➕ Новий простір", "m:spc:new")])
+    rows.append([HOME])
+    return "\n".join(L_)[:4000], rows
+
+
+def scr_space(chat_id, sid):
+    x = space_get(chat_id, sid)
+    if not x:
+        return scr_spaces(chat_id)
+    L_ = [f"{x.get('emoji') or '🗂'} <b>{esc(x['name'])}</b> · {esc(x['team'])}"]
+    if x.get("desc"):
+        L_ += ["", esc(x["desc"])]
+    L_.append("")
+    for i, it in enumerate(x.get("items", []), 1):
+        who = (member_get(it.get("by")) or {}).get("name") if isinstance(it.get("by"), int) else ""
+        txt = esc(it["t"])
+        txt = re.sub(r"(https?://[^\s<]+)", r'<a href="\1">\1</a>', txt)
+        L_.append(f"{i}. {txt}" + (f" <i>— {esc(who)}</i>" if who else ""))
+    if not x.get("items"):
+        L_.append("Записів поки немає — додайте перший.")
+    rows = [[("➕ Додати запис", f"m:spc:add:{sid}"), ("➖ Прибрати запис", f"m:spc:rm:{sid}")],
+            [("✏️ Опис", f"m:spc:desc:{sid}")]]
+    if RL().is_staff(chat_id) or x.get("by") == chat_id:
+        rows[-1].append(("🗑 Видалити простір", f"m:spc:del:{sid}"))
+    rows.append([("« Простори", "m:spc"), HOME])
+    return "\n".join(L_)[:4000], rows
 
 
 def team_label(key):
@@ -8066,6 +8135,21 @@ def people_fix_3():
         log.exception("люди: оновлення 3 не вдалося")
 
 
+def site_fix_1():
+    """30.11 (власник): сайт greenpost.ua — у постійний моніторинг «Наших» (через RSS); з ним звіряється стиль великих статей."""
+    news_ = PLUGINS.get("news")
+    if not news_ or kv_get("site_fix1") == "1":
+        return
+    try:
+        from plugins.newsroom.lists import parse_text as _pt
+        lid = news_.lists.auto_list("ours")
+        groups, _e = _pt("rss:https://greenpost.ua/")
+        news_.lists.add_entries(lid, [dict(i, label="greenpost.ua") for _g, its in groups for i in its])
+        kv_set("site_fix1", "1")
+    except Exception:  # noqa: BLE001
+        log.exception("сайт GreenPost у моніторинг")
+
+
 def people_fix_4():
     """Повернути власника: «Саша» потрапила у «Видалені» ще до того, як Саша = Олександр, і разом із нею сховався весь Олександр."""
     red = PLUGINS.get("red")
@@ -9804,6 +9888,7 @@ HUBS = {
     "nr": ("📰 Новинарня", "Уся робота з новинами в одному місці: завдання, новини й чернетки, обговорення й рішення, "
                           "редакційні чати, люди, контент-план і звіт, а також UTM-мітки та збір текстів.", [
         ("🗞 Редакція", "m:pl:red", 6, "all"),
+        ("🏢 Простори команд", "m:spc", 0, "open"),
         ("🔗 UTM-мітки", "m:utm", 0, "open"),
         ("📥 Збір текстів", "m:col", 0, "open"),
     ]),
@@ -9942,6 +10027,7 @@ def _cut_html(body, n):
 
 
 PART_WHAT = {
+    "m:spc": "Спільні записи, посилання й домовленості — кожна команда бачить лише свої.",
     "m:pl:med:mt": "Різати, зшивати, музика поверх відео, звук у MP3, колажі з фото й текст зі звуку з таймкодами.",
     "m:pl:med:mkv": "Відео з ваших фото (і музики): 9:16, 1:1 чи 16:9, з плавними переходами.",
     "m:pl:med:brand": "Аватарки й обкладинки GreenPost для Facebook, X, TikTok, Tumblr — з лого, гаслом і вашим фоном.",
@@ -11865,6 +11951,33 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             lines += ["", f"ℹ️ Не вдалося перевірити {len(err)}: бот там не адміністратор або чат недоступний."]
         lines.append("\n<i>Telegram показує ботам лише ті чати й канали, де є сам бот (у каналах — як адмін). Інші підписки людини побачити неможливо.</i>")
         screen = ("\n".join(lines)[:4000], [[("« Учасник", f"m:mem:{uid}")]])
+    elif a == "spc":  # 🏢 простори команд: кожен бачить лише простори своїх команд
+        sub = parts[2] if len(parts) > 2 else ""
+        sid = parts[3] if len(parts) > 3 else ""
+        if sub == "o":
+            screen = scr_space(chat_id, sid)
+        elif sub == "new":
+            mine = teams_all() if RL().is_staff(chat_id) else teams_of(chat_id)
+            if not mine:
+                screen = scr_spaces(chat_id)
+            elif len(mine) > 1 and not sid:
+                screen = ("🏢 Для якої команди простір?", [[(t, f"m:spc:new:{teams_all().index(t)}")] for t in mine] + [[("« Простори", "m:spc")]])
+            else:
+                team = teams_all()[int(sid)] if sid.isdigit() and int(sid) < len(teams_all()) else mine[0]
+                ask_input(chat_id, "spcnew", team)
+                screen = (f"🏢 Новий простір для команди {esc(team)}: напишіть назву (можна з емодзі на початку), напр. <code>📰 Редакційні домовленості</code>.", [CANCEL_ROW])
+        elif sub in ("add", "rm", "desc") and space_get(chat_id, sid):
+            ask_input(chat_id, "spc" + sub, sid)
+            screen = ({"add": "➕ Напишіть запис: текст, посилання чи домовленість.", "rm": "➖ Номер запису, який прибрати (можна кілька: 1, 3).",
+                       "desc": "✏️ Короткий опис простору (або «-», щоб прибрати)."}[sub], [CANCEL_ROW])
+        elif sub == "del" and space_get(chat_id, sid):
+            x = space_get(chat_id, sid)
+            if RL().is_staff(chat_id) or x.get("by") == chat_id:
+                spaces_save([y for y in spaces_all() if str(y.get("id")) != str(sid)])
+                toast = "🗑 Простір видалено"
+            screen = scr_spaces(chat_id)
+        else:
+            screen = scr_spaces(chat_id)
     elif a == "map":  # 🗺 карта бота: картинка + текст зі станом кожного пункту
         try:
             await ctx.bot.send_photo(chat_id, InputFile(io.BytesIO(bot_map_png(chat_id)), filename="orionai-map.png"),
@@ -12472,6 +12585,31 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         tips_save(t_)
         tt, rr = scr_tips(max(0, (len(t_) - 1) // 10))
         return await reply_html(update, "✅ Пораду додано\n\n" + tt, kb(rr))
+    if action in ("spcnew", "spcadd", "spcrm", "spcdesc"):
+        uid_ = update.effective_chat.id
+        v = spaces_all()
+        t = text.strip()
+        if action == "spcnew":
+            m_ = re.match(r"^([^\wА-Яа-яІіЇїЄєҐґ\s]+)\s*(.+)$", t)
+            emoji, name = (m_.group(1), m_.group(2)) if m_ else ("🗂", t)
+            sid = (max([int(x.get("id", 0)) for x in v] or [0]) + 1)
+            v.append({"id": sid, "team": data, "name": name[:60], "emoji": emoji[:4], "desc": "", "items": [], "by": uid_, "at": time.time()})
+            spaces_save(v)
+            tx, r = scr_space(uid_, sid)
+            return await reply_html(update, "✅ Простір створено\n\n" + tx, kb(r))
+        x = next((y for y in v if str(y.get("id")) == str(data)), None)
+        if not x or not space_get(uid_, data):
+            return await reply("Цього простору вже немає або він не вашої команди.")
+        if action == "spcadd":
+            x.setdefault("items", []).append({"t": t[:1000], "by": uid_, "at": time.time()})
+        elif action == "spcdesc":
+            x["desc"] = "" if t == "-" else t[:500]
+        else:
+            nums = {int(n) for n in re.findall(r"\d+", t)}
+            x["items"] = [it for i, it in enumerate(x.get("items", []), 1) if i not in nums]
+        spaces_save(v)
+        tx, r = scr_space(uid_, data)
+        return await reply_html(update, "✅ Збережено\n\n" + tx, kb(r))
     if action in ("payday", "payadd"):
         v = pay_list()
         m_ = re.search(r"(\d{1,2})\s*$", text.strip())
@@ -14756,6 +14894,7 @@ async def main():
         people_fix_4()
         teams_fix_1()
         people_fix_5()
+        site_fix_1()
         asyncio.create_task(uinfo_warm())  # 👤 імена людей, доданих за ID чи ніком
         people_dedupe()
         await PLUGINS.start()

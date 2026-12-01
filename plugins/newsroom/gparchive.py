@@ -385,6 +385,38 @@ class GPArchiveUI:
         return ("СХОЖІ ДАВНІШІ ДОПИСИ GREENPOST — лише зразок тону й будови, НЕ джерело фактів:\n"
                 + "\n---\n".join(out))
 
+    async def gp_site_examples(self, text, n=1, max_chars=3500):
+        """📰 Великі статті сайту greenpost.ua (з моніторингу «Наших») — зразок стилю й будови для біг ньюз; повний текст — зі сторінки."""
+        rows = self.desk.q("SELECT url, text FROM ours_posts WHERE url LIKE 'https://greenpost.ua/%' ORDER BY at DESC LIMIT 300")
+        if not rows:
+            return ""
+        mine = stems((text or "")[:1500])
+        scored = sorted(((len(mine & stems(r["text"][:1500])), r["url"]) for r in rows), key=lambda x: -x[0])
+        picks = [u for c, u in scored[:n] if c >= 2] or [rows[0]["url"]]
+        import httpx
+        out = []
+        for url in picks:
+            full = self.store.get("gpsite:" + url)
+            if not full:
+                try:
+                    async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 OrionAI"}) as c:
+                        r = await c.get(url)
+                    body = re.search(r"(?is)<article\b.*?</article>", r.text)
+                    html_ = body.group(0) if body else r.text
+                    paras = [re.sub(r"<[^>]+>", "", p_).strip() for p_ in re.findall(r"(?is)<(?:p|h2|h3)\b[^>]*>(.*?)</(?:p|h2|h3)>", html_)]
+                    import html as _h
+                    full = "\n\n".join(_h.unescape(p_) for p_ in paras if len(p_) > 30)[:6000]
+                    if full:
+                        self.store.set("gpsite:" + url, full)
+                except Exception:  # noqa: BLE001
+                    full = ""
+            if full:
+                out.append(full[:max_chars])
+        if not out:
+            return ""
+        return ("ВЕЛИКА СТАТТЯ З САЙТУ GREENPOST.UA — зразок стилю, будови, підзаголовків і довжини абзаців для великої публікації; "
+                "НЕ джерело фактів:\n" + "\n---\n".join(out))
+
     def gp_prompt(self):
         f = Path(__file__).parent / "formats" / "gp_prompt.txt"
         return f.read_text(encoding="utf-8").strip() if f.exists() else ""
