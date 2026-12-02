@@ -47,7 +47,7 @@ from .weekstats import WeekStatsUI
 from .tools import ToolsUI
 from .extras import ExtrasUI
 from .metaui import MetaUI
-from .echo import KINDS as ECHO_KINDS, Echo
+from .echo import KINDS as ECHO_KINDS, Echo, is_own as echo_is_own
 from .collectors import MTProto, WebCollector
 
 log = logging.getLogger("orion.plugins.newsroom")
@@ -184,8 +184,11 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             self.desk.log_spam(why, origin, source_name, source_url, text)
             return None, "blocked", why
         iid, status, dup = self.store.add_item(origin, text or source_url, source_name, source_url, photo, requested_by, hint=hint)
-        if status == "queued" and not auto_write:  # з моніторингу: без вашого дозволу не пишу — лише запитую
-            self.store.set_item(iid, status="offered")
+        if status == "queued" and not auto_write:
+            if echo_is_own(source_url):  # наш сайт чи канал: уже написано — не пропонуємо знову
+                self.store.set_item(iid, status="skipped")
+                return iid, "skipped", dup
+            self.store.set_item(iid, status="offered")  # з моніторингу: без вашого дозволу не пишу — лише запитую
             return iid, "offered", dup
         if status == "queued":
             self._enqueue(iid)
