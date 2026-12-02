@@ -7433,6 +7433,42 @@ def ac_wanted(chat_id, msg):
 from topicsort import ASKS_RE, is_talk  # noqa: E402 — 💬 коротка репліка чи питання = розмова з ШІ
 
 
+FWD_BURST = {}  # чат -> {"msg": надісланий «ок», "n": скільки репостів у серії, "t": час останнього, "edit": коли востаннє правили}
+FWD_GAP = 30  # секунд тиші, після яких серія закінчується
+
+
+async def _ack_forward(chat_id, msg):
+    """«ок» на перший репост серії; наступні в тій самій серії — лише лічильник у тому ж повідомленні."""
+    now = time.time()
+    b = FWD_BURST.get(chat_id)
+    if not b or now - b["t"] > FWD_GAP:
+        sent = await msg.reply_text("ок", disable_notification=True)
+        FWD_BURST[chat_id] = {"msg": sent, "n": 1, "t": now, "edit": now, "pending": False}
+        return
+    b["n"] += 1
+    b["t"] = now
+    if now - b["edit"] >= 3:
+        await _burst_edit(chat_id, b)
+    elif not b["pending"]:  # не частіше за раз на 3 с — останнє значення дописуємо з затримкою
+        b["pending"] = True
+
+        async def later():
+            await asyncio.sleep(3.5)
+            bb = FWD_BURST.get(chat_id)
+            if bb is b:
+                b["pending"] = False
+                await _burst_edit(chat_id, b)
+        asyncio.get_running_loop().create_task(later())
+
+
+async def _burst_edit(chat_id, b):
+    b["edit"] = time.time()
+    try:
+        await b["msg"].edit_text(f"ок · репостів: {b['n']}")
+    except Exception:  # noqa: BLE001 — повідомлення могли видалити; не лякаємо людину
+        log.info("лічильник репостів не оновлено", exc_info=True)
+
+
 async def take_forward(update, ctx, text, fwd=True):
     """Переслане (чи надіслане в режимі збору) — лише «ок» і збереження; стежимо за пам'яттю зведення."""
     chat_id = update.effective_chat.id
@@ -7455,7 +7491,7 @@ async def take_forward(update, ctx, text, fwd=True):
         if grp in ALBUM_OK:
             return
         ALBUM_OK[grp] = now
-    await msg.reply_text("ок", disable_notification=True)
+    await _ack_forward(chat_id, msg)  # один «ок» на серію репостів, а не після кожного
     chars = BATCH.pending_chars(chat_id)
     if chars >= collect_mod.LIMIT:
         asyncio.get_running_loop().create_task(col_summarize(ctx.bot, chat_id, auto=True))
