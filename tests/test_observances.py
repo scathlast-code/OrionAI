@@ -286,3 +286,18 @@ def test_day_items_cleanup_helpers():
     assert DB.canon("Святий Вечір") == DB.canon("Святвечір") == DB.canon("Святвечір (24 грудня)")
     assert "[" not in DB.clean_text("зорепад Гемініди [.") and "]" not in DB.clean_text("] - дивилися, який сьогодні день")
     assert "[" not in DX.tidy("зорепад [. Далі")
+
+
+def test_no_ai_toggle_is_routed_and_keeps_only_plan_marks(tmp_path):
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 11, 6)
+    p.store.set("cplan_data", {"2026-11-06": [{"title": "Пост про воду", "author": "Лариса", "where": "Сайт"}]})
+    p.obs_add("День супу", "day", "11-06", "11-06", 1, "ваш запис", "https://uk.wikipedia.org/wiki/6_листопада")
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcp", "20261106"]))
+    assert "День супу" in text and "Пост про воду" in text
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcnoai"]))  # кнопка «без ШІ» має бути прив'язана до дії
+    assert p.store.get("cplan_noai") is True
+    assert "День супу" not in text and "Пост про воду" in text
+    assert "Виконавці за днями" in text and "Л" in text
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcnoai"]))  # і вимикається назад
+    assert p.store.get("cplan_noai") is False and "День супу" in text

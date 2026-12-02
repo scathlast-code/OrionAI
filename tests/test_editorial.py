@@ -230,3 +230,20 @@ def test_slogans_parse_markdown_numbering():
     from plugins.newsroom.slogans import slogans_from_text as f
     assert f("**1.** Земля — наш дім\n**2)** Чисте повітря\n3 – Зелене майбутнє") == ["Земля — наш дім", "Чисте повітря", "Зелене майбутнє"]
     assert f("Без нумерації\nДругий рядок") == ["Без нумерації", "Другий рядок"]
+
+
+def test_editorial_group_can_be_deleted_with_confirmation(tmp_path):
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    from contextlib import closing
+    h = H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True)
+    p = Plugin(h)
+    with closing(p.db()) as con, con:
+        con.execute("INSERT INTO chats(id,title,username,on_,seen) VALUES(-1001234567,'Редакція gp','',1,0)")
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["chdel"]))
+    assert any("chdelq" in d and "Редакція gp" in t for r in rows for t, d in r)
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["chdelq", "-1001234567"]))
+    assert "Видалити" in text and any("chdelo" in d for r in rows for _t, d in r)
+    asyncio.run(p.route(None, None, 1, ["chdelo", "-1001234567"]))
+    with closing(p.db()) as con:
+        assert con.execute("SELECT COUNT(*) FROM chats WHERE id=-1001234567").fetchone()[0] == 0
