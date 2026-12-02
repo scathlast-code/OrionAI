@@ -215,3 +215,12 @@ def test_meta_business_blocks_kept():
     names = [n["name"] for n in r["nets"]]
     assert names == ["FACEBOOK", "TELEGRAM", "FACEBOOK · META BUSINESS"] and r["nets"][1]["rows"][0]["end"] == 449
     assert "Meta Facebook" in S.render_pretty(r, "Листопад 2026", {})
+
+
+def test_report_month_for_end_and_start_of_month():
+    import datetime as dt
+    from plugins.editorial import smmreport as S
+    assert S.period_key(None, dt.date(2026, 11, 30)) == "2026-11"  # кінець листопада — звіт за листопад
+    assert S.period_key(None, dt.date(2026, 12, 2)) == "2026-11"   # початок грудня — теж листопад
+    assert S.period_key(None, dt.date(2026, 12, 20)) == "2026-12"  # серединa-кінець грудня — грудень
+    assert S.period_key((2026, 11), dt.date(2026, 12, 2)) == "2026-11"  # явний період у файлі важливіший

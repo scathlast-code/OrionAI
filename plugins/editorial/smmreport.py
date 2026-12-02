@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 
 from plugins import esc
@@ -278,10 +279,19 @@ def render(rep, label):
     return "\n".join(L)
 
 
+def report_month(d):
+    """Звіт, що пишеться наприкінці місяця чи на початку наступного, — про місяць, який закінчився:
+    до 10 числа — попередній місяць (кінець листопада і початок грудня — це листопад)."""
+    if d.day <= 10:
+        d = d.replace(day=1) - dt.timedelta(days=1)
+    return d
+
+
 def period_key(p, fallback):
     if p and p[1]:
         return f"{p[0] or fallback.year}-{p[1]:02d}"
-    return f"{fallback.year}-{fallback.month:02d}"
+    m = report_month(fallback)
+    return f"{m.year}-{m.month:02d}"
 
 
 def key_label(k):
