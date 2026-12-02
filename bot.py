@@ -3627,16 +3627,15 @@ def home_counts(chat_id):
         except Exception:  # noqa: BLE001
             red_n = 0
     open_tasks = len(tasks_open(chat_id=chat_id))
-    ed_n = 0  # завдання з «Редакції» (відкриті) — власникові їх теж рахуємо, інакше привітання каже «завдань немає»
-    ed = PLUGINS.get("editorial")
-    if ed and chat_id in ALLOWED_USERS:
+    ed_n = 0  # власникові — усі відкриті завдання «Редакції», а не лише ті, що на його ім'я (інакше привітання каже «завдань немає»)
+    if red and chat_id in ALLOWED_USERS:
         try:
-            ed_n = int(ed.counts().get("task", 0))
+            ed_n = int(red.my_open(chat_id)[0])
         except Exception:  # noqa: BLE001
             ed_n = 0
-    total = open_tasks + today_n + red_n + ed_n
+    total = open_tasks + today_n + (ed_n or red_n)  # ed_n уже включає red_n — не рахуємо двічі
     word = "завдання" if total % 10 in (1, 2, 3, 4) and not 11 <= total % 100 <= 14 else "завдань"
-    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + ed_n, "total": total, "word": word}
+    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word}
 
 
 def home_greeting_html(g):
@@ -4309,7 +4308,7 @@ def scr_spaces(chat_id):
     return text, rows
 
 
-def scr_space(chat_id, sid):
+def scr_shared_space(chat_id, sid):
     sp = SPACES.get(sid)
     if not sp or not SPACES.is_member(sid, chat_id):
         return scr_spaces(chat_id)
@@ -4744,7 +4743,7 @@ async def do_x(bot, chat_id, what, src, ref, sid=None):
         SPACES.add(int(sid), "note", text, chat_id)
         await sp_broadcast(bot, int(sid), f"🤝 <b>{esc(SPACES.get(int(sid))['name'])}</b>: нова нотатка\n\n{esc(short_q(text, 600))}",
                            [[("Відкрити простір", f"m:sp:o:{sid}")]], exclude=chat_id)
-        return "🤝 Додано в простір — учасники отримали сповіщення", scr_space(chat_id, int(sid))
+        return "🤝 Додано в простір — учасники отримали сповіщення", scr_shared_space(chat_id, int(sid))
     if what == "c":
         did = dialog_create(chat_id, "💬 " + short_q(text, 40))
         set_pref(chat_id, "dialog", did)
@@ -10793,7 +10792,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                         except Exception:  # noqa: BLE001
                             log.info("доручення не надіслано")
                     toast = "👤 Доручено" if uid else "Без виконавця"
-                    screen = scr_space(chat_id, sid)
+                    screen = scr_shared_space(chat_id, sid)
                 else:
                     btns = [(sp_who(u)[:30], f"m:sp:as:{sid}:{it['id']}:{u}") for u in SPACES.members(sid)]
                     screen = (f"👤 <b>Кому доручити?</b>\n{esc(it['text'][:200])}",
@@ -10806,7 +10805,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         elif arg == "code" and sp and sp["owner"] == chat_id:
             SPACES.new_code(sid)
             toast = "Старе посилання більше не діє"
-            screen = scr_space(chat_id, sid)
+            screen = scr_shared_space(chat_id, sid)
         elif arg == "lv" and member:
             SPACES.leave(sid, chat_id)
             if sp["owner"] == chat_id and not SPACES.members(sid):
@@ -10821,7 +10820,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             SPACES.delete(sid)
             screen = scr_spaces(chat_id)
         elif arg == "o" and member:
-            screen = scr_space(chat_id, sid)
+            screen = scr_shared_space(chat_id, sid)
         else:
             screen = scr_spaces(chat_id)
     elif a == "prem":  # ⭐ Telegram Premium: є / немає / до дати + коли перепитувати
@@ -12385,7 +12384,7 @@ async def sp_text(update, ctx, act, sid, text):
     if act == "spnew":
         sid = SPACES.create(chat_id, text.strip() or "Простір")
         await update.message.reply_text("🤝 Простір створено. Тепер запросіть колег — кнопка «🔗 Запросити».")
-        return await show(update, *scr_space(chat_id, sid), edit=False)
+        return await show(update, *scr_shared_space(chat_id, sid), edit=False)
     sp = SPACES.get(sid)
     if not sp or not SPACES.is_member(sid, chat_id):
         return await show(update, *scr_spaces(chat_id), edit=False)
@@ -12406,7 +12405,7 @@ async def sp_text(update, ctx, act, sid, text):
                                        label="🤝 Простір: питання до ШІ")
         await sp_broadcast(ctx.bot, sid, f"🤝 <b>{name}</b> · 🤖 {who} питає ШІ:\n<i>{esc(text[:600])}</i>\n\n{esc((ans or '—')[:3200])}", open_rows)
         return
-    return await show(update, *scr_space(chat_id, sid), edit=False)
+    return await show(update, *scr_shared_space(chat_id, sid), edit=False)
 
 
 async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
@@ -12825,7 +12824,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if new:
             await sp_broadcast(ctx.bot, sp["id"], f"🤝 <b>{esc(sp['name'])}</b> · 👋 {esc(sp_who(user.id))} приєднується.", exclude=user.id)
         L.visit(update.effective_chat.id, f"m:sp:o:{sp['id']}")
-        return await show(update, *scr_space(update.effective_chat.id, sp["id"]), edit=False)
+        return await show(update, *scr_shared_space(update.effective_chat.id, sp["id"]), edit=False)
     if not allowed(update):
         return await deny(update)
     if is_admin_id(user.id) and not ctx.args:  # 🧰 «Старт» після оновлення — знімок коду розділів, що змінились (тихо, у фоні)
