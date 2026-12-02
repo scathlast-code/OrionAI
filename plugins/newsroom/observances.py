@@ -424,12 +424,33 @@ class ObservancesUI:
                 week = []
         if week:
             rows.append(week + [(" ", "m:noop")] * (3 - len(week)))
-        rows.append([("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps")), ("🗓 Календар", self.cb("obc", sel.strftime("%Y%m")))])
+        rows.append([("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
         rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
                  "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
+        # ✍️ виконавці по днях — першими літерами імен (з плану і з призначень у «🗞 Редакції»)
+        red = self.host.extra.get("plugin", lambda pid: None)("red")
+        gone = self.hidden_people()
+        who_lines = []
+        for day in range(1, calendar.monthrange(y, m)[1] + 1):
+            x = dt.date(y, m, day)
+            names = [i.get("author") for i in data.get(x.isoformat(), [])]
+            try:
+                for pairs in (red.assigned(x.isoformat()) if red else {}).values():
+                    names += [w for w, _where in pairs]
+            except Exception:  # noqa: BLE001
+                pass
+            ini = []
+            for n in names:
+                c = canon(n) if n else ""
+                if c and c not in gone and c[:1].upper() not in ini:
+                    ini.append(c[:1].upper())
+            if ini:
+                who_lines.append(f"{day} {WD[x.weekday()]} — {' · '.join(ini)}")
+        if who_lines:
+            lines += ["<b>Виконавці за днями</b> (перша літера імені):"] + who_lines + [""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
@@ -456,6 +477,18 @@ class ObservancesUI:
                              + (f" · {CP_ICON.get(it['where'], '📍')} {it['where']}" if it.get("where") else "") + self.cplan_sources(it, known, notes))
             if not items:
                 lines.append("На цей день у плані порожньо.")
+            try:  # теми днів із загального календаря — тут же, в дні плану
+                obs = [r for r in self.obs_on(sel, chat) if r.get("title")]
+            except Exception:  # noqa: BLE001
+                obs = []
+            if self.store.get("cplan_noai"):  # «без ШІ»: лише те, що внесено в план (і свої записи), без знайденого в інтернеті
+                obs = [r for r in obs if r.get("source") == "Контент-план" or r.get("owner")]
+            if obs:
+                lines += ["", "<b>Теми дня й традиції</b>"] + [f"• {esc(r['title'])}" for r in obs[:12]]
+            if day_mode:
+                rows.append([("➕ Свій день", self.cb("oba"))])
+        noai = bool(self.store.get("cplan_noai"))
+        rows.append([(("✅ " if noai else "▫️ ") + "Без ШІ: лише з файлу плану", self.cb("obcnoai"))])
         t = self.store.get("cplan_t")
         lines += ["", f"<i>Таблиця: оновлено {dt.datetime.fromtimestamp(t, self.host.tz).strftime('%d.%m %H:%M') if t else '—'}, "
                       "перевіряю щопівгодини. У загальному календарі ці теми — разом з усіма днями.</i>"]
@@ -1991,8 +2024,8 @@ class ObservancesUI:
             return None, self.obs_home(chat, "" if x in ("", "-") else x)
         if a == "obt":
             return None, self.obs_period(x, chat)
-        if a == "obc":
-            return None, self.obs_calendar(x, chat)
+        if a == "obc":  # 🗓 загальний календар злито з контент-планом: той самий екран
+            return None, self.cplan_screen(chat, x)
         if a == "obd":
             return None, self.obs_day(x, chat)
         if a == "ob":
@@ -2018,6 +2051,9 @@ class ObservancesUI:
             return await self.slg_route(chat, x, y)
         if a == "obcp":
             return None, self.cplan_screen(chat, x)
+        if a == "obcnoai":  # 🤖 «без ШІ»: у календарі лише те, що внесено в файл контент-плану
+            self.store.set("cplan_noai", not self.store.get("cplan_noai"))
+            return ("✅ Показую лише з файлу плану" if self.store.get("cplan_noai") else "Показую й знайдене в інтернеті"), self.cplan_screen(chat, x)
         if a == "obcm":
             return None, self.cplan_months(chat, x)
         if a == "obcps":
