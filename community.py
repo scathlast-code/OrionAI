@@ -163,15 +163,21 @@ class Community:
                     pass
 
     def chats_summary(self):
-        """Відповідь на «в які чати ти доданий»: активні чати з бази (без ШІ)."""
+        """Відповідь на «в які чати ти доданий»: окремо чати (групи) і канали, лише активні (без ШІ)."""
         rows = self.q("SELECT title, platform, kind, state FROM cm_chats ORDER BY created")
         act = [r for r in rows if r["state"] == "active"]
         if not act:
-            return "Поки що я не активний ні в одному чаті. Додайте мене в групу — після цього я її побачу й відповім тут."
-        lines = [f"💬 Зараз я в {len(act)} чат(ах):"] + [f"• {esc(r['title'] or '—')} ({r['platform']}, {r['kind']})" for r in act]
+            return "Поки що я не активний ні в одному чаті чи каналі. Додайте мене — після цього я їх побачу й відповім тут."
+        chats = [r for r in act if r["kind"] != "channel"]
+        chans = [r for r in act if r["kind"] == "channel"]
+        lines = []
+        if chats:
+            lines += [f"💬 Чати ({len(chats)}):"] + [f"• {esc(r['title'] or '—')} ({r['kind']})" for r in chats]
+        if chans:
+            lines += ([""] if lines else []) + [f"📢 Канали ({len(chans)}):"] + [f"• {esc(r['title'] or '—')}" for r in chans]
         gone = len(rows) - len(act)
         if gone:
-            lines.append(f"\nЩе {gone} чат(ів) у списку неактивні (бот вийшов або його прибрали).")
+            lines.append(f"\nЩе {gone} у списку неактивні (бот вийшов або його прибрали).")
         return "\n".join(lines)
 
     def q(self, sql, args=(), one=False):

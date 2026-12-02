@@ -3396,10 +3396,11 @@ import miniapp as _mini_keep  # noqa: E402
 _mini_keep.MEDIA_KEEPER = _app_keep_bytes
 
 def bot_chats_list():
-    """Чати, де бот є учасником (за спільнотами): [{id, title, kind}] — для вибору в «Редакційні чати»."""
+    """Групи й супергрупи, де бот є учасником (за спільнотами): [{id, title, kind}] — для вибору в «Редакційні чати».
+    Канали сюди не входять: редакційні чати — це групи."""
     out = []
     for c in CM.chats():
-        if not c or c.get("platform") != "tg" or c.get("state") != "active":
+        if not c or c.get("platform") != "tg" or c.get("state") != "active" or c.get("kind") not in ("group", "supergroup"):
             continue
         try:
             out.append({"id": int(c["chat_id"]), "title": c.get("title") or str(c.get("chat_id")), "kind": c.get("kind") or ""})
