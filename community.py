@@ -20,12 +20,14 @@ import asyncio
 import html
 import json
 import logging
+import os
 import re
 import secrets
 import time
 from collections import defaultdict, deque
 from contextlib import closing
 from datetime import datetime, timedelta
+from pathlib import Path
 
 log = logging.getLogger("community")
 
@@ -111,6 +113,9 @@ def in_window(window, now_hm):
     return (a <= now_hm < b) if a <= b else (now_hm >= a or now_hm < b)
 
 
+EDITORIAL_TITLES = ("Контент Грін Пост", "Редакція GP")  # редакційні чати: бот туди нічого не пише без дозволу власника
+
+
 class Community:
     def __init__(self, db, owners, tz=None, ai=None, on_event=None):
         """db — функція, що повертає sqlite-з'єднання з row_factory=Row; owners() — список id власників (адмінів бота);
@@ -123,6 +128,8 @@ class Community:
         self.admins = {}         # cid -> (коли, set(id))
         self.flood = defaultdict(lambda: deque(maxlen=50))
         self.last_wa_poll = 0
+        self.mt_getter = None   # () -> MTProto службового акаунта (читає історію, коли бота додають)
+        self._backfilling = set()
         self.init_db()
         from priority import Ranks
         self.ranks = Ranks(lambda k: json.dumps(self.gget(k)) if self.gget(k) is not None else None,
@@ -142,6 +149,7 @@ class Community:
             CREATE TABLE IF NOT EXISTS cm_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT, text TEXT, kind TEXT, sched TEXT,
                 last_run REAL DEFAULT 0, status TEXT DEFAULT 'active', created REAL, image TEXT);
             CREATE TABLE IF NOT EXISTS cm_log (id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT, t REAL, text TEXT);
+            CREATE TABLE IF NOT EXISTS cm_history (cid TEXT, msg_id INTEGER, at REAL, uid TEXT, name TEXT, text TEXT, media TEXT, path TEXT, PRIMARY KEY (cid, msg_id));
             CREATE TABLE IF NOT EXISTS cm_global (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS cm_groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, created REAL);
             CREATE TABLE IF NOT EXISTS cm_gmembers (gid INTEGER, user_id TEXT, name TEXT, PRIMARY KEY (gid, user_id));
@@ -439,6 +447,7 @@ class Community:
             cid = self.register("tg", chat.id, chat.title or str(chat.id), chat.type, by.id, rights)
             self.log(cid, f"бота додано ({'адмін' if rights.get('admin') else 'учасник'})")
             await self.refresh_info(self.chat(cid))
+            asyncio.create_task(self.backfill(cid, chat.id))  # 📜 уся історія чату, що була до бота
             await self.notify(f"{KIND.get(chat.type, '👥')} <b>Бот у «{esc(chat.title)}»</b> ({KIND_T.get(chat.type, chat.type)})\n" + self.rights_text(chat.type, rights),
                               [[("⚙️ Налаштувати", f"m:cm:c:{cid}")]])
             return
@@ -455,6 +464,51 @@ class Community:
                 self.stat(cid, "joined")
                 if c["cfg"]["greet"]:
                     await self.say_temp(cm.chat.id, c["cfg"]["greet"].replace("{name}", u.mention_html()), 300, html_mode=True)
+
+    async def backfill(self, cid, chat_id):
+        """📜 Уся історія чату, куди бота щойно додали, і файли з неї. Bot API історію не віддає,
+        тому читаємо через службовий акаунт (MTProto). Файли до 20 МБ зберігаються в data/cm_media."""
+        c = self.chat(cid)
+        title = (c or {}).get("title") or str(chat_id)
+        if cid in self._backfilling:
+            return
+        mt = self.mt_getter() if self.mt_getter else None
+        if not mt or not getattr(mt, "ready", False):
+            await self.notify(f"📜 «{esc(title)}»: історію не прочитано — службовий акаунт не підключено. Бот бачитиме лише нові повідомлення.")
+            return
+        self._backfilling.add(cid)
+        n = media = fail = 0
+        base = Path(os.getenv("DB_PATH", "data/bot.db")).parent / "cm_media" / re.sub(r"\W+", "_", cid)
+        try:
+            entity = await mt.client.get_entity(int(chat_id))
+            async for m in mt.client.iter_messages(entity, reverse=True):
+                n += 1
+                path = ""
+                size = (m.file.size if getattr(m, "file", None) else 0) or 0
+                if (m.photo or m.document) and size <= 20 * 1024 * 1024:
+                    try:
+                        base.mkdir(parents=True, exist_ok=True)
+                        path = await m.download_media(file=str(base) + os.sep) or ""
+                        media += 1 if path else 0
+                    except Exception:  # noqa: BLE001
+                        fail += 1
+                elif m.photo or m.document:
+                    fail += 1  # завеликий файл — лишаємо лише запис
+                sender = getattr(m, "sender", None)
+                name = (getattr(sender, "first_name", "") or "") + (" " + (sender.last_name or "") if getattr(sender, "last_name", None) else "")
+                self.x("INSERT OR REPLACE INTO cm_history(cid, msg_id, at, uid, name, text, media, path) VALUES (?,?,?,?,?,?,?,?)",
+                       (cid, m.id, m.date.timestamp() if m.date else 0, str(m.sender_id or ""), name.strip(), m.raw_text or "",
+                        "photo" if m.photo else ("document" if m.document else ""), path))
+                if n % 200 == 0:
+                    await asyncio.sleep(0)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("спільноти: читання історії")
+            await self.notify(f"📜 «{esc(title)}»: читання історії зупинилось на {n} повідомленні(ях): {esc(str(exc)[:200])}")
+            return
+        finally:
+            self._backfilling.discard(cid)
+        self.log(cid, f"історія прочитана: {n} повідомлень, файлів збережено {media}, не вдалося {fail}")
+        await self.notify(f"📜 <b>Історію «{esc(title)}» прочитано</b>\nПовідомлень: {n}\nФайлів збережено: {media}" + (f"\nНе вдалося або завеликі: {fail}" if fail else ""))
 
     async def tg_join(self, update, ctx):
         r = update.chat_join_request
@@ -589,8 +643,19 @@ class Community:
             log.warning("restrict: %s", e)
             return False
 
+    def no_writes(self, chat_id):
+        """Редакційний чат: бот туди нічого не пише, доки власник не дозволить або не задасть текст.
+        Редакційні чати — за назвою або прапорцем cfg['editorial']."""
+        r = self.q("SELECT title, cfg FROM cm_chats WHERE id=?", (f"tg:{chat_id}",), one=True)
+        if not r:
+            return False
+        cfg = json.loads(r["cfg"] or "{}")
+        return bool(cfg.get("editorial")) or any(t in (r["title"] or "") for t in EDITORIAL_TITLES)
+
     async def say_temp(self, chat_id, text, ttl, html_mode=False, rows=None):
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        if self.no_writes(chat_id):
+            return  # редакційний чат — тиша
         markup = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d[:64]) for t, d in r] for r in rows]) if rows else None
         try:
             msg = await self.bot.send_message(chat_id, text, parse_mode="HTML" if html_mode else None, reply_markup=markup)
@@ -705,6 +770,8 @@ class Community:
             note = "✖️ Без відповіді"
             if a == "sr":
                 try:
+                    if self.no_writes(sg["chat_id"]):
+                        return await q.answer("Це редакційний чат: бот туди не пише без вашого дозволу", show_alert=True)
                     await self.bot.send_message(int(sg["chat_id"]), sg["text"], reply_to_message_id=int(sg["msg"]))
                     self.stat(sg["cid"], "replied")
                     note = "📤 Відповідь надіслано"

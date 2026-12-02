@@ -2956,6 +2956,7 @@ async def cm_ai(prompt):
 
 
 CM = Community(db, lambda: [owner_id()] if owner_id() else [], tz=TZ, ai=cm_ai, on_event=lambda t: hub.info("🏘 " + t))
+CM.mt_getter = lambda: getattr(PLUGINS.get("news"), "mt", None)  # 📜 службовий MTProto-акаунт читає історію нових чатів
 
 ITEMS = {
     "dl": ("💬 Розмови", "m:dl"),
