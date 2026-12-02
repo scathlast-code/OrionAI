@@ -54,6 +54,8 @@ class Roles:
 
     # ----- ролі
     def role(self, uid):
+        if isinstance(uid, str) and uid.strip().isdigit():  # ID з бази бувають рядками — співвласник має бути співвласником у будь-якому вигляді
+            uid = int(uid.strip())
         owners = list(self.owners())
         if owners and uid == owners[0]:
             return "owner"
