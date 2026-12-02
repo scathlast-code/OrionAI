@@ -298,6 +298,7 @@ def test_no_ai_toggle_is_routed_and_keeps_only_plan_marks(tmp_path):
     toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcnoai"]))  # кнопка «без ШІ» має бути прив'язана до дії
     assert p.store.get("cplan_noai") is True
     assert "День супу" not in text and "Пост про воду" in text
-    assert "Виконавці за днями" in text and "Л" in text
+    assert "Виконавці за днями" not in text  # виконавці — лише літерами на кнопках, без окремого списку
+    assert any(t.startswith("пт ") and t.endswith("Л") for r in rows for t, _d in r)  # 6-го — літера Лариси на кнопці
     toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcnoai"]))  # і вимикається назад
     assert p.store.get("cplan_noai") is False and "День супу" in text

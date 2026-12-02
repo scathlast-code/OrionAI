@@ -407,6 +407,23 @@ class ObservancesUI:
                 [("💬 Гасла до свят і сезонів", self.cb("slg"))]]
         week = []  # дати — по 3 в ряд (ширші за 7 вузьких), у кожній — день тижня
         summary = []
+        red = self.host.extra.get("plugin", lambda pid: None)("red")
+        gone = self.hidden_people()
+
+        def initials(x, its):  # ✍️ перші літери виконавців дня (план + призначення «🗞 Редакції»)
+            names = [i.get("author") for i in its]
+            try:
+                for pairs in (red.assigned(x.isoformat()) if red else {}).values():
+                    names += [w for w, _where in pairs]
+            except Exception:  # noqa: BLE001
+                pass
+            out = []
+            for n in names:
+                c = canon(n) if n else ""
+                if c and c not in gone and c[:1].upper() not in out:
+                    out.append(c[:1].upper())
+            return out[:3]
+
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             its = data.get(x.isoformat(), [])
@@ -417,7 +434,8 @@ class ObservancesUI:
             suf = (imp + mark)[:2]
             # у клітинці — лише число (7 кнопок у ряд на телефоні вміщають 2–3 знаки); кількість і позначки — у тексті над календарем
             num = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
-            label = f"{WD[x.weekday()]} {num}"  # день тижня — обов'язково, у кожній даті
+            ini = "".join(initials(x, its))  # виконавці — літерами на самій кнопці
+            label = f"{WD[x.weekday()]} {num}" + (f" {ini}" if ini else "")  # день тижня — обов'язково, у кожній даті
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
             if len(week) == 3:
                 rows.append(week)
@@ -430,27 +448,6 @@ class ObservancesUI:
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
                  "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
-        # ✍️ виконавці по днях — першими літерами імен (з плану і з призначень у «🗞 Редакції»)
-        red = self.host.extra.get("plugin", lambda pid: None)("red")
-        gone = self.hidden_people()
-        who_lines = []
-        for day in range(1, calendar.monthrange(y, m)[1] + 1):
-            x = dt.date(y, m, day)
-            names = [i.get("author") for i in data.get(x.isoformat(), [])]
-            try:
-                for pairs in (red.assigned(x.isoformat()) if red else {}).values():
-                    names += [w for w, _where in pairs]
-            except Exception:  # noqa: BLE001
-                pass
-            ini = []
-            for n in names:
-                c = canon(n) if n else ""
-                if c and c not in gone and c[:1].upper() not in ini:
-                    ini.append(c[:1].upper())
-            if ini:
-                who_lines.append(f"{day} {WD[x.weekday()]} — {' · '.join(ini)}")
-        if who_lines:
-            lines += ["<b>Виконавці за днями</b> (перша літера імені):"] + who_lines + [""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
