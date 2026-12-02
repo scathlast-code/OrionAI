@@ -4787,11 +4787,17 @@ def teams_all():
     return t if isinstance(t, list) and t else ["🌱 GreenPost"]
 
 
+def staff_key(x):
+    """Власник чи співвласник за ID або за ніком (якщо ID відомий боту)."""
+    uid = uid_of(str(x)) if not str(x).strip().isdigit() else int(str(x).strip())
+    return bool(uid) and RL().is_staff(uid)
+
+
 def teams_of(uid):
     """Команди людини: як записано в її правах; якщо ще не записано — 🌱 GreenPost для тих, хто прив'язаний до людей редакції.
     Власник і співвласники — поза командами."""
-    if isinstance(uid, int) and RL().is_staff(uid):
-        return []
+    if staff_key(uid):
+        return []  # власник і співвласники — поза командами, незалежно від того, як записано їхній ID
     try:
         d = json.loads(kv_get("roles") or "{}").get(str(uid)) or {}
     except ValueError:
@@ -4812,7 +4818,7 @@ def team_groups(members, pre=None):
     members = list(members) + [{"user_id": str(x["key"]).lower(), "name": "⏳ " + (id_label(x["key"]) or x["key"]), "username": "", "pre": True}
                                for x in (pre if pre is not None else preinvites_list()) if x.get("key")]
     for m in members:
-        if isinstance(m["user_id"], int) and RL().is_staff(m["user_id"]):
+        if staff_key(m["user_id"]):
             out[idx[STAFF_GROUP]][1].append(m)
             continue
         ts = teams_of(m["user_id"]) or [NO_TEAM]
