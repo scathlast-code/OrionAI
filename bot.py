@@ -3627,9 +3627,16 @@ def home_counts(chat_id):
         except Exception:  # noqa: BLE001
             red_n = 0
     open_tasks = len(tasks_open(chat_id=chat_id))
-    total = open_tasks + today_n + red_n
+    ed_n = 0  # завдання з «Редакції» (відкриті) — власникові їх теж рахуємо, інакше привітання каже «завдань немає»
+    ed = PLUGINS.get("editorial")
+    if ed and chat_id in ALLOWED_USERS:
+        try:
+            ed_n = int(ed.counts().get("task", 0))
+        except Exception:  # noqa: BLE001
+            ed_n = 0
+    total = open_tasks + today_n + red_n + ed_n
     word = "завдання" if total % 10 in (1, 2, 3, 4) and not 11 <= total % 100 <= 14 else "завдань"
-    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks, "total": total, "word": word}
+    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + ed_n, "total": total, "word": word}
 
 
 def home_greeting_html(g):
