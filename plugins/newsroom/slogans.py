@@ -14,6 +14,20 @@ STYLE = ("GreenPost — українське медіа про довкілля,
          "«Земля щедра до дбайливих людей», «Зберігайте спокій — читайте перевірене».")
 
 
+def slogans_from_text(text):
+    """Відповідь моделі → список гасел. Терпить markdown («**1.** гасло», «1) гасло», «1 – гасло»); без нумерації — рядки як є."""
+    clean = (text or "").replace("**", "").replace("__", "")
+    items = []
+    for line in clean.splitlines():
+        m = re.match(r"^\s*(?:[-•*]\s*)?\d{1,2}\s*[.)\-–:]\s*(.+?)\s*$", line)
+        if m:
+            items.append(m.group(1))
+    if not items:  # модель забула нумерацію — беремо непорожні рядки
+        items = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+    out = [re.sub(r"[«»\"*_#`]", "", x).strip(" .—-") for x in items]
+    return [x for x in dict.fromkeys(out) if 2 <= len(x) <= 120][:20]
+
+
 class SlogansUI:
     """Мікс до плагіна новинарні: екрани гасел (cb «slg»)."""
 
@@ -50,8 +64,7 @@ class SlogansUI:
                 text, _m = await asyncio.wait_for(ask(prompt, system="Ти — копірайтер екологічного медіа GreenPost.", label="💬 Гасла"), 90)
             except Exception:  # noqa: BLE001
                 text = ""
-        items = [re.sub(r"[«»\"*_#`]", "", m).strip(" .—-") for m in re.findall(r"(?m)^\s*\d+[.)]\s*(.+?)\s*$", text or "")]
-        items = [x for x in dict.fromkeys(items) if 2 <= len(x) <= 120][:20]
+        items = slogans_from_text(text)
         s.update(theme=theme, items=items)
         s["seen"] = s.get("seen", []) + items
         self.slg_save(chat, s)
