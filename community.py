@@ -154,6 +154,18 @@ class Community:
                 except Exception:  # noqa: BLE001
                     pass
 
+    def chats_summary(self):
+        """Відповідь на «в які чати ти доданий»: активні чати з бази (без ШІ)."""
+        rows = self.q("SELECT title, platform, kind, state FROM cm_chats ORDER BY created")
+        act = [r for r in rows if r["state"] == "active"]
+        if not act:
+            return "Поки що я не активний ні в одному чаті. Додайте мене в групу — після цього я її побачу й відповім тут."
+        lines = [f"💬 Зараз я в {len(act)} чат(ах):"] + [f"• {esc(r['title'] or '—')} ({r['platform']}, {r['kind']})" for r in act]
+        gone = len(rows) - len(act)
+        if gone:
+            lines.append(f"\nЩе {gone} чат(ів) у списку неактивні (бот вийшов або його прибрали).")
+        return "\n".join(lines)
+
     def q(self, sql, args=(), one=False):
         with closing(self.db()) as con:
             rows = [dict(r) for r in con.execute(sql, args).fetchall()]

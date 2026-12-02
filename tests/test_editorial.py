@@ -224,3 +224,9 @@ def test_report_month_for_end_and_start_of_month():
     assert S.period_key(None, dt.date(2026, 12, 2)) == "2026-11"   # початок грудня — теж листопад
     assert S.period_key(None, dt.date(2026, 12, 20)) == "2026-12"  # серединa-кінець грудня — грудень
     assert S.period_key((2026, 11), dt.date(2026, 12, 2)) == "2026-11"  # явний період у файлі важливіший
+
+
+def test_slogans_parse_markdown_numbering():
+    from plugins.newsroom.slogans import slogans_from_text as f
+    assert f("**1.** Земля — наш дім\n**2)** Чисте повітря\n3 – Зелене майбутнє") == ["Земля — наш дім", "Чисте повітря", "Зелене майбутнє"]
+    assert f("Без нумерації\nДругий рядок") == ["Без нумерації", "Другий рядок"]

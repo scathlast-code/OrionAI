@@ -13620,6 +13620,9 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             _rest0 = _TS0.URL_RE.sub("", msg.text).split()
             ask_input(chat_id, "utmurl")  # «посилання тег» — одразу з тегом, як у меню
             return await handle_awaited(update, ctx, _m0.group(0).rstrip(").,»") + (f" {_rest0[0]}" if len(_rest0) == 1 else ""))
+    if msg.text and chat_id > 0 and re.search(r"(?i)в як\w* чат\w*|у як\w* чат\w*|де ти (?:є|доданий|додан)|куди ти додан", msg.text):
+        await msg.reply_text(CM.chats_summary(), parse_mode=ParseMode.HTML)  # 💬 питання про чати — відповідаємо з бази
+        return
     if await PLUGINS.intercept(update, ctx):  # 🔌 режим прийому новинарні, посилання на стікери тощо
         return
     if not msg.text and not msg.photo:
