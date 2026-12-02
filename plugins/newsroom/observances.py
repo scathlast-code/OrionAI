@@ -491,7 +491,7 @@ class ObservancesUI:
         rows.append([(("✅ " if noai else "▫️ ") + "Без ШІ: лише з файлу плану", self.cb("obcnoai"))])
         t = self.store.get("cplan_t")
         lines += ["", f"<i>Таблиця: оновлено {dt.datetime.fromtimestamp(t, self.host.tz).strftime('%d.%m %H:%M') if t else '—'}, "
-                      "перевіряю щопівгодини. У загальному календарі ці теми — разом з усіма днями.</i>"]
+                      "перевіряю щопівгодини.</i>"]
         return html_cut("\n".join(lines), 4000), rows
 
     def cplan_months(self, chat, year):
