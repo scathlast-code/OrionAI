@@ -3662,8 +3662,6 @@ def scr_home(chat_id, open_group=None):
         for g in L.chain(chat_id, L.where(chat_id, "acc")[2:]) if L.where(chat_id, "acc").startswith("g:") else []:
             badges[g] = f" · 🔔 {pending}"
     rows = [[("📌 Де просідаємо — звіт", "m:pl:news:rp")]] if banner else []
-    if teams_of(chat_id) or RL().is_staff(chat_id):  # 🏢 простори своєї команди
-        rows.append([("🏢 Простори команди", "m:spc")])
     app = miniapp_url()
     if app:  # застосунок — одним натиском з головного меню
         rows.insert(0, [("🧩 Відкрити застосунок", "app:" + app)])
@@ -4281,6 +4279,11 @@ def scr_spaces(chat_id):
     rows = [[(f"🤝 {s['name'][:28]} · {len(SPACES.members(s['id']))}", f"m:sp:o:{s['id']}")] for s in mine]
     if not mine:
         text += "\n\nПросторів ще немає."
+    team = spaces_visible(chat_id) if (teams_of(chat_id) or RL().is_staff(chat_id)) else []
+    if team:  # простори команд — у тому самому розділі «Простори», без окремої кнопки
+        text += "\n\n🏢 <b>Простори команд</b>"
+        rows += [[(f"{x.get('emoji') or '🗂'} {x['name'][:28]} · {len(x.get('items', []))}", f"m:spc:o:{x['id']}")] for x in team]
+        rows += [[("➕ Простір команди", "m:spc:new")]]
     rows += [[("➕ Створити простір", "m:sp:new")], [HOME]]
     return text, rows
 
@@ -4855,7 +4858,7 @@ def space_get(chat_id, sid):
     return next((x for x in spaces_visible(chat_id) if str(x.get("id")) == str(sid)), None)
 
 
-def scr_spaces(chat_id):
+def scr_team_spaces(chat_id):
     staff = RL().is_staff(chat_id)
     mine = teams_of(chat_id)
     vis = spaces_visible(chat_id)
@@ -4894,7 +4897,7 @@ def scr_space(chat_id, sid):
             [("✏️ Опис", f"m:spc:desc:{sid}")]]
     if RL().is_staff(chat_id) or x.get("by") == chat_id:
         rows[-1].append(("🗑 Видалити простір", f"m:spc:del:{sid}"))
-    rows.append([("« Простори", "m:spc"), HOME])
+    rows.append([("« Простори", "m:sp"), HOME])
     return "\n".join(L_)[:4000], rows
 
 
@@ -9886,7 +9889,6 @@ HUBS = {
     "nr": ("📰 Новинарня", "Уся робота з новинами в одному місці: завдання, новини й чернетки, обговорення й рішення, "
                           "редакційні чати, люди, контент-план і звіт, а також UTM-мітки та збір текстів.", [
         ("🗞 Редакція", "m:pl:red", 6, "all"),
-        ("🏢 Простори команд", "m:spc", 0, "open"),
         ("🔗 UTM-мітки", "m:utm", 0, "open"),
         ("📥 Збір текстів", "m:col", 0, "open"),
     ]),
@@ -11959,7 +11961,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             if not mine:
                 screen = scr_spaces(chat_id)
             elif len(mine) > 1 and not sid:
-                screen = ("🏢 Для якої команди простір?", [[(t, f"m:spc:new:{teams_all().index(t)}")] for t in mine] + [[("« Простори", "m:spc")]])
+                screen = ("🏢 Для якої команди простір?", [[(t, f"m:spc:new:{teams_all().index(t)}")] for t in mine] + [[("« Простори", "m:sp")]])
             else:
                 team = teams_all()[int(sid)] if sid.isdigit() and int(sid) < len(teams_all()) else mine[0]
                 ask_input(chat_id, "spcnew", team)
