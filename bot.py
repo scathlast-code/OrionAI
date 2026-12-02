@@ -4793,11 +4793,19 @@ def staff_key(x):
     return bool(uid) and RL().is_staff(uid)
 
 
+def coowner_key(x):
+    """Співвласник (не власник) за ID або за ніком."""
+    uid = uid_of(str(x)) if not str(x).strip().isdigit() else int(str(x).strip())
+    return bool(uid) and RL().role(uid) == "coowner"
+
+
 def teams_of(uid):
     """Команди людини: як записано в її правах; якщо ще не записано — 🌱 GreenPost для тих, хто прив'язаний до людей редакції.
-    Власник і співвласники — поза командами."""
+    Співвласники — учасники всіх команд (права команди на них не діють: для них виняток у roles.perm). Власник — поза командами."""
+    if coowner_key(uid):
+        return list(teams_all())
     if staff_key(uid):
-        return []  # власник і співвласники — поза командами, незалежно від того, як записано їхній ID
+        return []  # власник — поза командами, незалежно від того, як записано його ID
     try:
         d = json.loads(kv_get("roles") or "{}").get(str(uid)) or {}
     except ValueError:
@@ -4820,6 +4828,9 @@ def team_groups(members, pre=None):
     for m in members:
         if staff_key(m["user_id"]):
             out[idx[STAFF_GROUP]][1].append(m)
+            if coowner_key(m["user_id"]):  # співвласник — ще й у кожній команді
+                for t in teams_all():
+                    out[idx[t]][1].append(m)
             continue
         ts = teams_of(m["user_id"]) or [NO_TEAM]
         for t in ts:
