@@ -3662,7 +3662,7 @@ def scr_home(chat_id, open_group=None):
             badges[g] = f" · 🔔 {pending}"
     rows = [[("📌 Де просідаємо — звіт", "m:pl:news:rp")]] if banner else []
     if teams_of(chat_id) or RL().is_staff(chat_id):  # 🏢 простори своєї команди
-        rows.append([("🏢 Простори", "m:spc")])
+        rows.append([("🏢 Простори команди", "m:spc")])
     app = miniapp_url()
     if app:  # застосунок — одним натиском з головного меню
         rows.insert(0, [("🧩 Відкрити застосунок", "app:" + app)])
@@ -4858,7 +4858,7 @@ def scr_spaces(chat_id):
     staff = RL().is_staff(chat_id)
     mine = teams_of(chat_id)
     vis = spaces_visible(chat_id)
-    L_ = ["🏢 <b>Простори</b>", "Кожна команда бачить лише свої простори: записи, посилання й домовленості для спільної роботи."
+    L_ = ["🏢 <b>Простори команди</b>", "Кожна команда бачить лише свої простори: записи, посилання й домовленості для спільної роботи."
           + (" Ви — власник чи співвласник, тож бачите простори всіх команд." if staff else ""), ""]
     rows = []
     teams = teams_all() if staff else mine
