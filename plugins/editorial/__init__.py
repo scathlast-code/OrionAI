@@ -630,7 +630,25 @@ class Plugin(GreetUI, Base):
             planned = con.execute("SELECT COUNT(*) FROM posts WHERE on_=1").fetchone()[0]
         lines += ["", f"📤 Що й коли писати в ці чати: {'заплановано ' + str(planned) if planned else 'нічого не заплановано'}."]
         rows.append([(f"📤 Що й коли писати · {planned}", self.cb("po"))])
+        rows.append([("➕ Із чатів, де є бот", self.cb("chadd"))])
         rows.append([("« Редакція", self.cb())])
+        return "\n".join(lines)[:4000], rows
+
+    def bot_chats_free(self):
+        """Чати, де бот уже є (за даними спільнот), які ще не в списку редакційних."""
+        get = self.host.extra.get("bot_chats", lambda: [])
+        with closing(self.db()) as con:
+            known = {r["id"] for r in con.execute("SELECT id FROM chats")}
+        return [c for c in get() if c.get("id") not in known]
+
+    def bot_chats_screen(self, chat):
+        free = self.bot_chats_free()
+        lines = ["➕ <b>Додати редакційний чат</b>", "", "Ось чати, де бот уже є учасником. Оберіть ті, з яких збирати новини, завдання й обговорення. "
+                 "У сам чат бот нічого не пише."]
+        rows = [[(f"{c.get('title') or c.get('id')}"[:40], self.cb("chaddo", c["id"]))] for c in free]
+        if not free:
+            lines.append("\nНових чатів немає: або всі вже в списку, або бот ще не доданий у жоден чат.")
+        rows.append([("« Чати", self.cb("ch"))])
         return "\n".join(lines)[:4000], rows
 
     def people_screen(self, chat):
@@ -1234,6 +1252,16 @@ class Plugin(GreetUI, Base):
             return None, self.item_screen(chat, x)
         if a == "ch":
             return None, self.chats_screen(chat)
+        if a == "chadd":
+            return None, self.bot_chats_screen(chat)
+        if a == "chaddo":
+            c = next((c for c in self.host.extra.get("bot_chats", lambda: [])() if str(c.get("id")) == str(x)), None)
+            if not c:
+                return "Чат не знайдено — можливо, бот із нього вийшов", self.bot_chats_screen(chat)
+            with closing(self.db()) as con, con:
+                con.execute("INSERT OR IGNORE INTO chats(id,title,username,on_,seen) VALUES(?,?,?,1,?)", (int(c["id"]), c.get("title") or "", "", time.time()))
+                con.execute("UPDATE chats SET on_=1, title=? WHERE id=?", (c.get("title") or "", int(c["id"])))
+            return "✅ Додано: збираю з цього чату", self.chats_screen(chat)
         if a in ("chon", "choff"):
             with closing(self.db()) as con, con:
                 con.execute("INSERT OR IGNORE INTO chats(id,title,username,on_,seen) VALUES(?,?,?,0,?)", (int(x), "", "", time.time()))

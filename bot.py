@@ -3395,6 +3395,19 @@ def _app_keep_bytes(data: bytes, name: str):
 import miniapp as _mini_keep  # noqa: E402
 _mini_keep.MEDIA_KEEPER = _app_keep_bytes
 
+def bot_chats_list():
+    """Чати, де бот є учасником (за спільнотами): [{id, title, kind}] — для вибору в «Редакційні чати»."""
+    out = []
+    for c in CM.chats():
+        if not c or c.get("platform") != "tg" or c.get("state") != "active":
+            continue
+        try:
+            out.append({"id": int(c["chat_id"]), "title": c.get("title") or str(c.get("chat_id")), "kind": c.get("kind") or ""})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 PLUGINS = orion_plugins.Registry(orion_plugins.Host(
     data_dir=Path(os.path.dirname(DB_PATH) or "."),
     token=TELEGRAM_TOKEN,
@@ -3408,7 +3421,7 @@ PLUGINS = orion_plugins.Registry(orion_plugins.Host(
     cancel_input=lambda chat: AWAIT.pop(chat, None),
     bot=lambda: _plugin_bot(),
     tz=TZ,
-    extra={"smm_context": lambda key: smm_context(key), "kb": lambda rows: kb(rows), "user_name": lambda c: sp_who(c), "grant_access": lambda raw: _grant_access(raw), "has_access": lambda uid: is_allowed_id(uid), "secret": MCP_SECRET, "sticker_select": _plugin_sticker_select,
+    extra={"bot_chats": lambda: bot_chats_list(), "smm_context": lambda key: smm_context(key), "kb": lambda rows: kb(rows), "user_name": lambda c: sp_who(c), "grant_access": lambda raw: _grant_access(raw), "has_access": lambda uid: is_allowed_id(uid), "secret": MCP_SECRET, "sticker_select": _plugin_sticker_select,
            "chat_answer": lambda chat, text: _plugin_chat_answer(chat, text),
            "real_bot": lambda: tg_app.bot if tg_app else None, "hubclient": hub,
            "touched_since": lambda chat, t: LAST_CB.get(chat, 0) > t,
