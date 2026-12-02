@@ -631,7 +631,19 @@ class Plugin(GreetUI, Base):
         lines += ["", f"📤 Що й коли писати в ці чати: {'заплановано ' + str(planned) if planned else 'нічого не заплановано'}."]
         rows.append([(f"📤 Що й коли писати · {planned}", self.cb("po"))])
         rows.append([("➕ Із чатів, де є бот", self.cb("chadd"))])
+        if rs:
+            rows.append([("🗑 Видалити групу", self.cb("chdel"))])
         rows.append([("« Редакція", self.cb())])
+        return "\n".join(lines)[:4000], rows
+
+    def chats_del_screen(self, chat):
+        with closing(self.db()) as con:
+            rs = [dict(r) for r in con.execute("SELECT * FROM chats ORDER BY on_ DESC, title")]
+        lines = ["🗑 <b>Видалити редакційну групу</b>", "",
+                 "Оберіть групу. Бот вийде з неї, перестане збирати новини, завдання й обговорення і зникне зі списку. "
+                 "Саму групу в Telegram це не чіпає."]
+        rows = [[("🗑 " + (r["title"] or str(r["id"]))[:34], self.cb("chdelq", r["id"]))] for r in rs]
+        rows.append([("« Чати", self.cb("ch"))])
         return "\n".join(lines)[:4000], rows
 
     def bot_chats_free(self):
@@ -1254,6 +1266,24 @@ class Plugin(GreetUI, Base):
             return None, self.chats_screen(chat)
         if a == "chadd":
             return None, self.bot_chats_screen(chat)
+        if a == "chdel":
+            return None, self.chats_del_screen(chat)
+        if a == "chdelq" and x:  # видалення зі списку — з підтвердженням
+            with closing(self.db()) as con:
+                r = con.execute("SELECT title FROM chats WHERE id=?", (int(x),)).fetchone()
+            if not r:
+                return "Такого чату вже немає в списку", self.chats_del_screen(chat)
+            return None, (f"🗑 <b>Видалити «{esc(r['title'] or str(x))}»?</b>\n\n"
+                          "Бот вийде з цієї групи й перестане її збирати. Уже зібране лишиться в базі.",
+                          [[("🗑 Так, видалити", self.cb("chdelo", x))], [("« Назад", self.cb("chdel"))]])
+        if a == "chdelo" and x:
+            with closing(self.db()) as con, con:
+                con.execute("DELETE FROM chats WHERE id=?", (int(x),))
+            try:  # бот виходить із групи — тоді вона більше не з'явиться в «Із чатів, де є бот»
+                asyncio.get_running_loop().create_task(self.host.bot().leave_chat(int(x)))
+            except Exception:  # noqa: BLE001
+                pass
+            return "🗑 Групу видалено: бот вийшов і більше її не збирає", self.chats_screen(chat)
         if a == "chaddo":
             c = next((c for c in self.host.extra.get("bot_chats", lambda: [])() if str(c.get("id")) == str(x)), None)
             if not c:
