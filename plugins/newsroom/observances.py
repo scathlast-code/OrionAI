@@ -405,7 +405,7 @@ class ObservancesUI:
                  (f"📆 {MONTHS[m - 1]} {y} ▾", self.cb("obcm", y)),
                  ("План: " + MONTHS[int(nxt[4:]) - 1].lower() + " ▶️", self.cb("obcp", nxt))],
                 [("💬 Гасла до свят і сезонів", self.cb("slg"))]]
-        week = []  # дати — по 4 в ряд: кнопка ширша, а не 7 вузьких; дні тижня — у тексті
+        week = []  # дати — по 3 в ряд (ширші за 7 вузьких), у кожній — день тижня
         summary = []
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
@@ -416,13 +416,14 @@ class ObservancesUI:
             imp = IMP_MARK if any(self.db_imp_title(i.get("title")) for i in its) else ""
             suf = (imp + mark)[:2]
             # у клітинці — лише число (7 кнопок у ряд на телефоні вміщають 2–3 знаки); кількість і позначки — у тексті над календарем
-            label = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
+            num = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
+            label = f"{WD[x.weekday()]} {num}"  # день тижня — обов'язково, у кожній даті
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
-            if len(week) == 4:
+            if len(week) == 3:
                 rows.append(week)
                 week = []
         if week:
-            rows.append(week + [(" ", "m:noop")] * (4 - len(week)))
+            rows.append(week + [(" ", "m:noop")] * (3 - len(week)))
         rows.append([("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps")), ("🗓 Календар", self.cb("obc", sel.strftime("%Y%m")))])
         rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
