@@ -327,7 +327,7 @@ class Store:
         cut = time.time() - days * 86400
         with closing(self.db()) as con, con:
             con.execute("DELETE FROM seen WHERE at<?", (cut,))
-            con.execute("UPDATE items SET photo='' WHERE status!='queued' AND photo!=''")
+            con.execute("UPDATE items SET photo='' WHERE status NOT IN ('queued','offered') AND photo!=''")
             # 🗄 знайдене моніторингом зберігається щонайменше рік; старше ~року без чернеток — прибирається
             con.execute("DELETE FROM items WHERE created<? AND id NOT IN (SELECT item_id FROM drafts WHERE item_id IS NOT NULL)",
                         (time.time() - 380 * 86400,))

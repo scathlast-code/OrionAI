@@ -173,7 +173,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         return await self.host.ask_ai(prompt, system=system, label=label or "📰 Новинарня", image=image)
 
     # ================================================================ прийом
-    def ingest(self, origin, text, source_name="", source_url="", photo="", requested_by=0, hint=""):
+    def ingest(self, origin, text, source_name="", source_url="", photo="", requested_by=0, hint="", auto_write=True):
         text = (text or "").strip()
         if not text and not photo and not source_url:
             return None, "empty", None
@@ -184,6 +184,9 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             self.desk.log_spam(why, origin, source_name, source_url, text)
             return None, "blocked", why
         iid, status, dup = self.store.add_item(origin, text or source_url, source_name, source_url, photo, requested_by, hint=hint)
+        if status == "queued" and not auto_write:  # з моніторингу: без вашого дозволу не пишу — лише запитую
+            self.store.set_item(iid, status="offered")
+            return iid, "offered", dup
         if status == "queued":
             self._enqueue(iid)
         return iid, status, dup
@@ -342,8 +345,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                     if first:
                         continue  # перше читання лише запам'ятовує наявне, щоб не залити чергу старими новинами
                     text = (e["title"] + "\n\n" + e["text"]).strip()
-                    iid, st, _ = self.ingest("rss", text, src["title"] or title, e["link"])
-                    fresh += 1 if st == "queued" else 0
+                    iid, st, _ = self.ingest("rss", text, src["title"] or title, e["link"], auto_write=False)
+                    fresh += 1 if st in ("queued", "offered") else 0  # RSS не пише сам: чекає на «Написати»
                 added += fresh
                 self.store.set_source(src["id"], last_poll=time.time(), last_error="", taken=src["taken"] + fresh,
                                       title=src["title"] or title[:120])
@@ -540,7 +543,12 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         name = e["label"] or title or e["title"] or display_ref(e["kind"], e["ref"])
         hint = e["region"] or e.get("list_region") or ""
         iid, st, _ = self.ingest("channel" if e.get("chat_type") != "group" else "group", body, f"{name} · {e.get('list_name', '')}".strip(" ·"),
-                                 url, photo, hint=hint)
+                                 url, photo, hint=hint, auto_write=False)
+        if st == "offered":  # рерайт лише за вашим дозволом: кнопка «Написати»
+            self.lists.update_entry(e["id"], taken=e["taken"] + 1)
+            await self._tell(self.store.item(iid), f"📥 Знайдено в «{esc(name)}» — матеріал #{iid}. "
+                             "Чернетку без вашого дозволу не пишу.", [[("✍️ Написати чернетку", self.cb("force", iid))]])
+            return True
         if st == "queued":
             self.lists.update_entry(e["id"], taken=e["taken"] + 1)
             return True
@@ -1211,15 +1219,17 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         with self.store.db() as con:
             rows_db = [dict(r) for r in con.execute(
                 "SELECT id, origin, source_name, status, error, created, attempts FROM items "
-                "WHERE status IN ('queued','processing','error','skipped') ORDER BY id DESC LIMIT 12")]
+                "WHERE status IN ('queued','processing','error','skipped','offered') ORDER BY id DESC LIMIT 12")]
         lines = ["⏳ <b>Черга й помилки</b>", ""]
         rows = []
-        icon = {"queued": "⏳", "processing": "⚙️", "error": "⚠️", "skipped": "⏭"}
+        icon = {"queued": "⏳", "processing": "⚙️", "error": "⚠️", "skipped": "⏭", "offered": "🆕"}
         for r in rows_db:
             lines.append(f"{icon.get(r['status'], '•')} #{r['id']} {esc(r['origin'])} {esc(short(r['source_name'], 24))} · {ago(r['created'])}"
                          + (f"\n   {esc(short(r['error'], 120))}" if r["error"] else ""))
             if r["status"] in ("error", "skipped"):
                 rows.append([(f"🔁 #{r['id']} ще раз", self.cb("retry", r["id"]))])
+            elif r["status"] == "offered":  # з моніторингу: чернетка — лише за вашим дозволом
+                rows.append([(f"✍️ #{r['id']} написати", self.cb("force", r["id"]))])
         if not rows_db:
             lines.append("Порожньо — усе оброблено.")
         rows.append([("🔄 Оновити", self.cb("q")), ("« Новинарня", self.cb())])

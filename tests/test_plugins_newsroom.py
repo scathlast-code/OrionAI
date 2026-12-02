@@ -194,3 +194,14 @@ def test_check_quotes_and_overlap():
     from plugins.newsroom.engine import overlap, norm, blocking
     assert overlap("один два три чотири п'ять шість", "один два три чотири п'ять шість") == 1.0
     assert blocking("✅ ок\n❌ Цитату не знайдено в першоджерелі: «x»") and not blocking("✅ ок")
+
+
+def test_monitoring_waits_for_owner_permission(tmp_path):
+    """Моніторинг не пише чернетку сам: матеріал чекає у статусі offered, поки власник натисне «Написати»."""
+    host, bot, calls = make_host(tmp_path, lambda p, n: json.dumps(NEWS))
+    p = News(host)
+    iid, st, _ = p.ingest("channel", "Новина з чужого каналу про відкриття нового скверу у Житомирі", "Канал", auto_write=False)
+    assert st == "offered"
+    assert p.store.item(iid)["status"] == "offered"
+    assert p.queue is None or p.queue.empty()  # у роботу не поставлено
+    assert calls == []  # ШІ не викликали

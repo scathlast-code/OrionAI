@@ -1071,7 +1071,7 @@ class Plugin(GreetUI, Base):
         """🔝 Таблиця найпопулярніших дописів (з Gemini) → історія звіту за місяцями."""
         from plugins.editorial import smmreport as S
         getattr(self, "_wait_top", {}).pop(chat, None)
-        default = key or self.report_current()[0] or dt.date.today().strftime("%Y-%m")
+        default = key or self.report_current()[0] or S.report_month(dt.date.today()).strftime("%Y-%m")
         got = S.parse_top(rows, default)
         if not got:
             self.ask(chat, "reptop", key)
