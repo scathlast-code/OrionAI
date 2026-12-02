@@ -427,6 +427,7 @@ async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
     if op == "menu":
         return menu(B, uid)
     getattr(B, "COPY_CARDS", {}).pop(uid, None)  # картки лише від цієї дії
+    getattr(B, "HUB_LAST", {}).pop(uid, None)  # розділи з попереднього екрана (напр. «Редакція») не лишаємо: інакше підміняли б текст «Сьогодні»
     scope_tok = None
     try:
         import uilayout
