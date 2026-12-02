@@ -960,7 +960,7 @@ class Plugin(GreetUI, Base):
             vers = list(old.get("versions") or [])
             if old.get("nets"):  # 🗄 попередні цифри місяця не губляться, навіть якщо в презентації їх стерли й записали нові
                 vers.append({"t": old.get("t"), "nets": old["nets"]})
-            h[key] = dict(old, title=rep["title"], nets=rep["nets"], t=d.get("t"), versions=vers[-24:])  # 🔝 топ-дописи місяця зберігаються
+            h[key] = dict(old, title=rep["title"], nets=rep["nets"], t=d.get("t"), versions=vers)  # 🔝 топ-дописи місяця зберігаються; кожна редакція звіту лишається назавжди (без обмеження кількості)
             changed = True
         if rep.get("older"):  # застаріла верхня частина звіту — це минулий місяць: доповнюємо його історію
             y, m = map(int, key.split("-"))

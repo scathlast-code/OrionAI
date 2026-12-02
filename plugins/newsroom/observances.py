@@ -463,7 +463,7 @@ class ObservancesUI:
             lines.append(f"<b>{'Сьогодні' if sel == today else f'{sel.day} {MONTHS_GEN[sel.month - 1]}'}, {WD[sel.weekday()]} · {len(items)}</b>")
             notes = Notes()
             try:
-                known = [r for r in self.obs_on(sel) if r.get("source") != "Контент-план" and str(r.get("url") or "").startswith("http")]
+                known = [] if self.store.get("cplan_noai") else [r for r in self.obs_on(sel) if r.get("source") != "Контент-план" and str(r.get("url") or "").startswith("http")]
             except Exception:  # noqa: BLE001
                 known = []
             order = sorted(enumerate(items, 1), key=lambda p: -self.db_imp_title(p[1].get("title")))  # ❗ важливе — першим
@@ -481,8 +481,8 @@ class ObservancesUI:
                 obs = [r for r in self.obs_on(sel, chat) if r.get("title")]
             except Exception:  # noqa: BLE001
                 obs = []
-            if self.store.get("cplan_noai"):  # «без ШІ»: лише те, що внесено в план (і свої записи), без знайденого в інтернеті
-                obs = [r for r in obs if r.get("source") == "Контент-план" or r.get("owner")]
+            if self.store.get("cplan_noai"):  # «без ШІ»: лише позначки з файлу контент-плану, нічого знайденого в інтернеті
+                obs = [r for r in obs if r.get("source") == "Контент-план"]
             if obs:
                 lines += ["", "<b>Теми дня й традиції</b>"] + [f"• {esc(r['title'])}" for r in obs[:12]]
             if day_mode:
