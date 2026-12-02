@@ -404,9 +404,8 @@ class ObservancesUI:
         rows = [[("◀️ План: " + MONTHS[int(prev[4:]) - 1].lower(), self.cb("obcp", prev)),  # місяці — нагорі, щоб не ховались під «Показати ще»
                  (f"📆 {MONTHS[m - 1]} {y} ▾", self.cb("obcm", y)),
                  ("План: " + MONTHS[int(nxt[4:]) - 1].lower() + " ▶️", self.cb("obcp", nxt))],
-                [("💬 Гасла до свят і сезонів", self.cb("slg"))],
-                [(w, "m:noop") for w in WD]]
-        week = [(" ", "m:noop")] * dt.date(y, m, 1).weekday()
+                [("💬 Гасла до свят і сезонів", self.cb("slg"))]]
+        week = []  # дати — по 4 в ряд: кнопка ширша, а не 7 вузьких; дні тижня — у тексті
         summary = []
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
@@ -419,23 +418,24 @@ class ObservancesUI:
             # у клітинці — лише число (7 кнопок у ряд на телефоні вміщають 2–3 знаки); кількість і позначки — у тексті над календарем
             label = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
-            if len(week) == 7:
+            if len(week) == 4:
                 rows.append(week)
                 week = []
         if week:
-            rows.append(week + [(" ", "m:noop")] * (7 - len(week)))
-        rows.append([("📄 Відкрити оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
-        rows.append([("🗓 Загальний календар", self.cb("obc", sel.strftime("%Y%m"))), ("« Теми дня", self.cb("obh", "m"))])
+            rows.append(week + [(" ", "m:noop")] * (4 - len(week)))
+        rows.append([("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps")), ("🗓 Календар", self.cb("obc", sel.strftime("%Y%m")))])
+        rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
                  "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
-            ed = [(f"✏️ {k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
-            rows[-2:-2] = [ed[i:i + 4] for i in range(0, len(ed), 4)] + [
-                [("➕ Тема дня", self.cb("obca", f"{sel:%Y%m%d}.topics")), ("➕ Сайт", self.cb("obca", f"{sel:%Y%m%d}.site"))],
-                [("➕ Блог", self.cb("obca", f"{sel:%Y%m%d}.blog")), ("➕ Соцмережі", self.cb("obca", f"{sel:%Y%m%d}.smm"))]]
+            ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
+            pad = lambda r: r + [(" ", "m:noop")] * (7 - len(r))  # олівці — по 7 в ряд, як дрібні клітинки
+            rows[-2:-2] = [pad(ed[i:i + 7]) for i in range(0, len(ed), 7)] + [
+                [("➕ Тема", self.cb("obca", f"{sel:%Y%m%d}.topics")), ("➕ Сайт", self.cb("obca", f"{sel:%Y%m%d}.site")),
+                 ("➕ Блог", self.cb("obca", f"{sel:%Y%m%d}.blog")), ("➕ Соцм.", self.cb("obca", f"{sel:%Y%m%d}.smm"))]]
         if day_mode:
             items = data.get(sel.isoformat(), [])
             lines.append(f"<b>{'Сьогодні' if sel == today else f'{sel.day} {MONTHS_GEN[sel.month - 1]}'}, {WD[sel.weekday()]} · {len(items)}</b>")
