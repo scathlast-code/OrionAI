@@ -352,3 +352,21 @@ def test_slogans_button_opens_screen(tmp_path):
     toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["slg"]))
     assert "Гасла" in text or "гасл" in text.lower()
     assert any("slg" in d for r in rows for _t, d in r)
+
+
+def test_same_holiday_names_and_trad_and_horoscope_dupes(tmp_path):
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 24)
+    p.obs_add("Святвечір", "day", "12-24", "12-24", 1, "ваш запис", "https://example.org/a")
+    p.obs_add("Святий Вечір", "day", "12-24", "12-24", 1, "ваш запис", "https://example.org/b")
+    titles = [r["title"] for r in p.obs_on(dt.date(2026, 12, 24)) if r["kind"] == "day"]
+    assert len([t for t in titles if "вечір" in t.lower() or "святвечір" in t.lower()]) == 1
+    u = "https://example.org/x"
+    p.store.set("dayx:2026-12-24", {"done": True, "trad_v": 2, "trad_day": "2026-12-24",
+                                    "trad": [{"text": "Всесвітній день тварин", "url": u, "host": "e"}, {"text": "Готують кутю з маком", "url": u, "host": "e"}],
+                                    "astrol_fc": [{"text": "Гороскоп на 24 грудня для всіх знаків", "url": u, "host": "a"},
+                                                  {"text": "Гороскоп на 24 грудня для всіх знаків зодіаку від астролога", "url": u + "2", "host": "b"}]})
+    p.cplan_bg = p.holidays_bg = p.extras_bg = p.verify_bg = lambda *a: None
+    t, _r = p.obs_home()
+    assert "Готують кутю" in t and "Всесвітній день тварин" not in t
+    assert t.count("Гороскоп на 24 грудня") == 1

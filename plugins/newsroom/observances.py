@@ -166,6 +166,10 @@ def _src_label(url, fallback=""):
 MONTHS_NOM = ["січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"]
 
 
+SAME_DAY = [(r"\bсвятий вечір\b", "святвечір"), (r"\bсвят вечір\b", "святвечір"), (r"\bновий рік\b", "новий рік"),
+            (r"\bріздво христове\b", "різдво"), (r"\bвеликдень\b", "великдень"), (r"\bпасха\b", "великдень")]
+
+
 class ObservancesUI:
     def _oinit(self):
         if getattr(self, "_obs_ready", False):
@@ -740,7 +744,10 @@ class ObservancesUI:
 
     @staticmethod
     def _tkey(t):
-        return re.sub(r"[^a-zа-яіїєґ0-9]+", " ", clean_title(t).lower()).strip()
+        k = re.sub(r"[^a-zа-яіїєґ0-9]+", " ", clean_title(t).lower()).strip()
+        for a, b in SAME_DAY:  # одне свято різними назвами — один ключ
+            k = re.sub(a, b, k)
+        return k
 
     def holidays_bg(self):
         """Звірка рухомих свят — у фоні (пошук займає час), не частіше ніж раз на 6 год."""
@@ -882,7 +889,15 @@ class ObservancesUI:
         for r in out:
             r["imp_"] = DB.importance(r)
             r["fav"] = r["id"] in fav
-        return sorted(out, key=lambda r: (order.get(r["kind"], 9), -r["imp_"], not r["fav"], r["title"]))
+        out = sorted(out, key=lambda r: (order.get(r["kind"], 9), -r["imp_"], not r["fav"], not r.get("owner"), r["title"]))
+        seen, uniq = set(), []  # «Святвечір» і «Святий Вечір» — одне свято: лишаємо перший (важливіший / свій) запис
+        for r in out:
+            k = (r["kind"], self._tkey(r["title"]))
+            if k in seen:
+                continue
+            seen.add(k)
+            uniq.append(r)
+        return uniq
 
     def obs(self, oid):
         self._oinit()
@@ -1117,6 +1132,16 @@ class ObservancesUI:
         for k_ in ("astro", "astrol", "astrol_fc"):  # склеєні пункти, старі роки й повтори — прибираємо до показу
             if x.get(k_):
                 x[k_] = DX.clean_items(x[k_], d)
+        if x.get("astrol_fc"):  # «Гороскоп на 30 листопада» з двох сайтів — один пункт
+            seen_fc, fc = set(), []
+            for it in x["astrol_fc"]:
+                k = " ".join(re.findall(r"[а-яіїєґa-z]{3,}", it.get("text", "").lower())[:4])
+                if k not in seen_fc:
+                    seen_fc.add(k)
+                    fc.append(it)
+            x["astrol_fc"] = fc
+        if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
+            x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)]
         if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2)):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
         if notes is not None and x.get("trad"):  # 🪔 традиції з джерел (якщо в списку дня їх ще немає)
