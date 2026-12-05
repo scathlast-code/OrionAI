@@ -119,9 +119,10 @@ SYSTEM_PROMPT = env(
 SYSTEM_PROMPT += (
     "\nУ цій розмові раніше могли відповідати інші моделі ШІ (бот перемикається між ними). "
     "Вважай усі попередні відповіді асистента своїми й продовжуй з того самого місця, нічого не повторюючи без потреби."
-    "\nМова: відповідай тією мовою, якою користувач почав цю розмову (за його першими повідомленнями), і тримайся її далі, "
-    "навіть якщо в розмові трапляються цитати, репости чи матеріали іншими мовами — їх розумій і враховуй, але відповідай мовою розмови. "
-    "Перемикайся на іншу мову лише тоді, коли користувач сам почне писати нею чи попросить."
+    "\nМова: спілкуйся українською. Тримайся її, навіть якщо в розмові трапляються цитати, репости, розшифровки голосових чи відео, "
+    "тексти пісень чи матеріали іншими мовами (зокрема російською чи англійською): їх розумій, цитуй мовою оригіналу, коли це цитата, "
+    "але все своє — пояснення, коментарі, питання — пиши українською. Розшифровка голосового іншою мовою (пісня, чужа мова у відео) — "
+    "це матеріал, а не мова розмови. Перемикайся на іншу мову лише тоді, коли людина сама пише тобі нею текстом або прямо попросить."
     " Не вставляй окремих слів іншими мовами (англійською, китайською тощо) посеред тексту, якщо в мові відповіді є відповідник; "
     "іншомовними лишай лише назви, бренди, терміни без усталеного перекладу й цитати."
     "\nЗображення: знімок екрана (видно рядок стану телефона, інтерфейс застосунку, кнопки, чат) — це скріншот, який зробила людина; "
@@ -2417,6 +2418,13 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
                 async def _ask_fix(prompt, _p=PROVIDERS[pid]):
                     return (await ask_provider({**_p, "_alt": True}, [{"role": "user", "content": prompt}]))[0]
                 text = await langguard.fix(text, _ask_fix, user_content if isinstance(user_content, str) else "")
+            uc = user_content if isinstance(user_content, str) else ""
+            if langguard.russian(text) and not langguard.wants_other_lang(uc):  # 🇺🇦 відповідь з'їхала на російську — перепишемо
+                progress_stage("🔤 Повертаю відповідь українською…", 3, 3)
+
+                async def _ask_uk(prompt, _p=PROVIDERS[pid]):
+                    return (await ask_provider({**_p, "_alt": True}, [{"role": "user", "content": prompt}]))[0]
+                text = await langguard.to_ukrainian(text, _ask_uk)
         except Exception:  # noqa: BLE001
             log.info("мовна перевірка: пропущено", exc_info=True)
         return text, pid, attempts, warnings + low_limit_warnings(pid)
@@ -9981,6 +9989,14 @@ async def test_custom(d):
 # ---------------------------------------------------------------- 🎙 голос
 
 VOICE_TEXTS = {}  # id розшифровки -> текст
+VOICE_NOTE = "(Це розшифровка мого голосового — там може бути пісня чи чужа мова. Відповідай мені українською.)"
+
+
+def langguard_ru(text):
+    import langguard
+    return langguard.russian(text)
+
+
 VID_PENDING = {}  # токен -> відео людини, яке чекає команди (🗣 розшифрувати голос / 🎵 музика) — автоматично не обробляємо
 
 
@@ -10132,7 +10148,8 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         body, rows = transcript_view(vid)
         await msg.reply_text(body, parse_mode=ParseMode.HTML, reply_markup=kb(rows[:1]))
     c = get_choice(chat_id)
-    reply = await answer(update, ctx, text, "🎙 " + text, None if c == "auto" else c)
+    ask_text = text if langguard_ru(text) is False else f"{VOICE_NOTE}\n{text}"  # чужа мова в голосовому — матеріал, відповідь українською
+    reply = await answer(update, ctx, ask_text, "🎙 " + text, None if c == "auto" else c)
     if reply and p.get("voice_reply", True):
         await speak(ctx.bot, chat_id, reply)
 

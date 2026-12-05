@@ -25,6 +25,47 @@ def foreign(text, source=""):
     return [b for b in dict.fromkeys(bits) if b not in src]
 
 
+RU_WORDS = set("и что это или как мы вы он она они его ее её из к о об нет для чем еще ещё только тоже здесь сейчас можно нужно будет "
+               "есть был была было когда где кто почему давай продолжим вернемся вернёмся обсудим что-то еще какой какая какие".split())
+UK_WORDS = set("і й що це або як ми ви він вона вони його її з із до про ні ще тільки теж тут зараз можна треба буде є був була було "
+               "коли де хто чому давай продовжимо повернемося обговоримо щось який яка які".split())
+RU_ONLY = re.compile(r"[ыэъё]", re.I)
+UK_ONLY = re.compile(r"[іїєґ]", re.I)
+QUOTE = re.compile(r"«[^»]*»|\"[^\"]*\"|^\s*(?:🎵|🎶|>).*$", re.M)
+
+
+def russian(text):
+    """Чи це власний текст російською (цитати в лапках і рядки з 🎵 не рахуємо). None — тексту замало, щоб судити."""
+    t = QUOTE.sub(" ", URLS.sub(" ", text or ""))
+    words = re.findall(r"[а-яёіїєґ']+", t.lower())
+    ru = len(RU_ONLY.findall(t)) + sum(w in RU_WORDS for w in words)
+    uk = len(UK_ONLY.findall(t)) + sum(w in UK_WORDS for w in words)
+    if ru + uk < 3:
+        return None
+    return ru >= 3 and ru > 2 * uk
+
+
+def wants_other_lang(user_text):
+    """Людина сама пише текстом не розшифровкою, а іншою мовою, або прямо просить іншу мову."""
+    u = user_text or ""
+    if re.search(r"(?i)російськ|по-русски|на русском|русск|англійськ|english|переклад|translat", u):
+        return True
+    return "розшифровка мого голосового" not in u.lower() and russian(u) is True
+
+
+UK_PROMPT = ("Ось відповідь асистента, яка помилково написана російською. Перепиши українською все, що каже сам асистент "
+             "(пояснення, коментарі, питання). Цитати — тексти пісень, віршів, чужі слова в лапках чи в рядках з 🎵 — лиши мовою оригіналу. "
+             "Оформлення, емодзі й посилання збережи. Відповідай лише переписаним текстом.\n\n{text}")
+
+
+async def to_ukrainian(text, ask):
+    try:
+        out = (await ask(UK_PROMPT.format(text=text)) or "").strip()
+    except Exception:  # noqa: BLE001
+        out = ""
+    return out if out and len(out) > 0.5 * len(text) and russian(out) is not True else text
+
+
 def strip_alien(text):
     return ALIEN.sub("", text or "")
 
