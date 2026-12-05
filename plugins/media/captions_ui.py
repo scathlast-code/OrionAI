@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import re
 import tempfile
 from pathlib import Path
 
@@ -23,6 +24,24 @@ GRID = {"tl": (0.08, 0.12, "l"), "tc": (0.5, 0.12, "c"), "tr": (0.92, 0.12, "r")
         "ml": (0.08, 0.5, "l"), "mc": (0.5, 0.5, "c"), "mr": (0.92, 0.5, "r"),
         "bl": (0.08, 0.85, "l"), "bc": (0.5, 0.85, "c"), "br": (0.92, 0.85, "r")}
 ARROWS = {"tl": "↖", "tc": "⬆", "tr": "↗", "ml": "⬅", "mc": "⏺", "mr": "➡", "bl": "↙", "bc": "⬇", "br": "↘"}
+
+
+def parse_windows(text):
+    """«0:03–0:10, 20-31, 1:05.5-1:10» → [(3.0, 10.0), (20.0, 31.0), (65.5, 70.0)]."""
+    def sec(x):
+        x = x.strip().replace(",", ".")
+        if ":" in x:
+            m, _c, s_ = x.rpartition(":")
+            return int(m or 0) * 60 + float(s_)
+        return float(x)
+    out = []
+    for part in re.split(r"[;,]\s*(?=\d)|\s+і\s+|\s+та\s+", text):
+        m = re.fullmatch(r"\s*(\d+(?::\d+(?:[.,]\d+)?)?|\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?::\d+(?:[.,]\d+)?)?|\d+(?:[.,]\d+)?)\s*(?:с|сек)?\s*", part)
+        if m:
+            a, b = sec(m.group(1)), sec(m.group(2))
+            if b > a:
+                out.append((a, b))
+    return out
 
 
 class CaptionUI(T.TextRemover):
@@ -255,6 +274,11 @@ class CaptionUI(T.TextRemover):
         rows = []
         if "found" in e:  # знайдене в кадрі — головні дії першими
             rows.append(([("✏️ Переписати", cb("txt"))] if e["t"] == "text" else []) + [("🗑 Прибрати з кадру", cb("del"))])
+            g = ((self.cap_draft(chat) or {}).get("found") or [{}] * (e["found"] + 1))[e["found"]] if e["found"] >= 0 else {}
+            wins = g.get("wins")
+            desc.append("⏱ Прибирати: " + (", ".join(f"{self.mmss(a)}–{self.mmss(b)}" for a, b in wins) if wins else "увесь час, поки видно")
+                        + (f" · новий показувати {self.mmss(e['en'][0])}–{self.mmss(min(e['en'][1], 5999))}" if e.get("en") else ""))
+            rows.append([("⏱ Коли прибирати", cb("rmw")), ("⏩ Коли показати новий", cb("enw"))])
             rows.append([("♻️ Як було", self.cb("cpr", e["found"])), ("👁 Перегляд", self.cb("tpv", tid))])
         if not e.get("fit"):
             rows += [[(ARROWS[r + c], cb("at", r + c)) for c in ("l", "c", "r")] for r in ("t", "m", "b")]
@@ -485,6 +509,13 @@ class CaptionUI(T.TextRemover):
             step = self.pref(chat, "cap_step", 0.02)
             if op == "open":
                 return None, self.ee_screen(chat, x, i)
+            if op in ("rmw", "enw") and "found" in e:  # ⏱ коли саме прибирати старий / ⏩ коли показувати новий
+                self.ask(chat, "cpw" if op == "rmw" else "cpe", f"{x}:{i}")
+                ex = ("Напр. <code>0:03–0:10</code> або кілька: <code>0:00–0:05, 0:20–0:31</code>. «весь» — увесь час, поки видно; "
+                      "«ніколи» — не прибирати.") if op == "rmw" else (
+                      "Напр. <code>0:05–0:12</code> — показувати в ці секунди, або зсув: <code>+2</code> / <code>-1.5</code> секунди.")
+                return None, (("⏱ <b>Коли прибирати старий напис?</b>\n" if op == "rmw" else "⏩ <b>Коли показувати новий?</b>\n") + ex,
+                              [[("✖️ Скасувати", self.cb("ee", x, i, "open"))]])
             if "found" in e and op not in ("step", "txt"):
                 e["dirty"] = True  # знайдений елемент змінено — старий приберемо, новий намалюємо
             if op == "at" and v in GRID:
@@ -716,7 +747,50 @@ class CaptionUI(T.TextRemover):
         return out
 
     def removal_groups(self, chat):
-        return [g for _i, g, st in self.found_state(chat) if st != "keep"]
+        """Що прибирати з кадру: кожен змінений/видалений напис — у його секунди або лише у вказані людиною (⏱)."""
+        out = []
+        for _i, g, st in self.found_state(chat):
+            if st == "keep":
+                continue
+            wins = g.get("wins")
+            if wins == []:  # «ніколи» — не прибирати (напр. лише пересунути новий у часі поверх)
+                continue
+            out += [{**g, "a": a, "b": b} for a, b in wins] if wins else [g]
+        return out
+
+    def time_windows_text(self, chat, kind, ref, text):
+        """⏱/⏩ відповідь людини: проміжки «0:03–0:10, 0:20–0:31», «весь», «ніколи» або зсув «+2» → у знайдений елемент."""
+        d = self.cap_draft(chat) or {}
+        tid, _c, i = str(ref).partition(":")
+        t = self.tpl_get(chat, tid)
+        els = (t or {}).get("els") or []
+        if not i.isdigit() or int(i) >= len(els) or "found" not in els[int(i)]:
+            return "Елемент уже змінився — відкрийте його ще раз", self.cap_screen(chat)
+        e = els[int(i)]
+        g = (d.get("found") or [])[e["found"]]
+        raw = text.strip().lower()
+        if kind == "cpe" and re.fullmatch(r"[+-]\s*\d+(?:[.,]\d+)?", raw):
+            sh = float(raw.replace(" ", "").replace(",", "."))
+            a, b = e.get("en") or [g.get("a", 0.0), g.get("b", 99999.0)]
+            e["en"], e["dirty"] = [max(0.0, a + sh), max(0.5, b + sh)], True
+            return f"⏩ Зсунуто на {sh:+g} с", self.ee_screen(chat, tid, int(i))
+        if raw in ("весь", "все", "увесь", "всі"):
+            wins = None
+        elif kind == "cpw" and raw in ("ніколи", "ні", "не прибирати", "нічого"):
+            wins = []
+        else:
+            wins = parse_windows(raw)
+            if not wins:
+                return "Не зрозумів час — приклад: 0:03–0:10, 0:20–0:31", None
+        if kind == "cpw":
+            g["wins"] = wins
+            e["dirty"] = True
+        else:
+            e["en"] = list(wins[0]) if wins else None
+            e["dirty"] = True
+            if not e["en"]:
+                e.pop("en", None)
+        return "⏱ Збережено", self.ee_screen(chat, tid, int(i))
 
     async def _cap_prepare(self, chat, d, work, status, title, first_only=False, tps=()):
         """Файли для накладання -> [(шлях, вид, cfg)].

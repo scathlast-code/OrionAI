@@ -70,7 +70,7 @@ class AvatarUI:
                 [("✍️ Текст і лого на аватарку", self.cb("av", "ed")), (("✅" if s["ring"] else "⬜") + " Кільце бренду", self.cb("av", "ring"))],
                 [("👁 Показати аватарку", self.cb("av", "show")), ("📦 Аватарки для всіх мереж", self.cb("av", "zip"))],
                 [("🎨 Аватарку в Canva", self.cb("av", "canva"))],
-                [("🖼 Обкладинки", self.cb("cov")), ("« Медіа", self.cb())]]
+                [("🖼 Обкладинки", self.cb("cov")), ("« Створити", "m:hub:cr")]]
         return t, rows
 
     async def av_send(self, chat, caption="👤 Аватарка"):

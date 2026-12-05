@@ -202,7 +202,7 @@ class MakerUI:
                 [(("● " if s["sec"] == n else "") + f"{n} с", self.cb("mkv", "s", n)) for n in (2, 3, 5, 8)]]
         if len(s["photos"]) >= 2:
             rows.append([("🎬 Зібрати відео", self.cb("mkv", "go"))])
-        rows.append([("🧹 Почати заново", self.cb("mkv", "clr")), ("« Монтаж", self.cb("mt"))])
+        rows.append([("🧹 Почати заново", self.cb("mkv", "clr")), ("« Слайдшоу", "m:gen:video")])
         return t, rows
 
     async def mkv_file(self, msg):
@@ -310,7 +310,7 @@ class MakerUI:
                 [("✏️ Гасло", self.cb("cov", "e")), ("👁 Показати", self.cb("cov", "v"))],
                 [("🎨 Згенерувати фон", self.cb("cov", "gen")), ("✍️ Редагувати: текст і лого", self.cb("cov", "ed"))],
                 [("📦 Файли для всіх мереж", self.cb("cov", "all")), ("🎨 Перенести в Canva", self.cb("cov", "canva"))],
-                [("👤 Аватарки", self.cb("av")), ("« Медіа", self.cb())]]
+                [("« Створити", "m:hub:cr")]]
         return t, rows
 
     async def cov_file(self, msg):
@@ -437,9 +437,9 @@ class MontageUI:
     def mt_screen(self, chat, note=""):
         s = self.mt_state(chat)
         self.armed[chat] = "mt"
-        top = [[("🎬 Відео з фото й музики", self.cb("mkv"))]]  # «Монтаж» і «Відео з фото» — в одному розділі
+        top = []  # монтаж — для самих відео; слайдшоу з фото — у «🎞 Слайдшоу»
         kinds = {"video": "🎞", "audio": "🎵", "photo": "🖼", "subs": "💬"}
-        lines = ["✂️ <b>Монтаж і відео з фото</b>", "Надішліть сюди відео, аудіо (свій звук чи музику), фото або свої субтитри .srt (до 20 МБ кожне) — "
+        lines = ["✂️ <b>Монтаж</b>", "Надішліть сюди відео, аудіо (свій звук чи музику), фото або свої субтитри .srt (до 20 МБ кожне) — "
                  "вони стануть у список по черзі.", ""]
         lines += [f"{i}. {kinds[f['kind']]} {esc(f['name'])}" + (f" · {int(f['dur']) // 60}:{int(f['dur']) % 60:02d}" if f.get("dur") else "")
                   for i, f in enumerate(s["files"], 1)] or ["Поки порожньо."]
@@ -468,6 +468,20 @@ class MontageUI:
             rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
         rows.append([("🧹 Очистити список", self.cb("mt", "clr")), ("« Медіа", self.cb())])
         return "\n".join(lines)[:4000], top + rows
+
+    async def mt_add_job(self, chat, job):
+        """✂️ Відео, скачане ботом, — у список монтажу (беремо з джерела ще раз, як студія)."""
+        s = self.mt_state(chat)
+        if len(s["files"]) >= 20:
+            return await self.host.notify(chat, *self.mt_screen(chat, "У списку вже 20 файлів — очистіть або зробіть щось із наявними."))
+        tmp = Path(tempfile.mkdtemp(prefix="mt_"))
+        try:
+            path, item = await self._studio_src(job, tmp)
+        except Exception as exc:  # noqa: BLE001
+            return await self.host.notify(chat, *self.mt_screen(chat, f"⚠️ Не вдалося взяти відео: {esc(str(exc)[:150])}"))
+        dur = (await _probe(path))[0]
+        s["files"].append({"kind": "video", "path": str(path), "name": (getattr(item, "title", "") or "відео")[:40], "dur": dur})
+        await self.host.notify(chat, *self.mt_screen(chat, "✂️ Скачане відео додано в монтаж."))
 
     async def mt_file(self, msg):
         s = self.mt_state(msg.chat_id)

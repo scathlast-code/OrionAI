@@ -10214,7 +10214,7 @@ HUBS = {
     ]),
     "cr": ("🎬 Медійка", "Створення картинок, слайдшоу, музики й дизайну, наліпки й завантаження — і все, що вже створено.", [
         ("🎨 Створити", "m:cr", 3, "all"),
-        ("✂️ Монтаж і відео з фото", "m:pl:med:mt", 0, "open"),
+        ("✂️ Монтаж", "m:pl:med:mt", 0, "open"),
         ("👤 Аватарки", "m:pl:med:av", 0, "open"),
         ("🖼 Обкладинки", "m:pl:med:cov", 0, "open"),
         ("🏷 Наліпки", "m:pl:stk", 2, "open"),
@@ -11455,7 +11455,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         screen = scr_create(chat_id)
     elif a == "gen":
         ask_input(chat_id, "gen", arg)
-        screen = (GEN_PROMPTS[arg], [CANCEL_ROW])
+        own = [[("📤 Зі своїх фото й музики", "m:pl:med:mkv")]] if arg == "video" else []  # 🎞 слайдшоу: з опису (ШІ) або з ваших фото
+        screen = (GEN_PROMPTS[arg] + ("\n\nАбо зробіть слайдшоу зі своїх фото (і музики) — кнопка нижче." if own else ""), own + [CANCEL_ROW])
     elif a == "again":
         prompt = LAST_PROMPT.get((chat_id, arg))
         if prompt and q:
