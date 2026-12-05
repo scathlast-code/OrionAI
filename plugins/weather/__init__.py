@@ -428,6 +428,12 @@ class WeatherPlugin(Plugin):
             lines.append("🌂 Без істотних опадів")
         if windy:
             lines.append("💨 Сильний вітер (12+ м/с): " + most(windy))
+        try:  # ⚠️ попередження саме на цей день — у блоці цього дня (УкрГМЦ, ДСНС, якість повітря)
+            iso_ = ((data[0].get("daily") or {}).get("time") or [""] * (i + 1))[i] if data else ""
+            if iso_ and getattr(self, "_ws", None):
+                lines += W.day_lines(self._ws, dt.date.fromisoformat(iso_), esc)
+        except Exception:  # noqa: BLE001
+            log.info("попередження в дні", exc_info=True)
         if notes is not None and flush:  # 📎 джерело — зноскою під цим зведенням (по регіонах)
             lines.append(notes.flush())
         return "\n".join(x for x in lines if x)
@@ -501,6 +507,8 @@ class WeatherPlugin(Plugin):
 
     async def forecast_text(self, chat=None, today_only=False, notes=None, week=False):
         """3 дні докладно; 5 і 7 днів — згорнуто (розгортаються торканням)."""
+        if not getattr(self, "_ws", None):
+            await self.warn_block()
         data = await self.fetch([(la, lo) for _n, la, lo, _r in UA_POINTS])
         n = len((data[0].get("daily") or {}).get("time") or [])
         text = await self.ua_text(1 if today_only else 3, notes=notes)
@@ -590,10 +598,10 @@ class WeatherPlugin(Plugin):
             ws = await W.fetch(points=pts)
         except Exception:  # noqa: BLE001
             log.info("попередження про погоду", exc_info=True)
-            return "", ""
-        if not ws:
-            return "", ""
-        return W.short_line(ws), "<b>⚠️ Попередження на добу</b>\n" + "\n".join(W.detail_lines(ws))
+            ws = []
+        self._ws = ws  # ua_day додає попередження в блок кожного дня
+        # окремого блоку «Попередження» більше немає — вони в прогнозі відповідного дня
+        return (W.short_line(ws) if ws else ""), ""
 
     async def home(self, chat):
         notes = Notes()
@@ -708,6 +716,7 @@ class WeatherPlugin(Plugin):
             return None, await self.home(chat)
         if a == "d3":
             notes = Notes()
+            await self.warn_block()  # ⚠️ попередження й у днях 4–7
             try:
                 text = await self.ua_text(7, start=3, notes=notes)
             except Exception as exc:  # noqa: BLE001

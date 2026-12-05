@@ -19,8 +19,9 @@ def test_meteoalarm_window_and_icons():
         _alert("a4", "2; yellow; Moderate", "4; fog", "Туман", "", ["X"], iso(now - 7200), iso(now - 3600)),  # уже минуло
     ]}
     ws = W.parse_meteoalarm(data, now)
-    assert [w["event"] for w in ws] == ["Ожеледь", "Сильний вітер"]
-    line = W.short_line(ws)
+    assert [w["event"] for w in ws] == ["Ожеледь", "Сильний вітер", "Гроза"]  # усе чинне; у короткому рядку — лише доба
+    line = W.short_line(ws, now)
+    assert "⛈️" not in line
     assert line.startswith("1 🔶 🧊") and "1 ⚠️ 🌬️ 15–20 м/с" in line
     det = "\n".join(W.detail_lines(ws))
     assert "Київській області" in det and "УкрГМЦ" in det
@@ -43,12 +44,16 @@ def test_official_split_and_rss():
              {"src": "ДСНС", "key": "dsns", "text": "Сильний вітер (І рівень небезпечності, жовтий)", "at": now, "url": "u3"},
              {"src": "Мінекономіки", "key": "mineco", "text": "Завтра графіки відключень у 5 областях", "at": now, "url": "u4"}]
     warn, off = OF.split(posts)
-    assert [p["src"] for p in warn] == ["Міненерго"]  # без повтору й без погодних ДСНС
-    assert {p["src"] for p in off} == {"МОЗ", "ДСНС"}
+    assert [p["src"] for p in warn] == ["Міненерго"]  # без повтору; погодні ДСНС — лише в погоді
+    assert {p["src"] for p in off} == {"МОЗ"}
+    w2, o2 = OF.split([{"src": "ДСНС", "key": "dsns", "text": "У Каневі ліквідували пожежу", "at": now, "url": "x"},
+                       {"src": "Міненерго", "key": "minenergo", "text": "Бронювання працівників енергетики: нові правила" + " текст" * 60
+                        + " графіки відключень", "at": now, "url": "y"}])
+    assert [p["src"] for p in w2] == ["ДСНС"] and [p["src"] for p in o2] == ["Міненерго"]
     rss = ("<rss><channel><item><title>Новий аукціон надр</title><link>https://geo.gov.ua/x</link>"
            f"<pubDate>{time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime(now - 600))}</pubDate></item></channel></rss>")
     assert OF.parse_rss(rss, now)[0]["url"] == "https://geo.gov.ua/x"
-    assert "джерело" in OF.lines(warn)[0]
+    assert "Міненерго" in OF.lines(warn)[0]
 
 
 def test_kmu_parse():
@@ -72,3 +77,27 @@ def test_kmu_home_format():
             '<a href="/news/old-one">Давня новина, яка вже не потрапляє в останню добу</a><span>09:00 02 грудня</span>')
     got = OF.parse_kmu(page, now)
     assert [g["url"].rsplit("/", 1)[1] for g in got] == ["zakhyst-i-vidnovlennia", "viiskovi-otrymuvatymut"]
+
+
+def test_day_lines_only_that_day():
+    import datetime as dt
+    kyiv = dt.timezone(dt.timedelta(hours=2))
+    ts = lambda d, h: dt.datetime(2026, 12, d, h, tzinfo=kyiv).timestamp()  # noqa: E731
+    ws = [{"src": "УкрГМЦ", "level": 1, "type": "1", "event": "Попередження про сильний вітер", "areas": ["Одеса"], "onset": ts(6, 8),
+           "expires": ts(6, 20), "desc": "", "icons": ["🌬️"], "wind": "15–20 м/с"}]
+    assert W.day_lines(ws, dt.date(2026, 12, 5)) == []
+    ln = W.day_lines(ws, dt.date(2026, 12, 6))[0]
+    assert "Сильний вітер" in ln and "08:00–20:00" in ln and "Одеса" in ln
+    assert W.short_line(ws, now=ts(5, 6)) == ""  # за межами доби
+    assert W.short_line(ws, now=ts(5, 20)).startswith("1 ⚠️")
+
+
+def test_official_line_format():
+    from plugins.weather import official as OF
+    ln = OF.lines([{"src": "ДСНС", "key": "dsns", "text": "#Черкащина : у Каневі ліквідували пожежу", "at": 0, "url": "https://t.me/dsns_telegram/1"}])[0]
+    assert "#" not in ln and "Черкащина: у Каневі" in ln and "✈️ ДСНС" in ln and "джерело" not in ln
+
+
+def test_count_lines():
+    from plugins.newsroom.observances import ObservancesUI as O
+    assert O._count_lines(["<b>Прогноз</b>", "📅 10.12 · раз", "📅 11.12 · два", "… ще 1 · відкрити Астрологію"]) == 3

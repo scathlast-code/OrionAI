@@ -13359,6 +13359,18 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         except ValueError:
             d_ = datetime.now(TZ).date()
         label, cbd = news_.jump_target(m_obb.group(1), d_)
+        # ↗️ «відкрити X» одразу відкриває розділ (раніше лише блимала кнопка, яку часто не було видно)
+        parts_ = cbd.removeprefix("m:pl:").split(":") if cbd.startswith("m:pl:") else []
+        plug_ = PLUGINS.get(parts_[0]) if parts_ else None
+        if plug_ and hasattr(plug_, "route"):
+            try:
+                toast_, screen_ = await plug_.route(update, ctx, update.effective_chat.id, parts_[1:] or [""])
+                if screen_:
+                    return await show(update, screen_[0], screen_[1], edit=False)
+                if toast_:
+                    return await update.effective_chat.send_message(toast_)
+            except Exception:  # noqa: BLE001
+                log.info("відкрити розділ із зведення", exc_info=True)
         if not await blink_button(ctx.bot, update.effective_chat.id, label, cbd):  # немає екрана — окремим повідомленням
             await news_.jump(update.effective_chat.id, m_obb.group(1), m_obb.group(2))
         return

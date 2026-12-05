@@ -64,13 +64,26 @@ class OursWroteUI:
                 if (n >= 3 and frac >= 0.25) or hn >= 3:
                     scored.append((frac + 0.1 * hn, r["id"]))
             scored.sort(reverse=True)
-            ids = [i for _s, i in scored[:6]]
+            ids = [i for _s, i in scored[:24]]
             self.store.set(key, ids)
         if not ids:
             return []
         marks = ",".join("?" * len(ids))
-        got = {r["id"]: r for r in self.desk.q(f"SELECT * FROM ours_posts WHERE id IN ({marks})", tuple(ids))}
-        return [got[i] for i in ids if i in got]
+        got = {r["id"]: dict(r) for r in self.desk.q(f"SELECT * FROM ours_posts WHERE id IN ({marks})", tuple(ids))}
+        out, seen = [], {}
+        for i in ids:  # той самий допис, зібраний з різних джерел («Green Post» і «🌱GreenPost»), — один раз; лишаємо той, де є перегляди/посилання
+            r = got.get(i)
+            if not r:
+                continue
+            k = (re.sub(r"\W+", "", (r["title"] or r["text"].split("\n")[0]).lower())[:60], day(r["at"]))
+            if k in seen:
+                j = seen[k]
+                if (r.get("views") and not out[j].get("views")) or (r["url"] and not out[j]["url"]):
+                    out[j] = r
+                continue
+            seen[k] = len(out)
+            out.append(r)
+        return out[:6]
 
     def ow_line(self, i, r):
         title = esc((r["title"] or r["text"].split("\n")[0])[:110])
