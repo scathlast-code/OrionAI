@@ -5,7 +5,7 @@
 - ДСНС — дописи каналу t.me/dsns_telegram про «рівень небезпечності» за останню добу (якщо MeteoAlarm недоступний
   або щоб додати деталі);
 - якість повітря — прогноз Copernicus CAMS (через Open-Meteo) по обласних центрах, карта станцій — SaveEcoBot;
-- Держекоінспекція — новини dei.gov.ua за сьогодні й учора про забруднення, викиди, пожежі.
+- (Держекоінспекція, міністерства й служби — окремий розділ «⚠️ Попередження», див. official.py.)
 Нічого не вигадуємо: немає попереджень — рядок не показується.
 """
 from __future__ import annotations
@@ -221,14 +221,7 @@ async def fetch(now: float | None = None, points=None) -> list[dict]:
         except Exception as exc:  # noqa: BLE001
             log.info("ДСНС: %s", exc)
         air = await fetch_air(c, points) if points else []
-        dei = []
-        try:
-            r = await c.get(DEI_NEWS)
-            if r.status_code == 200:
-                dei = parse_dei(r.text, now)
-        except Exception as exc:  # noqa: BLE001
-            log.info("Держекоінспекція: %s", exc)
-    res = ugmc + dsns + air + dei
+    res = ugmc + dsns + air  # Держекоінспекція й інші органи — в окремому розділі «⚠️ Попередження» (official.py)
     _CACHE.update(t=time.time(), w=res)
     return res
 

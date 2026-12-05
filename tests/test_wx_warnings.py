@@ -33,3 +33,42 @@ def test_air_and_dsns():
     ds = W.parse_dsns([{"id": 5, "text": "Увага! Хуртовина в Карпатах (ІІ рівень небезпечності, помаранчевий)",
                         "date": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 3600))}], now)
     assert ds and ds[0]["level"] == 2 and "❄️" in ds[0]["icons"]
+
+
+def test_official_split_and_rss():
+    from plugins.weather import official as OF
+    now = time.time()
+    posts = [{"src": "Міненерго", "key": "minenergo", "text": "Завтра графіки відключень у 5 областях", "at": now, "url": "u1"},
+             {"src": "МОЗ", "key": "moz", "text": "Міністр зустрівся з партнерами", "at": now, "url": "u2"},
+             {"src": "ДСНС", "key": "dsns", "text": "Сильний вітер (І рівень небезпечності, жовтий)", "at": now, "url": "u3"},
+             {"src": "Мінекономіки", "key": "mineco", "text": "Завтра графіки відключень у 5 областях", "at": now, "url": "u4"}]
+    warn, off = OF.split(posts)
+    assert [p["src"] for p in warn] == ["Міненерго"]  # без повтору й без погодних ДСНС
+    assert {p["src"] for p in off} == {"МОЗ", "ДСНС"}
+    rss = ("<rss><channel><item><title>Новий аукціон надр</title><link>https://geo.gov.ua/x</link>"
+           f"<pubDate>{time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime(now - 600))}</pubDate></item></channel></rss>")
+    assert OF.parse_rss(rss, now)[0]["url"] == "https://geo.gov.ua/x"
+    assert "джерело" in OF.lines(warn)[0]
+
+
+def test_kmu_parse():
+    from plugins.weather import official as OF
+    import datetime as dt
+    now = dt.datetime(2026, 12, 5, 16, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    page = ('<div><a href="/news/minenergo-hrafiky">Міненерго: завтра графіки відключень у п\'яти областях</a>'
+            '<div>Міністерство енергетики України, опубліковано 05 грудня 2026 року о 14:10</div></div>'
+            '<div><a href="/news/old">Стара новина про щось давно минуле й нецікаве</a><span>01 грудня 2026 року о 10:00</span></div>')
+    got = OF.parse_kmu(page, now)
+    assert len(got) == 1 and got[0]["org"] == "Міністерство енергетики України" and got[0]["url"].endswith("/news/minenergo-hrafiky")
+
+
+def test_kmu_home_format():
+    from plugins.weather import official as OF
+    import datetime as dt
+    now = dt.datetime(2026, 12, 5, 17, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    page = ('<a href="https://www.kmu.gov.ua/news/zakhyst-i-vidnovlennia">Захист і відновлення критичної інфраструктури під час війни</a>'
+            '<span>16:28, 05 грудня 2026</span>'
+            '<a href="/news/viiskovi-otrymuvatymut">Військові отримуватимуть не менше 40 тисяч гривень з 2027 року</a><span>21:50 04 грудня</span>'
+            '<a href="/news/old-one">Давня новина, яка вже не потрапляє в останню добу</a><span>09:00 02 грудня</span>')
+    got = OF.parse_kmu(page, now)
+    assert [g["url"].rsplit("/", 1)[1] for g in got] == ["zakhyst-i-vidnovlennia", "viiskovi-otrymuvatymut"]
