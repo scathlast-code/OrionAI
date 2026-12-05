@@ -259,7 +259,7 @@ function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
     if(m.id) b.onclick=e=>{if(e.target.closest('a'))return;msgActions(m)};
     if(m.role!=='user'){
       const pv=m.provider||'';b.style.background=mtint(pv);
-      if(lastProv&&pv&&pv!==lastProv&&!ONLY){const sw=document.createElement('div');sw.className='switch';sw.innerHTML='<span></span>';
+      if(lastProv&&pv&&pv!==lastProv&&!String(m.text||"").startsWith("↪️")&&!ONLY){const sw=document.createElement('div');sw.className='switch';sw.innerHTML='<span></span>';
         sw.firstChild.textContent='↪️ Тепер відповідає '+avatar(pv).name+' (замість '+avatar(lastProv).name+')';main.appendChild(sw)}
       if(pv) lastProv=pv;
       if(pv){const sm=document.createElement('small');sm.textContent=avatar(pv).name+(m.ts?' · '+new Date(m.ts*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}):'');b.appendChild(sm);
