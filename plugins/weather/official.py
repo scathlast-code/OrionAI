@@ -55,6 +55,41 @@ WARN_RX = (r"попереджа|попереджен|увага|небезпе|�
 _STATE: dict = {"t": 0.0, "posts": [], "handles": {}, "task": None}
 
 
+def _state_file():
+    import os
+    base = os.path.dirname(os.environ.get("DB_PATH") or os.environ.get("MANAGER_DB_PATH") or "") or "data"
+    return os.path.join(base, "official_state.json")
+
+
+def _state_save():
+    """Що вже прочитано — на диск: після перезапуску бота «Що читає» не показує все як «не знайдено»."""
+    import json
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        with open(_state_file(), "w", encoding="utf-8") as f:
+            json.dump({k: _STATE.get(k) for k in ("t", "posts", "handles", "soc_ok")}, f, ensure_ascii=False)
+    except Exception as exc:  # noqa: BLE001
+        log.info("офіційні: стан не збережено: %s", exc)
+
+
+def _state_load():
+    import json
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        with open(_state_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        _STATE.update({k: v for k, v in d.items() if v is not None})
+        _STATE["t"] = min(float(_STATE.get("t") or 0), time.time() - 1500)  # після перезапуску — оновити скоро, але показувати збережене
+    except FileNotFoundError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.info("офіційні: стан не прочитано: %s", exc)
+
+
 def _title_ok(page_title: str, word: str) -> bool:
     return word.lower()[:6] in (page_title or "").lower()
 
@@ -193,6 +228,7 @@ async def refresh(now: float | None = None, ask=None) -> list[dict]:
     except Exception:  # noqa: BLE001
         log.info("офіційні: позначки", exc_info=True)
     _STATE.update(t=time.time(), posts=posts, handles=handles)
+    _state_save()
     log.info("офіційні джерела: читаються %s; не знайдено: %s; дописів за добу: %d", ", ".join(f"{k}={v}" for k, v in handles.items()),
              ", ".join(k for k, *_r in SOURCES if k not in handles) or "—", len(posts))
     return posts
@@ -786,9 +822,10 @@ def cached():
 
 def status_text(esc=html.escape) -> str:
     h = _STATE.get("handles") or {}
-    rows = []
+    fresh = bool(_STATE.get("t"))
+    rows = [] if fresh else ["⏳ Бот щойно перезапустився — перше читання джерел триває 2–3 хв. Відкрийте цей екран трохи згодом.", ""]
     for key, name, _c, _w in SOURCES:
-        rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)}" + (f" · @{esc(h[key])}" if h.get(key) else " · канал не знайдено"))
+        rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)}" + (f" · @{esc(h[key])}" if h.get(key) else (" · канал не знайдено" if fresh else " · ще не перевірено")))
     rows.append(f"{'✅' if h.get('dei') else '❔'} Держекоінспекція · dei.gov.ua")
     rows.append(f"{'✅' if h.get('kmu_web') else '❔'} Урядовий портал · kmu.gov.ua")
     for key, (name, url) in list(WORLD_RSS.items()) + list(UA_SCI_RSS.items()):
@@ -812,3 +849,6 @@ def newsroom_text() -> str:
         if handle and key != "greenpost":  # свій канал — у «🏠 Наші ресурси», не як джерело
             out.append(f"@{handle} | {name}")
     return "\n".join(out)
+
+
+_state_load()
