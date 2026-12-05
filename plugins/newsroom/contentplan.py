@@ -92,6 +92,30 @@ def replace_line(cell, orig, new):
     return "\n".join(x for x in out if x.strip()), done
 
 
+DAY_TXT_RE = re.compile(r"\s*(\d{1,2})(?:\s*[./]\s*(\d{1,2})(?:\s*[./]\s*\d{2,4})?|\s+([^\W\d_]{3,})\.?)?\s*$")
+
+
+def day_of(c, month=None):
+    """Число дня з клітинки рядка дат: 16, «16», дата Excel, «16.12», «16 грудня». Інакше None.
+    Дата з іншим місяцем теж є числом дня (останній тиждень, що заходить на наступний місяць)."""
+    if isinstance(c, bool):
+        return None
+    if isinstance(c, (dt.datetime, dt.date)):
+        return c.day
+    if isinstance(c, (int, float)):
+        return int(c) if 1 <= int(c) <= 31 and float(c).is_integer() else None
+    if isinstance(c, str):
+        m = DAY_TXT_RE.fullmatch(c)
+        if not m or not 1 <= int(m.group(1)) <= 31:
+            return None
+        if m.group(3) and _month_of(m.group(3)) is None:
+            return None  # «16 тем» — не дата
+        if m.group(2) and not 1 <= int(m.group(2)) <= 12:
+            return None
+        return int(m.group(1))
+    return None
+
+
 def col_letter(n):
     s = ""
     while n:
@@ -132,8 +156,7 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
         prev_day = 0
         date_row = -1
         for ri, r in enumerate(rows):
-            nums = {i: int(c) for i, c in enumerate(r) if isinstance(c, (int, float)) and 1 <= int(c) <= 31 and float(c).is_integer()}
-            nums.update({i: int(c) for i, c in enumerate(r) if isinstance(c, str) and re.fullmatch(r"\s*\d{1,2}\s*", c) and 1 <= int(c) <= 31})
+            nums = {i: d for i, d in ((i, day_of(c)) for i, c in enumerate(r)) if d}  # числа, дати Excel, «16.12», «16 грудня»
             filled = [c for c in r if c not in (None, "")]
             if nums and len(nums) >= max(1, len(filled) - 1):  # рядок дат тижня
                 cols = {}

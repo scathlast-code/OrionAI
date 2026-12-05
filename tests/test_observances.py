@@ -302,3 +302,26 @@ def test_no_ai_toggle_is_routed_and_keeps_only_plan_marks(tmp_path):
     assert any(t.startswith("пт ") and t.endswith("Л") for r in rows for t, _d in r)  # 6-го — літера Лариси на кнопці
     toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["obcnoai"]))  # і вимикається назад
     assert p.store.get("cplan_noai") is False and "День супу" in text
+
+
+def test_plan_second_half_with_date_cells_and_button_marks(tmp_path):
+    """Тижні, де дати набрані як дата Excel або «16.12», теж читаються — і кнопки другої половини місяця мають позначки."""
+    import io
+    import openpyxl
+    from plugins.newsroom import contentplan as CP
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Грудень 2026"
+    ws.append([2026]); ws.append(["грудень"]); ws.append(["пн", "вт", "ср", "чт", "пт", "сб", "нд"])
+    ws.append([None, 1, 2, 3, 4, 5, 6]); ws.append([None, "День ґрунтів - Лариса"])
+    ws.append([dt.datetime(2026, 12, d) for d in range(14, 21)]); ws.append([None, None, "День чаю - Валентин"])
+    ws.append(["21.12", "22.12", "23 грудня", "24", "25", "26", "27"]); ws.append([None, None, None, None, "Різдво - Лариса"])
+    b = io.BytesIO(); wb.save(b)
+    plan = CP.parse(b.getvalue())
+    assert plan["2026-12-16"][0]["title"] == "День чаю" and plan["2026-12-25"][0]["title"] == "Різдво"
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 2)
+    p.store.set("cplan_data", {k: v for k, v in plan.items() if k < "2026-12-20"})
+    p.obs_add("Різдво", "day", "12-25", "12-25", 1, "Контент-план", "https://docs.google.com/x")  # є лише в календарі тем
+    _t, rows = p.cplan_screen(1, "202612")
+    labels = [t for r in rows for t, _d in r]
+    assert any(l.startswith("ср 16") and "₍₁₎" in l for l in labels)
+    assert any(l.startswith("пт 25") and "₍₁₎" in l for l in labels)
