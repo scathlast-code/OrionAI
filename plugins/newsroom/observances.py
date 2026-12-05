@@ -1283,7 +1283,7 @@ class ObservancesUI:
                 lines.append("<i>✅N — скільки незалежних ресурсів підтверджують (посилання — одразу після рядка) · ⚠️1 — лише одне джерело, звіряйте</i>")
         if lines:
             when_ = f"{WD[d.weekday()]} {d.day} {MONTHS_GEN[d.month - 1]}"
-            out.append(("days", (f"📌 Сьогодні, {when_}, відзначається" if d == self.today() else f"📌 {when_.capitalize()} відзначається · {len(days)}")
+            out.append(("days", (f"📌 Сьогодні, {when_}, відзначається · {len(days)}" if d == self.today() else f"📌 {when_.capitalize()} відзначається · {len(days)}")
                         if days else f"⏳ Триває · {len(ongoing)}", lines))
         for cat in DB.LIST_CATS:
             items = self.db_items(md, cat, chat)
@@ -1532,7 +1532,8 @@ class ObservancesUI:
                     used += vis(nxt) - vis(cur)
                     ue += ent(nxt) - ent(cur)
                     lvl[i] = stage
-        return head + "".join("\n" + steps[i][lvl[i]] for i in range(len(full)) if lvl[i] >= 0) + tail
+        body = "".join("\n" + steps[i][lvl[i]] for i in range(len(full)) if lvl[i] >= 0)
+        return (head + body if head else body.lstrip("\n")) + tail  # без заголовка — без порожніх рядків на початку
 
     def obs_home(self, chat=None, open_="", weather="", only=None, limit=3900):
         """Зведення дня: дні й погода першими, далі згорнуті списки; ✍️ теми, 📝 списки й ⚙️ меню — «гармоніками».
