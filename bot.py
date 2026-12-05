@@ -6907,7 +6907,7 @@ def server_memory_lines():
     except Exception:  # noqa: BLE001
         pass
     try:
-        dd = DATA_DIR if "DATA_DIR" in globals() else os.path.dirname(DB_PATH)
+        dd = os.path.dirname(DB_PATH) or "."
         total = 0
         for root, _d, files in os.walk(dd):
             for f in files:
