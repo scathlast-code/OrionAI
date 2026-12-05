@@ -427,3 +427,18 @@ def test_replan_button_lists_topics_by_name(tmp_path):
     names = [b[0] for r in rows for b in r]
     assert any("День волонтера" in n for n in names) and any("🌐 Ліси Полісся" in n for n in names), names
     assert any(b[1].endswith("obce:20261205.1") for r in rows for b in r)
+
+
+def test_past_days_unmarked_empty_days_question(tmp_path):
+    import asyncio
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 10)
+    p.store.set("cplan_data", {"2026-12-03": [{"title": "Минула тема", "author": "Валентин", "where": "Сайт"}],
+                               "2026-12-12": [{"title": "Майбутня", "author": "Валентин", "where": ""}]})
+    _t, rows = p.cplan_screen(1, "202612")
+    lab = {d[-8:]: t for r in rows for t, d in r if d[-8:].isdigit()}
+    assert lab["20261203"] == "чт 3"  # минуле — без позначок
+    assert "₍" in lab["20261212"] and "❓" not in lab["20261212"]
+    assert lab["20261213"].endswith("❓")  # нічого немає
+    _toast, (t, _r) = asyncio.run(p.route(None, None, 1, ["obcp", "20261203"]))
+    assert "Минула тема" in t  # а торкнулись — видно, що було
