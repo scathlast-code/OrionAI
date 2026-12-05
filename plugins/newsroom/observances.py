@@ -1542,7 +1542,7 @@ class ObservancesUI:
         body = "".join("\n" + steps[i][lvl[i]] for i in range(len(full)) if lvl[i] >= 0)
         return (head + body if head else body.lstrip("\n")) + tail  # без заголовка — без порожніх рядків на початку
 
-    def obs_home(self, chat=None, open_="", weather="", only=None, limit=3900):
+    def obs_home(self, chat=None, open_="", weather="", only=None, limit=3900, extra=None):
         """Зведення дня: дні й погода першими, далі згорнуті списки; ✍️ теми, 📝 списки й ⚙️ меню — «гармоніками».
         Джерело кожного рядка — гіперпосиланням одразу після нього."""
         d = self.today()
@@ -1562,8 +1562,8 @@ class ObservancesUI:
                 if x[0] in ("days", "lore", "garden", "astro", "astrol", "trad")]  # іменини, народились, історія, відкриття… — лише в «📝 Списки дня»
         if callable(weather):  # погода сама додає свою зноску (Open-Meteo) у спільний список
             weather = weather(notes)
-        order = ["days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → прикмети, городникам, небо, традиції
-        secs = sorted(secs + ([("wx", "", [weather])] if weather else []),
+        order = ["days", "wx", "alerts", "official", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → попередження → …
+        secs = sorted(secs + ([("wx", "", [weather])] if weather else []) + list(extra or []),
                       key=lambda s_: order.index(s_[0]) if s_[0] in order else len(order))
         if only:  # коротке зведення (напр. для /start): лише дні й погода
             secs = [x for x in secs if x[0] in only]
@@ -1709,7 +1709,35 @@ class ObservancesUI:
         await self.ensure_garden(d)
         self.verify_bg(d)  # перевірка джерелами — у фоні, щоб зведення відкривалось одразу
         self.extras_bg(d)  # традиції, астрономія, астрологія — теж у фоні
-        return self.obs_home(chat, weather=wx_text, only=only, limit=limit)
+        extra = []
+        try:  # ⚠️ попередження й 🏛 офіційне за добу: міністерства, служби, ОП, Рада, GreenPost (оновлюється у фоні)
+            from plugins.weather import official as OF
+            OF.refresh_bg()
+            self.official_to_newsroom(OF)
+            warn, off = OF.split(OF.cached())
+            for key, title, items in (("alerts", "⚠️ Попередження", warn), ("official", "🏛 Офіційно", off)):
+                if items:
+                    ls = OF.lines(items, esc, cap=12)
+                    if len(items) > 12:
+                        ls.append(f"… ще {len(items) - 12}")
+                    extra.append((key, f"{title} • {len(items)}", ls))
+        except Exception:  # noqa: BLE001
+            log.info("офіційні джерела", exc_info=True)
+        return self.obs_home(chat, weather=wx_text, only=only, limit=limit, extra=extra)
+
+    def official_to_newsroom(self, OF):
+        """🏛 Ті самі офіційні канали — одним списком «🏛 Органи влади» в джерелах Новинарні (раз, коли канали вже знайдено)."""
+        text = OF.newsroom_text()
+        if not text or self.store.get("official_list_v1") == text or not hasattr(self, "lists"):
+            return
+        from .lists import parse_text
+        groups, _err = parse_text(text)
+        items = [e for _n, es in groups for e in es]
+        if not items:
+            return
+        lid = (self.lists.find_list("🏛 Органи влади") or {}).get("id") or self.lists.create_list("🏛 Органи влади")
+        self.lists.add_entries(lid, items)
+        self.store.set("official_list_v1", text)
 
     def verify_bg(self, d):
         t = getattr(self, "_verify_task", None)
