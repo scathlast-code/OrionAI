@@ -86,10 +86,16 @@ def is_own(url: str) -> bool:
     return any(h in (url or "").lower() for h in OWN_HOSTS)
 
 
+def same_post(a: str, b: str) -> bool:
+    """Те саме місце публікації (порівнюємо без протоколу, www і хвостового «/»)."""
+    norm = lambda u: re.sub(r"^https?://(www\.)?", "", (u or "").strip().lower()).rstrip("/").split("?")[0]
+    return bool(a and b) and norm(a) == norm(b)
+
+
 def classify(new_text: str, ours_text: str, brands: list[str], fwd_ours=False, url="") -> tuple[str | None, float]:
-    """-> (вид, оцінка) або (None, 0). Детерміновано, без ШІ — щоб не плутати рерайт із плагіатом."""
-    if fwd_ours or is_own(url):  # репост свого або матеріал із нашого сайту/каналу — ніколи не «плагіат»
-        return "repost", 1.0
+    """-> (вид, оцінка) або (None, 0). Детерміновано, без ШІ — щоб не плутати рерайт із плагіатом.
+    Пересилання й наші власні майданчики тут не вирішуються: це робить Echo.check (власне — пропускає, пересилання —
+    з реальним відсотком збігу), тож «100 %» без порівняння текстів більше не буває."""
     sim, cont = overlap(new_text, ours_text)
     att = attributed(new_text, url, brands)
     ln_new, ln_ours = len(normalize(new_text)), max(1, len(normalize(ours_text)))
@@ -112,6 +118,16 @@ class Echo:
         self.store, self.desk = store, desk
         with store.db() as con:
             con.executescript(SCHEMA)
+        if not store.get("echo_own_cleaned_v1"):  # прибрати хибні «репости» наших власних дописів, записані раніше
+            try:
+                with store.db() as con:
+                    rows = list(con.execute("SELECT id, url FROM echoes"))
+                bad = [r[0] for r in rows if self.own_url(r[1])]
+                with store.db() as con:
+                    con.executemany("DELETE FROM echoes WHERE id=?", [(i,) for i in bad])
+            except Exception:  # noqa: BLE001
+                pass
+            store.set("echo_own_cleaned_v1", 1)
 
     def brands(self):
         own = [x.strip() for x in (self.store.get("brands") or "").split(",") if x.strip()]
@@ -124,7 +140,7 @@ class Echo:
 
     def our_refs(self):
         """Ідентифікатори наших каналів (username і id) — для розпізнавання пересилань."""
-        refs = set()
+        refs = {(self.store.get("gp_channel") or "greenpostua").lstrip("@").lower()}
         if self.store.get("publish_chat"):
             refs.add(str(self.store.get("publish_chat")))
         if self.store.get("publish_username"):
@@ -135,19 +151,54 @@ class Echo:
         refs.discard("")
         return refs
 
+    def own_url(self, url: str) -> bool:
+        """Посилання на наш власний майданчик (сайт, наш канал, інші «🏠 наші ресурси»)."""
+        low = (url or "").lower()
+        if not low:
+            return False
+        if is_own(low):
+            return True
+        for r in self.our_refs():
+            if r and not r.lstrip("-").isdigit() and (f"t.me/{r}/" in low or (("." in r or "/" in r) and r in low)):
+                return True
+        return False
+
+    def ours_by_post(self, ref: str, post: str):
+        """Наш допис за каналом і номером повідомлення — справжній оригінал пересилання."""
+        if not (ref and post and str(post).isdigit()):
+            return None
+        names = [r for r in self.our_refs() if r and not r.lstrip("-").isdigit()]
+        with self.store.db() as con:
+            con.row_factory = __import__("sqlite3").Row
+            for n in names:
+                r = con.execute("SELECT * FROM ours_posts WHERE lower(url) LIKE ? OR lower(url) LIKE ? LIMIT 1",
+                                (f"%t.me/{n}/{post}", f"%t.me/{n}/{post}?%")).fetchone()
+                if r:
+                    return dict(r)
+        return None
+
     def check(self, text: str, source: str, url: str, fwd: str | None = None):
-        """Перевіряє матеріал проти наших публікацій. -> запис відгомону або None."""
+        """Перевіряє матеріал проти наших публікацій. -> запис відгомону або None.
+        fwd — звідки переслано: «канал» або «канал/номер допису»."""
         text = (text or "").strip()
         if not text and not fwd:
             return None
-        fwd_ours = bool(fwd) and str(fwd).lower() in self.our_refs()
+        if self.own_url(url):
+            return None  # це наша власна публікація (сайт, канал, наші соцмережі) — не відгомін і не репост
+        fref, _sl, fpost = str(fwd or "").partition("/")
+        fwd_ours = bool(fref) and fref.lower() in self.our_refs()
         brands = self.brands()
         best = (None, 0.0, None)
-        cands = self.candidates(text) if text else []
-        if fwd_ours and not cands:
-            best = ("repost", 1.0, None)
-        for o in cands:
-            kind, score = classify(text, o["text"], brands, fwd_ours, url)
+        cands = [o for o in (self.candidates(text) if text else []) if not same_post(o.get("url"), url)]
+        if fwd_ours:  # пересилання нашого допису: оригінал — саме той допис, відсоток — справжній збіг текстів
+            o = self.ours_by_post(fref, fpost)
+            if o is None and cands:
+                c = cands[0]
+                o = c if max(overlap(text, c["text"])) >= 0.5 else None  # не вигадуємо оригінал за слабкою схожістю
+            score = round(max(overlap(text, o["text"])), 2) if (o and text) else 0.0
+            best = ("repost", score, o)
+        for o in ([] if fwd_ours else cands):
+            kind, score = classify(text, o["text"], brands)
             order = ["repost", "plagiarism", "copy", "quote", "retell", "mention"]
             if kind and (best[0] is None or order.index(kind) < order.index(best[0])):
                 best = (kind, score, o)
