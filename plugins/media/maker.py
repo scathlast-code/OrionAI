@@ -202,7 +202,7 @@ class MakerUI:
                 [(("● " if s["sec"] == n else "") + f"{n} с", self.cb("mkv", "s", n)) for n in (2, 3, 5, 8)]]
         if len(s["photos"]) >= 2:
             rows.append([("🎬 Зібрати відео", self.cb("mkv", "go"))])
-        rows.append([("🧹 Почати заново", self.cb("mkv", "clr")), ("« Медіа", self.cb())])
+        rows.append([("🧹 Почати заново", self.cb("mkv", "clr")), ("« Монтаж", self.cb("mt"))])
         return t, rows
 
     async def mkv_file(self, msg):
@@ -271,6 +271,8 @@ class MakerUI:
         return t, rows
 
     async def brand_route(self, chat, x, y):
+        if x != "av":  # «🖼 Аватарки й обкладинки» розділено: старі кнопки ведуть до аватарок
+            return None, self.av_screen(chat)
         if x == "av":
             variant = "ny" if y == "ny" else "base"
             bot = self.host.bot()
@@ -306,7 +308,9 @@ class MakerUI:
                 [(("✅" if s["plate"] else "⬜") + " Плашка", self.cb("cov", "t", "plate")), (("✅" if s["txt"] else "⬜") + " Текст", self.cb("cov", "t", "txt")),
                  (("✅" if s["logo"] else "⬜") + " Лого", self.cb("cov", "t", "logo"))],
                 [("✏️ Гасло", self.cb("cov", "e")), ("👁 Показати", self.cb("cov", "v"))],
-                [("📦 Файли для всіх мереж", self.cb("cov", "all"))], [("« Аватарки й обкладинки", self.cb("brand"))]]
+                [("🎨 Згенерувати фон", self.cb("cov", "gen")), ("✍️ Редагувати: текст і лого", self.cb("cov", "ed"))],
+                [("📦 Файли для всіх мереж", self.cb("cov", "all")), ("🎨 Перенести в Canva", self.cb("cov", "canva"))],
+                [("👤 Аватарки", self.cb("av")), ("« Медіа", self.cb())]]
         return t, rows
 
     async def cov_file(self, msg):
@@ -335,6 +339,18 @@ class MakerUI:
         elif x == "e":
             self.ask(chat, "covtxt", None)
             return None, ("✏️ Напишіть гасло для обкладинки (1–2 рядки). Ідеї — у 📋 Контент-план → 💬 Гасла.", [[("« Обкладинка", self.cb("cov"))]])
+        elif x == "gen":
+            self.ask(chat, "covgen", None)
+            return None, ("🎨 Опишіть фон обкладинки (напр. «зимовий ліс на світанку», «поле соняшників»). "
+                          "Бот згенерує його у фірмових кольорах, а плашку з гаслом і лого накладе поверх.", [[("« Обкладинка", self.cb("cov"))]])
+        elif x in ("ed", "canva"):
+            img, _w = make_cover(s["net"], s["bg"], s)
+            if x == "canva":
+                return await self.to_canva(chat, img, f"greenpost-cover-{s['net']}.jpg"), None
+            m = await self.host.bot().send_photo(chat, io.BytesIO(img), caption="✍️ Обкладинка — у редактор")
+            ph = m.photo[-1]
+            self.cap_new(chat, ("file", ph.file_id, "cover.jpg", ph.file_size or 0, m.message_id, "photo"))
+            return None, self.cap_screen(chat)
         elif x == "all":
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
@@ -421,8 +437,9 @@ class MontageUI:
     def mt_screen(self, chat, note=""):
         s = self.mt_state(chat)
         self.armed[chat] = "mt"
+        top = [[("🎬 Відео з фото й музики", self.cb("mkv"))]]  # «Монтаж» і «Відео з фото» — в одному розділі
         kinds = {"video": "🎞", "audio": "🎵", "photo": "🖼", "subs": "💬"}
-        lines = ["✂️ <b>Монтаж</b>", "Надішліть сюди відео, аудіо (свій звук чи музику), фото або свої субтитри .srt (до 20 МБ кожне) — "
+        lines = ["✂️ <b>Монтаж і відео з фото</b>", "Надішліть сюди відео, аудіо (свій звук чи музику), фото або свої субтитри .srt (до 20 МБ кожне) — "
                  "вони стануть у список по черзі.", ""]
         lines += [f"{i}. {kinds[f['kind']]} {esc(f['name'])}" + (f" · {int(f['dur']) // 60}:{int(f['dur']) % 60:02d}" if f.get("dur") else "")
                   for i, f in enumerate(s["files"], 1)] or ["Поки порожньо."]
@@ -450,7 +467,7 @@ class MontageUI:
             lay = [(("● " if s["layout"] == k else "") + f"{c}×{r}", self.cb("mt", "lay", k)) for k, (c, r) in LAYOUTS.items()]
             rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
         rows.append([("🧹 Очистити список", self.cb("mt", "clr")), ("« Медіа", self.cb())])
-        return "\n".join(lines)[:4000], rows
+        return "\n".join(lines)[:4000], top + rows
 
     async def mt_file(self, msg):
         s = self.mt_state(msg.chat_id)

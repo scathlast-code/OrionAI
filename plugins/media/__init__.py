@@ -39,6 +39,7 @@ from .studio import StudioUI
 from .maker import DubUI, MakerUI, MontageUI, TranscribeUI
 from .captions_ui import CaptionUI
 from .vidpanel import VidPanelUI
+from .avatars import AvatarUI
 
 log = logging.getLogger("orion.plugins.media")
 PAGE = 12
@@ -132,7 +133,7 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
-class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
+class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1113,7 +1114,7 @@ class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, Stu
 
     # ================================================================ екрани
     def home(self, chat):
-        if self.armed.get(chat) in ("mkv", "covbg", "mt"):  # вийшли з «Зробити відео» чи обкладинок — фото знову йдуть звичайним шляхом
+        if self.armed.get(chat) in ("mkv", "covbg", "mt", "avimg"):  # вийшли з «Зробити відео» чи обкладинок — фото знову йдуть звичайним шляхом
             self.armed.pop(chat, None)
         busy = self.busy(chat)
         t = ("📥 <b>Медіа</b>\n<blockquote expandable>ℹ️ Що вміє\n" + esc(self.summary) +
@@ -1126,8 +1127,8 @@ class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, Stu
             t += "\n\n⏳ Зараз виконується ваше завдання."
         rows = [[("🔗 Завантажити за посиланням", self.cb("url"))], [("🧽 Метадані файлу: звіт і очищення", self.cb("clean"))],
                 [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))],
-                [("🎬 Зробити відео", self.cb("mkv")), ("🖼 Аватарки й обкладинки", self.cb("brand"))],
-                [("✂️ Монтаж: різати, зшивати, музика, колажі", self.cb("mt"))]]
+                [("✂️ Монтаж і відео з фото", self.cb("mt"))],
+                [("👤 Аватарки", self.cb("av")), ("🖼 Обкладинки", self.cb("cov"))]]
         if busy:
             rows.insert(0, [("⏹ Зупинити завдання", self.cb("stop"))])
         if chat in self.jobs:
@@ -1257,6 +1258,8 @@ class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, Stu
             return await self.mt_route(chat, x, y)
         if a == "brand":
             return await self.brand_route(chat, x, y)
+        if a == "av":  # 👤 аватарки (звичайна й новорічна разом)
+            return await self.av_route(chat, x, y)
         if a == "cov":
             return await self.cov_route(chat, x, y)
         if a == "url":
@@ -1714,6 +1717,10 @@ class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, Stu
             self.cov_state(chat)["text"] = text.strip()[:120]
             await self.cov_send(chat)
             return "✏️ Гасло змінено", None
+        if key == "avgen":  # 🎨 опис нової аватарки
+            return await self.av_gen_text(chat, text)
+        if key == "covgen":  # 🎨 опис фону обкладинки
+            return await self.cov_gen_text(chat, text)
         if key == "fnd":
             return None, self.find_screen(chat, text)
         if key == "cpt":  # ✍️ текст напису
@@ -1876,6 +1883,9 @@ class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, Stu
             return await self.mkv_file(msg)
         if mode == "covbg":  # 🖼 фон обкладинки
             return await self.cov_file(msg)
+        if mode == "avimg":  # 👤 своє фото як аватарка
+            self.armed.pop(chat, None)
+            return await self.av_file(msg)
         self.armed.pop(chat, None)
         if mode.startswith("cookie:"):
             site = mode.split(":", 1)[1]
