@@ -101,3 +101,11 @@ def test_web_reply_quote_is_not_post_text():
             '<div class="tgme_widget_message_text js-message_text">Нова новина про продовження теми</div></div>')
     _t, posts = parse_page(page)
     assert posts[0]["text"] == "Нова новина про продовження теми" and posts[0]["reply_to"] == 12
+
+
+def test_draft_body_has_no_markdown_source_tags():
+    from plugins.newsroom.engine import clean
+    body = ("Потужний землетрус стався у Мексиці [🌱 GreenPost · 🏠 Наші канали й чати](t.me). "
+            "Як пише [Reuters](https://reuters.com/x), руйнувань немає.")
+    out = clean({"headline": "Землетрус", "body": body})["body"]
+    assert "](" not in out and "Наші канали" not in out and "Як пише Reuters, руйнувань немає." in out

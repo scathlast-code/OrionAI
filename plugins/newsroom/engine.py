@@ -15,7 +15,8 @@ RULES = """Ти — випусковий редактор українськог
 7. Не публікуєш точні координати позицій, маршрути руху військ, місця розташування ППО й інші дані, що можуть зашкодити безпеці.
 8. Заголовок — до 110 символів, без крапки в кінці, без лапок-«ялинок» навколо всього заголовка.
 9. Лід (перше речення) відповідає на питання: що сталося, де, коли.
-10. Переписуєш своїми словами: не копіюєш речення джерела дослівно, крім коротких цитат з атрибуцією."""
+10. Переписуєш своїми словами: не копіюєш речення джерела дослівно, крім коротких цитат з атрибуцією.
+11. У тексті новини — жодних посилань, позначок джерел у дужках чи Markdown ([назва](адреса)): джерела лише в полі sources."""
 
 JSON_SPEC = """Відповідай ЛИШЕ одним JSON-об'єктом без пояснень і без Markdown:
 {"headline": "заголовок",
@@ -87,10 +88,25 @@ def parse_json(text: str) -> dict:
     raise ValueError("JSON обірвано")
 
 
+MD_CITE_RE = re.compile(r"\s*\[([^\]\n]{1,160})\]\(([^)\s]{1,500})\)")
+
+
+def strip_cites(body: str) -> str:
+    """Прибирає вставлені моделлю Markdown-позначки джерел «[🌱 GreenPost · …](t.me)» з тексту новини.
+    Звичайне посилання в тексті ([слово](https://…)) лишається словом — адреса йде в джерела, не в текст."""
+    def sub(m):
+        label = m.group(1).strip()
+        cite = "·" in label or not re.search(r"[a-zа-яіїєґ]{3}", label, re.I) or label.lower().startswith(("джерело", "source"))
+        return "" if cite else " " + label
+    out = MD_CITE_RE.sub(sub, body or "")
+    out = re.sub(r"[ \t]+([.,;:!?)])", r"\1", out)
+    return re.sub(r"[ \t]{2,}", " ", out)
+
+
 def clean(data: dict) -> dict:
     out = {
         "headline": str(data.get("headline") or "").strip().strip("«»\"").rstrip(".")[:200],
-        "body": re.sub(r"\n{3,}", "\n\n", str(data.get("body") or "").strip()),
+        "body": re.sub(r"\n{3,}", "\n\n", strip_cites(str(data.get("body") or "")).strip()),
         "region": str(data.get("region") or "").strip()[:60],
         "category": str(data.get("category") or "").strip().lower()[:30],
         "urgency": str(data.get("urgency") or "normal").strip().lower(),
