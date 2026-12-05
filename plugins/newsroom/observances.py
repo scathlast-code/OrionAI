@@ -1547,7 +1547,7 @@ class ObservancesUI:
         # Telegram виконує лише ~100 елементів розмітки (посилання, жирний, цитати) — далі все пласке, тому рахуємо і їх
         ent = lambda x: len(re.findall(r"<(?:a|b|i|u|s|code|blockquote|tg-spoiler)\b", x))  # noqa: E731
         elim = 100 if limit < 10000 else 10 ** 6
-        full = [(p + (5,) if len(p) == 2 else p) if isinstance(p, tuple) else (p, p, 5) for p in parts]  # (повна, коротка, пріоритет)
+        full = [(p + (5,) if len(p) == 2 else p) if isinstance(p, tuple) else (p, p, 5) for p in parts]  # (повна, коротка, пріоритет[, мінімум])
         order = sorted(range(len(full)), key=lambda i: (full[i][2], i))  # спершу важливіше; показуємо — у звичному порядку
 
         def mini(x):  # найкоротший вигляд розділу: заголовок і 2 рядки без посилань — щоб жоден розділ не зник
@@ -1560,7 +1560,8 @@ class ObservancesUI:
                 x = pre + "<blockquote" + tag + ">" + "\n".join(ls[:2] + ([f"… ще {len(ls) - 2}"] if len(ls) > 2 else [])) + "</blockquote>" + post
             return x
 
-        steps = [[mini(sh), sh, f] for f, sh, _p in full]  # кожен розділ росте: мінімум → коротко → повністю
+        steps = [[(p_[3] if len(p_) > 3 else mini(p_[1])), p_[1], p_[0]] for p_ in full]  # кожен розділ росте: мінімум → коротко → повністю
+        full = [p_[:3] for p_ in full]
         lvl = [-1] * len(full)
         used, ue = vis(head) + vis(tail), ent(head) + ent(tail)
         for i in order:  # 1) кожен розділ — хоча б мінімально (раніше великий перший розділ «з'їдав» місце й решта зникала)
@@ -1621,7 +1622,7 @@ class ObservancesUI:
                 ws_ = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", ws_, flags=re.S)
                 if link:
                     ws_ = ws_.replace("↗️ " + re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", link), "↗️ " + link)
-                parts.append((w, ws_, 1))  # погода — одразу після днів, завжди всі 3 дні
+                parts.append((w, ws_, 1, ws_))  # погода — одразу після днів, завжди всі 3 дні (мінімум теж усі 3 дні, не 2 рядки)
             else:
                 if link and not any("відкрити " in ln for ln in lines[-1:]):
                     lines = lines + [f"↗️ {link}"]
