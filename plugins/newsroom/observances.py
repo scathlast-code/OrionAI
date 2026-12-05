@@ -1282,7 +1282,9 @@ class ObservancesUI:
             if any(self.verified(r["id"]) for r in days[:60] + ongoing[:40]):
                 lines.append("<i>✅N — скільки незалежних ресурсів підтверджують (посилання — одразу після рядка) · ⚠️1 — лише одне джерело, звіряйте</i>")
         if lines:
-            out.append(("days", f"📌 {'Сьогодні відзначається' if d == self.today() else 'Цього дня відзначається'} · {len(days)}" if days else f"⏳ Триває · {len(ongoing)}", lines))
+            when_ = f"{WD[d.weekday()]} {d.day} {MONTHS_GEN[d.month - 1]}"
+            out.append(("days", (f"📌 Сьогодні, {when_}, відзначається" if d == self.today() else f"📌 {when_.capitalize()} відзначається · {len(days)}")
+                        if days else f"⏳ Триває · {len(ongoing)}", lines))
         for cat in DB.LIST_CATS:
             items = self.db_items(md, cat, chat)
             if items:
@@ -1547,7 +1549,7 @@ class ObservancesUI:
         self.holidays_bg()
         self.cplan_bg()
         notes = Notes()
-        head = f"📅 <b>Теми дня · {d.day} {MONTHS_GEN[d.month - 1]}, {WD[d.weekday()]}</b>\n"
+        head = ""  # «📅 Теми дня · …» нікому не показуємо: дата — у заголовку «📌 Сьогодні, сб 5 грудня, відзначається»
         secs = [x for x in self.sections(d, chat, notes=notes, compact=True)
                 if x[0] in ("days", "lore", "garden", "astro", "astrol", "trad")]  # іменини, народились, історія, відкриття… — лише в «📝 Списки дня»
         if callable(weather):  # погода сама додає свою зноску (Open-Meteo) у спільний список
@@ -2167,7 +2169,6 @@ class ObservancesUI:
                             text, rows = await today(uid)
                         else:
                             text, rows = await self.obs_digest(uid)
-                            text = "🌅 " + text
                         sent = await self.host.notify(uid, text, rows)
                         mid = getattr(sent, "message_id", None)
                         real = type(sent).__name__ == "Message"
