@@ -2012,6 +2012,10 @@ def compact_messages(messages, budget):
     return sys_ + keep, len(rest) - len(keep)
 
 
+def auth_headers(p):
+    return {"Authorization": f"Bearer {p['key']}"}
+
+
 async def post_chat(client, p, messages, use_tools):
     o = OPTS.get() or {}
     if p["id"] in SMALL_CTX:
@@ -2105,7 +2109,7 @@ async def post_chat(client, p, messages, use_tools):
 
 
 STREAMING = env("STREAMING", "1") != "0"
-NO_STREAM = {"github"}  # сервіси, що не вміють потокові відповіді (GitHub Models — відповідь цілою, так видно й помилки)
+NO_STREAM = set()  # сервіси, що не вміють потокові відповіді (GitHub Models — відповідь цілою, так видно й помилки)
 
 
 async def read_stream(r, prog, p):
