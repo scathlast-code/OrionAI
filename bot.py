@@ -9981,6 +9981,42 @@ async def test_custom(d):
 # ---------------------------------------------------------------- 🎙 голос
 
 VOICE_TEXTS = {}  # id розшифровки -> текст
+VID_PENDING = {}  # токен -> відео людини, яке чекає команди (🗣 розшифрувати голос / 🎵 музика) — автоматично не обробляємо
+
+
+async def video_transcribe(bot, v):
+    """🗣 Розшифрувати голос у відео людини — лише за натисканням кнопки."""
+    chat_id = v["chat"]
+    big = getattr(PLUGINS.get("med"), "big", None)
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as _tmp:
+        src = Path(_tmp) / "in.bin"
+        if v["size"] > 20 * 1024 * 1024:
+            if not (big and big.ready()):
+                return await bot.send_message(chat_id, "⚠️ Відео більше 20 МБ, а завантаження великих файлів зараз не підключене.")
+            await big.download(chat_id, v["mid"], src)
+        else:
+            await (await bot.get_file(v["file_id"])).download_to_drive(str(src))
+        aud = Path(_tmp) / "a.mp3"
+        try:
+            pr = await asyncio.create_subprocess_exec("ffmpeg", "-loglevel", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
+                                                      "-b:a", "48k", str(aud))
+            await pr.wait()
+        except Exception:  # noqa: BLE001
+            pass
+        data, name = (aud.read_bytes(), "audio.mp3") if aud.exists() and aud.stat().st_size else (src.read_bytes(), v["name"])
+    try:
+        async with Progress(bot, chat_id, "Розшифровую голос у відео", stop=False, delay=2.5):
+            text, prov, errors = await media.transcribe(data, name)
+    except media.MediaError as e:
+        return await bot.send_message(chat_id, f"⚠️ Не вдалося розшифрувати: {e.detail[:300]}")
+    for pr_, _ in errors:
+        count_request("stt:" + pr_, error=True)
+    count_request("stt:" + prov)
+    vid = secrets.token_hex(4)
+    VOICE_TEXTS[vid] = text
+    body, rows = transcript_view(vid)
+    await bot.send_message(chat_id, body, parse_mode=ParseMode.HTML, reply_markup=kb(rows), reply_to_message_id=v["mid"])
 
 
 def scr_voice(chat_id):
@@ -10042,6 +10078,16 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         att = msg.document
     if att is None:
         return
+    is_video = bool(msg.video) or (att is msg.document and (getattr(att, "mime_type", "") or "").startswith("video/"))
+    if is_video:  # 🎬 відео, яке скинула людина: голос розшифровуємо й музику шукаємо лише за командою — пропонуємо кнопками
+        tok = secrets.token_hex(4)
+        VID_PENDING[tok] = {"chat": chat_id, "mid": msg.message_id, "file_id": att.file_id, "size": getattr(att, "file_size", 0) or 0,
+                            "name": getattr(att, "file_name", None) or "video.mp4", "t": time.time()}
+        for k in [k for k, v in VID_PENDING.items() if time.time() - v["t"] > 86400]:
+            VID_PENDING.pop(k, None)
+        return await msg.reply_text("🎬 Відео отримав. Розшифрувати голос чи знайти музику — лише коли скажете:",
+                                    reply_markup=kb([[("🗣 Розшифрувати голос", f"m:vstt:{tok}"), ("🎵 Музика з відео", f"m:vmus:{tok}")]]),
+                                    disable_notification=True)
     p = prefs(chat_id)
     forwarded = msg.forward_origin is not None
     if not forwarded:
@@ -11536,6 +11582,20 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             toast = "Меню оновлено"  # нижньої клавіатури немає — окреме повідомлення не потрібне
     elif a in ("svc", "sv", "svcon", "svdis", "svls", "svdone", "svdef", "svauto", "svadd", "svtg", "svtg2", "svp", "svsend") and not is_admin_id(chat_id):
         screen = ("🔗 Сервіси підключені до акаунтів власника бота, тому доступні лише йому.", [])
+    elif a in ("vstt", "vmus"):  # 🎬 дії з відео людини — лише за натисканням
+        v = VID_PENDING.get(arg or "")
+        if not v or v["chat"] != chat_id:
+            toast = "Відео застаріло — надішліть його ще раз"
+        elif a == "vstt":
+            toast = "🗣 Розшифровую…"
+            asyncio.get_running_loop().create_task(video_transcribe(ctx.bot, v))
+        else:
+            med = PLUGINS.get("med")
+            if med and hasattr(med, "open_file_tools"):
+                toast = "🎵 Відкриваю інструменти файлу…"
+                await med.open_file_tools(chat_id, v["file_id"], v["name"], v["size"], v["mid"])
+            else:
+                toast = "Модуль медіа вимкнено"
     elif a == "sysn" and not is_admin_id(chat_id):
         screen = ("🛰 Системні сповіщення сервісів — лише для власника бота.", [])
     elif a == "sysn":  # 🛰 m:sysn | :r:id | :ra | :z:id:сек | :za | :chk
