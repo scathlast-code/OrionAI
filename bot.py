@@ -3769,10 +3769,17 @@ def home_counts(chat_id):
     return {"name": name, "hello": hello, "today": today_n, "days": days_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word, "sysn": sysn}
 
 
-def home_greeting_html(g):
-    return (f"👋 <b>{g['hello']}{', ' + esc(g['name']) if g['name'] else ''}!</b>\n\n"
-            + (f"У вас <b>{g['total']}</b> {g['word']}" + (f" (на сьогодні — {g['today']})" if g['today'] else "") + "."
-               if g['total'] else "Відкритих завдань немає.")
+def _plural(n, one, few, many):
+    return one if n % 10 == 1 and n % 100 != 11 else few if n % 10 in (2, 3, 4) and not 12 <= n % 100 <= 14 else many
+
+
+def home_greeting_html(g, hello=True):
+    """👋 Привітання (у застосунку) або лише підсумок (у боті): «У вас 37 завдань і 7 днів сьогодні»."""
+    days = g.get("days") or 0
+    tail = f" і <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')} сьогодні" if days else ""
+    line = (f"У вас <b>{g['total']}</b> {g['word']}{tail}." if g['total'] else
+            (f"Відкритих завдань немає, сьогодні <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')}." if days else "Відкритих завдань немає."))
+    return ((f"👋 <b>{g['hello']}{', ' + esc(g['name']) if g['name'] else ''}!</b>\n\n" if hello else "") + line
             + (f"\n{esc(g['sysn'])}" if g.get("sysn") else ""))
 
 
@@ -3803,7 +3810,7 @@ def scr_home(chat_id, open_group=None):
     except Exception:  # noqa: BLE001
         banner = ""
     g = home_counts(chat_id)
-    text = (banner + "\n\n" if banner else "") + home_greeting_html(g)
+    text = (banner + "\n\n" if banner else "") + home_greeting_html(g, hello=False)  # у боті без привітання — у застосунку воно є
     pending = len(members_list("pending")) if is_admin_id(chat_id) else 0
     badges = {"acc": f" · 🔔 {pending}"} if pending else {}
     if pending:
