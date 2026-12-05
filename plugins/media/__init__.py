@@ -2400,6 +2400,18 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                               "⬆️ Торкніться цитати, щоб перейти до того допису"),
                         extra_rows=[[("⬇️ Все одно завантажити ще раз", self.cb("force", t))]])
 
+    def read_full_url(self, text, title="", who="", src=""):
+        """📖 Повна адреса сторінки «Читати повністю» або "" (немає публічної адреси бота — тоді текст іде, як раніше)."""
+        base = ((self.host.extra.get("public_base") or (lambda: ""))() or "").rstrip("/")
+        if not base:
+            return ""
+        try:
+            import readpage
+            return f"{base}/app/t/{readpage.save(self.dir, text, title, who, src)}"
+        except Exception:  # noqa: BLE001
+            log.info("read_full: не вдалося", exc_info=True)
+            return ""
+
     def in_app(self):
         return self.host.extra.get("in_app", lambda: False)()
 
@@ -3854,7 +3866,13 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                                     cap = esc(body) + tail
                                     shown.add(desc)  # уже в підписі — окремим повідомленням не дублюємо
                                 else:
-                                    cap = esc(body[:1020 - tail_len].rstrip()) + "…" + tail
+                                    rurl = self.read_full_url(desc, desc.strip().split("\n")[0][:90], who, str(job.url))
+                                    if rurl:  # 📖 одним дописом: початок у підписі + «Читати повністю» (сторінка відкривається в Telegram)
+                                        more = f' <a href="{esc(rurl)}">📖 Читати повністю</a>'
+                                        cap = esc(body[:1020 - tail_len - 20].rstrip()) + "…" + more + tail
+                                        shown.add(desc)  # окремим повідомленням текст більше не шлемо
+                                    else:
+                                        cap = esc(body[:1020 - tail_len].rstrip()) + "…" + tail
                             else:
                                 cap = tail.strip()
                             first = False

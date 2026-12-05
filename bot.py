@@ -15226,6 +15226,15 @@ async def main():
 
     app.router.routes.insert(0, _Route("/app/font/{name}", _app_font, methods=["GET"]))
 
+    async def _app_text(request):  # 📖 «Читати повністю» — повний текст допису гарною сторінкою
+        import readpage
+        page = readpage.load(Path(os.path.dirname(DB_PATH) or ".") / "plugins" / "med", request.path_params["tok"])
+        if page is None:
+            return _HTML("<h3>Текст уже прибрано (зберігається 90 днів). Він є в чаті з ботом.</h3>", status_code=404)
+        return _HTML(page)
+
+    app.router.routes.insert(0, _Route("/app/t/{tok}", _app_text, methods=["GET"]))
+
     async def _sysn_hook(request):  # 🛰 вебхук системних сповіщень: GitHub, Railway, будь-що з JSON
         if request.path_params["key"] != sysn_secret():
             return _Resp(status_code=404)
