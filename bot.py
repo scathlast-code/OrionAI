@@ -285,7 +285,8 @@ def build_providers():
                 continue
             base = c["base_url"].replace("{CF_ACCOUNT_ID}", acc)
         else:
-            key = env(c["key_env"], "")
+            key = env(c["key_env"], "") or next((v.strip() for k, v in os.environ.items()  # назва змінної іншими літерами (Cohere_API_KEY)
+                                                  if k.strip().upper() == c["key_env"] and v.strip()), "")
             if not key:
                 continue
             base = c["base_url"]
@@ -2015,6 +2016,13 @@ def compact_messages(messages, budget):
     return sys_ + keep
 
 
+def auth_headers(p):
+    h = {"Authorization": f"Bearer {p['key']}"}
+    if p["id"] == "github":  # GitHub Models просить свої заголовки
+        h.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+    return h
+
+
 async def post_chat(client, p, messages, use_tools):
     o = OPTS.get() or {}
     if p["id"] in SMALL_CTX:
@@ -2044,14 +2052,14 @@ async def post_chat(client, p, messages, use_tools):
         if stream:  # ✍️ текст з'являється, щойно модель почала писати
             idle = OLLAMA_TIMEOUT if p["id"] == "ollama_local" else STREAM_IDLE
             r = await client.send(client.build_request("POST", f"{p['base_url']}/chat/completions",
-                                                       headers={"Authorization": f"Bearer {p['key']}"}, json=body,
+                                                       headers=auth_headers(p), json=body,
                                                        timeout=httpx.Timeout(idle, connect=8)), stream=True)
             if r.status_code != 200:
                 await r.aread()
                 await r.aclose()
         else:
             r = await client.post(
-                f"{p['base_url']}/chat/completions", headers={"Authorization": f"Bearer {p['key']}"}, json=body
+                f"{p['base_url']}/chat/completions", headers=auth_headers(p), json=body
             )
     except httpx.TimeoutException:
         count_request(p["id"], error=True)
@@ -2085,6 +2093,11 @@ async def post_chat(client, p, messages, use_tools):
         count_request(p["id"], error=True)
         kind, cooldown = classify(r.status_code, r.text, r.headers)
         raise ProviderError(kind, f"HTTP {r.status_code}: {r.text[:300]}", cooldown)
+    if r.status_code != 200:  # переадресація чи інша несподіванка — пояснюємо, а не «порожня відповідь»
+        count_request(p["id"], error=True)
+        if stream:
+            await r.aclose()
+        raise ProviderError("bad_response", f"HTTP {r.status_code}: {r.text[:200] if not stream else r.headers.get('location', '')}")
     count_request(p["id"])
     ACTUAL_MODEL.set(p["model"])
     ACTUAL_BY_PID[p["id"]] = p["model"]
@@ -2100,7 +2113,7 @@ async def post_chat(client, p, messages, use_tools):
 
 
 STREAMING = env("STREAMING", "1") != "0"
-NO_STREAM = set()  # сервіси, що не вміють потокові відповіді
+NO_STREAM = {"github"}  # сервіси, що не вміють потокові відповіді (GitHub Models — відповідь цілою, так видно й помилки)
 
 
 async def read_stream(r, prog, p):
