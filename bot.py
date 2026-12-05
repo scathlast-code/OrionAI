@@ -6093,13 +6093,45 @@ class Progress:
         self.step_i, self.step_n = 0, 0
         self.typical = typical_time(title)
         self.partial, self.partial_by, self._shown = "", "", 0
+        self.history = []  # [(коли почався етап, назва)] — для «Підсумку» кроків, як у Claude
+
+    def _log(self, stage):
+        clean = re.sub(r"<[^>]+>", "", stage or "").strip()
+        if clean and (not self.history or self.history[-1][1] != clean):
+            self.history.append((time.time(), clean))
+            del self.history[:-30]
 
     def set(self, stage):
         self.stage = stage
+        self._log(stage)
 
     def step(self, i, n, label):
         """Крок i з n — для смужки прогресу."""
         self.step_i, self.step_n, self.stage = i, n, label
+        self._log(label)
+
+    def frac(self):
+        """Частка виконаного 0…1 (або None, якщо оцінити нема з чого)."""
+        sec = time.time() - self.started
+        if self.typical:
+            f = min(0.95, sec / self.typical)
+        elif self.step_n:
+            f = (self.step_i - 1 + 0.9 * (1 - math.exp(-sec / 15))) / self.step_n
+        else:
+            return None
+        return max(0.03, min(0.97, f))
+
+    def _steps_text(self):
+        """Останні етапи: ✓ — зроблено, ▸ — зараз (з тривалістю кожного)."""
+        if len(self.history) < 2:
+            return ""
+        out = []
+        hist = self.history[-5:]
+        for k, (t0, name) in enumerate(hist):
+            last = k == len(hist) - 1
+            t1 = time.time() if last else hist[k + 1][0]
+            out.append(f"{'▸' if last else '✓'} {esc(name[:70])} · {int(t1 - t0)} с")
+        return "\n" + "\n".join(out)
 
     def _bar(self):
         sec = time.time() - self.started
@@ -6110,8 +6142,8 @@ class Progress:
         else:
             return ""
         frac = max(0.03, min(0.97, frac))
-        full = round(frac * 10)
-        return "▰" * full + "▱" * (10 - full) + f" {int(frac * 100)}%"
+        full = round(frac * 12)
+        return "━" * full + "╌" * (12 - full) + f" {int(frac * 100)}%"
 
     def _text(self):
         sec = int(time.time() - self.started)
@@ -6122,8 +6154,9 @@ class Progress:
         if self.typical:
             left = int(self.typical - (time.time() - self.started))
             eta = f"\n<i>Зазвичай це ~{int(self.typical)} с" + (f", лишилось ~{left} с" if left > 2 else ", вже ось-ось") + ".</i>"
+        hist = self._steps_text()
         return (f"⏳ <b>{esc(self.title)}</b> · {dur}" + (f"\n{bar}" if bar else "")
-                + (f"\n{steps}{esc(self.stage)}" if self.stage else "") + eta + "\n<i>Працюю — відповідь прийде сюди.</i>")
+                + (hist if hist else (f"\n{steps}{esc(self.stage)}" if self.stage else "")) + eta + "\n<i>Працюю — відповідь прийде сюди.</i>")
 
     def _live(self):
         """Текст, який модель пише просто зараз (останні ~3500 символів)."""
@@ -6218,7 +6251,8 @@ def live_info(chat_id):
     out = {**v, "sec": int(time.time() - v["t0"])} if v else {"title": "", "model": "", "sec": int(time.time() - pr.started), "limit": 0}
     if pr:
         out.update(job=pr.title, stage=re.sub(r"<[^>]+>", "", pr.stage or ""), bar=pr._bar(),
-                   step=(f"Крок {pr.step_i} з {pr.step_n}" if pr.step_n else ""), total=int(time.time() - pr.started))
+                   step=(f"Крок {pr.step_i} з {pr.step_n}" if pr.step_n else ""), total=int(time.time() - pr.started),
+                   frac=pr.frac(), steps=[{"t": int(t0 - pr.started), "text": name} for t0, name in pr.history[-12:]])
         if pr.partial and not out.get("partial"):
             out["partial"] = pr.partial[-1500:]
     return out
