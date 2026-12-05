@@ -262,7 +262,7 @@ function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
       if(lastProv&&pv&&pv!==lastProv&&!String(m.text||"").startsWith("↪️")&&!ONLY){const sw=document.createElement('div');sw.className='switch';sw.innerHTML='<span></span>';
         sw.firstChild.textContent='↪️ Тепер відповідає '+avatar(pv).name+' (замість '+avatar(lastProv).name+')';main.appendChild(sw)}
       if(pv) lastProv=pv;
-      if(pv){const sm=document.createElement('small');sm.textContent=avatar(pv).name+(m.ts?' · '+new Date(m.ts*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}):'');b.appendChild(sm);
+      if(pv){const sm=document.createElement('small');sm.textContent=(res.addr===pv?'🔝 ':'')+avatar(pv).name+(m.ts?' · '+new Date(m.ts*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}):'');b.appendChild(sm);
         const lastOf=!msgs.slice(msgs.indexOf(m)+1).some(x=>x.provider===pv);  // 📊 витрати лімітів — під останньою відповіддю цієї моделі
         if(lastOf&&res.usage&&res.usage[pv]){const u=document.createElement('small');u.style.display='block';u.textContent=res.usage[pv];b.appendChild(u)}}
       const av=avaEl(pv);if(pv){av.style.cursor='pointer';av.onclick=e=>{e.stopPropagation();haptic();open_('m:minfo:'+pv,true)}}  // картка моделі: стан, ліміти, налаштування
