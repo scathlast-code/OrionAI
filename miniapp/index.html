@@ -254,7 +254,7 @@ function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
   const msgs=res.messages||[], nextProv=msgs.map((m,i)=>{for(let j=i;j<msgs.length;j++)if(msgs[j].role!=='user')return msgs[j].provider||'';return selId||''});
   if(!selId)ONLY=false;  // «Авто» — показуємо всю розмову
   msgs.forEach((m,i)=>{m._other=!!selId&&nextProv[i]!==selId});  // і відповіді інших моделей, і мої повідомлення, на які відповідали інші
-  for(const m of msgs){if(ONLY&&m._other)continue;const b=document.createElement('div');b.className='bub '+(m.role==='user'?'user':'assistant')+(m._other?' dim':'');
+  for(const m of msgs){if(ONLY&&m._other)continue;const b=document.createElement('div');b.className='bub '+(m.role==='user'?'user':'assistant')+(m._other&&m.role==='user'?' dim':'');
     if(m.role==='user')b.textContent=m.text;else b.innerHTML=sanitize(mdHtml(m.text));
     if(m.id) b.onclick=e=>{if(e.target.closest('a'))return;msgActions(m)};
     if(m.role!=='user'){
