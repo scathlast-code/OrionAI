@@ -31,6 +31,17 @@ nav button.on{color:var(--acx)}nav button.on span{filter:none;opacity:1}
 .sw{flex:none;width:46px;height:28px;border-radius:14px;background:color-mix(in srgb,var(--hint) 40%,transparent);position:relative;transition:.2s}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:.2s}
 .sw.on{background:var(--acc)}.sw.on::after{left:21px}
+/* ⏳ прогрес роботи, як у Claude: назва й час, штрихова смужка, поточний крок, розгортний «Підсумок» кроків */
+.typing.pg{display:block;max-width:100%;width:100%;padding:12px 14px;border-radius:16px;white-space:normal;color:var(--txt)}
+.pgh{display:flex;justify-content:space-between;gap:10px;font-size:15px}.pgh .tm{color:var(--hint);font-variant-numeric:tabular-nums;flex:none}
+.pgbar{display:flex;gap:4px;margin:10px 0 8px}.pgbar i{flex:1;height:4px;border-radius:2px;background:color-mix(in srgb,var(--hint) 35%,transparent)}
+.pgbar i.f{background:var(--acc)}.pgbar i.now{animation:pgp 1.1s ease-in-out infinite}
+@keyframes pgp{50%{opacity:.35}}
+.pgstep{display:flex;align-items:center;gap:8px;border:0;background:none;color:var(--hint);font:inherit;font-size:14px;padding:2px 0;cursor:pointer;width:100%;text-align:left}
+.pgstep .dots{color:var(--acc);font-size:12px;letter-spacing:-2px;flex:none}.pgstep .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pglist{margin:8px 0 2px;border-left:2px dashed var(--sep);padding-left:12px;font-size:13.5px}.pglist div{margin:6px 0;color:var(--hint)}
+.pglist div.cur{color:var(--txt)}.pglist small{color:var(--hint);margin-left:6px}
+.pgpart{margin-top:8px;color:var(--hint);font-size:13.5px;white-space:pre-wrap;max-height:9em;overflow:hidden}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 Lora,Georgia,"Times New Roman",serif}
 main{padding:14px 16px calc(92px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
@@ -179,6 +190,25 @@ function liveText(p){const L=[];
   if(p.prev)L.push('↪️ '+p.prev);
   if(p.partial)L.push('\n✍️ '+p.partial.slice(-600));
   return L.join('\n')}
+function fmtSec(n){n=Math.max(0,n|0);return n>=60?Math.floor(n/60)+' хв '+(n%60)+' с':n+' с'}
+let pgOpen=false;
+function liveView(el,p){  // багатий вигляд прогресу; той самий об'єкт, що й liveText
+  el.classList.add('pg');
+  if(!el.querySelector('.pgh')){el.innerHTML='<div class="pgh"><span class="jb"></span><span class="tm"></span></div><div class="pgbar"></div>'
+    +'<button class="pgstep"><span class="dots">⁘</span><span class="tx"></span><span class="chev">›</span></button><div class="pglist" hidden></div><div class="pgpart"></div>';
+    el.querySelector('.pgstep').onclick=()=>{pgOpen=!pgOpen;el.querySelector('.pglist').hidden=!pgOpen;el.querySelector('.chev').textContent=pgOpen?'⌄':'›'}}
+  el.querySelector('.jb').textContent=p.job||p.title||'Працюю';
+  el.querySelector('.tm').textContent=fmtSec(p.total||p.sec||0);
+  const N=24,bar=el.querySelector('.pgbar');if(bar.children.length!==N){bar.innerHTML='';for(let k=0;k<N;k++)bar.appendChild(document.createElement('i'))}
+  const f=typeof p.frac==='number'?p.frac:null,done=f==null?-1:Math.round(f*N);
+  [...bar.children].forEach((x,k)=>{x.className=f==null?(k===((p.total||0)%N)?'f now':''):(k<done?'f':k===done?'f now':'')});
+  const cur=(p.step?p.step+': ':'')+(p.stage||(p.title?'🤖 '+p.title+(p.model?' ('+p.model+')':''):'Думаю над відповіддю'));
+  el.querySelector('.pgstep .tx').textContent=cur;
+  const L=el.querySelector('.pglist');L.innerHTML='';const st=p.steps||[];
+  st.forEach((x,k)=>{const d=document.createElement('div');if(k===st.length-1)d.className='cur';d.textContent=(k===st.length-1?'▸ ':'✓ ')+x.text;
+    const sm=document.createElement('small');sm.textContent=fmtSec((k<st.length-1?st[k+1].t:(p.total||0))-x.t);d.appendChild(sm);L.appendChild(d)});
+  if(!st.length){const d=document.createElement('div');d.className='cur';d.textContent='▸ '+cur;L.appendChild(d)}
+  el.querySelector('.pgpart').textContent=p.partial?'✍️ '+p.partial.slice(-600):''}
 let lastCall=null;
 async function call(op, data, extra, quiet){
   if(!init){render({text:'<b>Відкрийте з Telegram</b>\nЗастосунок працює всередині бота: синя кнопка ліворуч від поля вводу або ⚙️ → 📱 Чат і застосунок.',rows:[]},true);return null}
@@ -302,7 +332,7 @@ async function openChats(){haptic();const r=await call('chats','chat');if(!r)ret
 async function say(){const ta=document.querySelector('#composer textarea');const t=ta.value.trim();if(!t||busy)return;ta.value='';
   const h=await call('history','chat');if(h){h.messages.push({role:'user',text:t});renderChat(h,true)}
   const tick=setInterval(async()=>{const p=await call('progress','chat',null,true);const el=document.getElementById('typing');if(!el||!p||!(p.title||p.stage))return;
-    el.textContent=liveText(p)},1000);
+    liveView(el,p)},1000);
   const res=await call('say','chat',{text:t,user:userInfo()});clearInterval(tick);if(!res)return;showResult(res)}
 function showResult(res){
   if(res.text){hist.push('chat');cur=null;render(res);return}   // плагін показав екран (новинарня, стікери, імпорт…)
@@ -610,7 +640,7 @@ async function bugSend(){const note=document.getElementById('bugtext').value.tri
   bugClose();try{const r=await fetch(new URL('improve',API.replace(/app\/api$/,'')).href,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({initData:init,marks:[m]})});toast(r.ok?'Записано — дякую! Врахую під час вдосконалення':'Не вдалося зберегти')}catch(_){toast('Не вдалося зберегти')}}
 function gpTheme(){  // фірмові кольори в обох темах Telegram; шапку й тло застосунку теж фарбуємо
-  const dark=TG?TG.colorScheme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  const dark=TG?TG.colorScheme==='dark':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('gp-dark',dark);document.documentElement.classList.toggle('gp-light',!dark);
   if(TG){try{const c=dark?'#122f41':'#ffffff';TG.setHeaderColor(c);TG.setBackgroundColor(c);TG.setBottomBarColor&&TG.setBottomBarColor(c)}catch(_){}}
 }
