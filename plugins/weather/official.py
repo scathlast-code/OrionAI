@@ -82,7 +82,8 @@ async def refresh(now: float | None = None, ask=None) -> list[dict]:
                     except Exception as exc:  # noqa: BLE001
                         log.info("офіційні: %s: %s", h, exc)
                         continue
-                    if ps and _title_ok(title, word):
+                    if ps and (_title_ok(title, word) or sum(word.lower()[:6] in (p_.get("text") or "").lower() for p_ in ps) >= 2):
+                        # назва каналу буває латиницею (NaftogazUA) — тоді звіряємо за дописами: слово має траплятися хоча б двічі
                         handles[key] = h
                         for p in ps:
                             at = W._ts(p.get("date"))
