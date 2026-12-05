@@ -4863,16 +4863,31 @@ def teams_all():
     return t if isinstance(t, list) and t else ["🌱 GreenPost"]
 
 
+def _role_of_key(x):
+    """Роль за ID або за @ніком. Нік, ID якого бот ще не знає (людина ще не натиснула «Старт»), — роль, призначена заздалегідь."""
+    k = str(x).strip()
+    uid = int(k) if k.isdigit() else uid_of(k)
+    try:
+        if uid:
+            return RL().role(uid)
+        allr = RL()._all()
+        for kk in (k, k.lower(), "@" + k.lower().lstrip("@"), k.lower().lstrip("@")):
+            r = (allr.get(kk) or {}).get("role")
+            if r:
+                return r
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def staff_key(x):
-    """Власник чи співвласник за ID або за ніком (якщо ID відомий боту)."""
-    uid = uid_of(str(x)) if not str(x).strip().isdigit() else int(str(x).strip())
-    return bool(uid) and RL().is_staff(uid)
+    """Власник чи співвласник за ID або за ніком (і тоді, коли співвласника призначено заздалегідь — за ніком)."""
+    return _role_of_key(x) in ("owner", "coowner")
 
 
 def coowner_key(x):
     """Співвласник (не власник) за ID або за ніком."""
-    uid = uid_of(str(x)) if not str(x).strip().isdigit() else int(str(x).strip())
-    return bool(uid) and RL().role(uid) == "coowner"
+    return _role_of_key(x) == "coowner"
 
 
 def teams_of(uid):
@@ -4901,6 +4916,14 @@ def team_groups(members, pre=None):
     idx = {t: i for i, (t, _m) in enumerate(out)}
     members = list(members) + [{"user_id": str(x["key"]).lower(), "name": "⏳ " + (id_label(x["key"]) or x["key"]), "username": "", "pre": True}
                                for x in (pre if pre is not None else preinvites_list()) if x.get("key")]
+    have = {str(m["user_id"]) for m in members}
+    try:  # 👑 власник і співвласники — у списку завжди, навіть якщо в учасниках їх немає (доступ через змінні сервера, ще не натиснули «Старт»)
+        for uid in RL().staff_ids():
+            if str(uid) not in have:
+                inf = uinfo_get(str(uid)) or {}
+                members.append({"user_id": str(uid), "name": inf.get("name") or "", "username": (inf.get("username") or "").lstrip("@")})
+    except Exception:  # noqa: BLE001
+        pass
     for m in members:
         if staff_key(m["user_id"]):
             out[idx[STAFF_GROUP]][1].append(m)
@@ -5044,7 +5067,7 @@ def sync_coowners():
         d = json.loads(kv_get("roles") or "{}")
     except Exception:  # noqa: BLE001
         return
-    want = [int(k) for k, v in d.items() if (v or {}).get("role") == "coowner"]
+    want = [int(k) for k, v in d.items() if (v or {}).get("role") == "coowner" and str(k).isdigit()]  # @нік, призначений заздалегідь, — не ID
     ALLOWED_USERS[:] = ENV_OWNERS + [u for u in want if u not in ENV_OWNERS]
 
 
