@@ -134,7 +134,7 @@ class StudioUI:
         if len(vis) - len(imgs) <= 0:
             return photo + caps
         row = [("🔤 Субтитри", self.cb("stu", tok, "subs")), ("✂️ Короткі ролики", self.cb("stu", tok, "clips"))]
-        brand = [("🏷 Лого GreenPost", self.cb("stu", tok, "logo"))]
+        brand = [("🏷 Лого GreenPost", self.cb("stu", tok, "logo")), ("✂️ Монтаж", self.cb("stu", tok, "mt"))]
         if set(risks) & {"music", "music_post", "rights"} or any(str(r).startswith("why:") for r in risks):
             return [[("🛡 Безпечна версія", self.cb("stu", tok, "safe"))] + brand, row] + photo + caps
         return [row, [("🛡 Без музики й водяних знаків", self.cb("stu", tok, "safe"))] + brand] + photo + caps

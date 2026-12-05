@@ -30,9 +30,9 @@ def test_avatar_menu(tmp_path):
         assert want in labels, labels
     t, rows = p.home(1)
     labels = [b[0] for r in rows for b in r]
-    assert "✂️ Монтаж і відео з фото" in labels and "👤 Аватарки" in labels and "🖼 Обкладинки" in labels
+    assert "✂️ Монтаж" not in labels and "👤 Аватарки" not in labels and "🖼 Обкладинки" not in labels
     t, rows = p.mt_screen(1)
-    assert rows[0][0][0].startswith("🎬 Відео з фото")
+    assert not any("Відео з фото" in b[0] for r in rows for b in r)
     t, rows = p.cov_screen(1)
     labels = [b[0] for r in rows for b in r]
     assert "🎨 Згенерувати фон" in labels and "🎨 Перенести в Canva" in labels

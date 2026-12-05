@@ -1126,9 +1126,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if busy:
             t += "\n\n⏳ Зараз виконується ваше завдання."
         rows = [[("🔗 Завантажити за посиланням", self.cb("url"))], [("🧽 Метадані файлу: звіт і очищення", self.cb("clean"))],
-                [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))],
-                [("✂️ Монтаж і відео з фото", self.cb("mt"))],
-                [("👤 Аватарки", self.cb("av")), ("🖼 Обкладинки", self.cb("cov"))]]
+                [("✍️ Написи й лого на своє фото чи відео", self.cb("capf"))]]  # ✂️ Монтаж, 👤 Аватарки й 🖼 Обкладинки — у «🎨 Створити»; для скачаного відео монтаж — кнопкою під ним
         if busy:
             rows.insert(0, [("⏹ Зупинити завдання", self.cb("stop"))])
         if chat in self.jobs:
@@ -1490,6 +1488,14 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "stulogot":  # ⏱ лого на відео: увесь час / лише перші 3 секунди
             self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", True))
             return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", True) else "увесь час")), None
+        if a == "stu" and y == "mt":  # ✂️ скачане відео — у список монтажу (різати, зшивати, музика…)
+            job = self.job_by(chat, x)
+            if not job:
+                return self.revive(chat, x)
+            if self.busy(chat):
+                return "⏳ Ще виконую попереднє", None
+            self._bg(chat, self.mt_add_job(chat, job))
+            return "✂️ Додаю в монтаж…", None
         if a == "stu" and y == "subs":  # 🔤 субтитри скачаного відео — той самий вибір, що й для власного: мова (і переклад), місце, шрифт
             job = self.job_by(chat, x)
             if not job:
@@ -1736,6 +1742,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             return await self.tpl_name(chat, str(data), text)
         if key == "eet":  # 🧩 свій текст чи емодзі елемента
             return await self.el_text(chat, str(data), text)
+        if key in ("cpw", "cpe"):  # ⏱ коли прибирати старий напис / ⏩ коли показувати новий
+            return self.time_windows_text(chat, key, data, text)
         if key == "cpz":  # 💾 свій розмір очищеного
             return await self.clean_size_text(chat, text)
         if key == "tadd":
