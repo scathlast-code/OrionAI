@@ -9,6 +9,19 @@
 :root{--bg:var(--tg-theme-bg-color,#0f1720);--card:var(--tg-theme-secondary-bg-color,#17212b);--txt:var(--tg-theme-text-color,#eef3f7);
 --hint:var(--tg-theme-hint-color,#8b9aa8);--acc:var(--tg-theme-button-color,#5aa9ff);--acct:var(--tg-theme-button-text-color,#fff);
 --sep:color-mix(in srgb,var(--hint) 22%,transparent);--danger:#ff6b6b}
+/* 🌿 три фірмові кольори GreenPost: зелений #2d6c4f і темно-синій #122f41 (як на лого) та білий #ffffff.
+   --acc — заливка (кнопки, вибране), --acx — акцентний ТЕКСТ (посилання, вибрана вкладка): у темній темі зелений
+   на синьому погано читається, тому там він висвітлений білим — у межах тих самих трьох кольорів. */
+:root{--gp:#2d6c4f;--gpn:#122f41;--gpw:#ffffff;--acc:var(--gp);--acct:var(--gpw);--acx:var(--gp)}
+html.gp-light{--bg:#ffffff;--card:color-mix(in srgb,#122f41 5%,#ffffff);--txt:#122f41;--hint:color-mix(in srgb,#122f41 68%,#ffffff);
+  --acc:#2d6c4f;--acct:#ffffff;--acx:#2d6c4f}
+html.gp-dark{--bg:#122f41;--card:color-mix(in srgb,#ffffff 8%,#122f41);--txt:#ffffff;--hint:color-mix(in srgb,#ffffff 60%,#122f41);
+  --acc:#2d6c4f;--acct:#ffffff;--acx:color-mix(in srgb,#2d6c4f 50%,#ffffff)}
+.top h1{font-family:Lora,Georgia,"Times New Roman",serif;font-weight:700;color:var(--txt)}
+.sec{color:var(--acx);font-weight:650}
+.card a,.bub a{color:var(--acx)}
+nav button.on{color:var(--acx)}nav button.on span{filter:none;opacity:1}
+.cell .em{background:color-mix(in srgb,var(--acc) 18%,transparent)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,system-ui,"SF Pro Text",Roboto,sans-serif}
 main{padding:14px 16px calc(92px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
@@ -581,6 +594,12 @@ async function bugSend(){const note=document.getElementById('bugtext').value.tri
   const m={where:'app',screen:cur||'',target:bugK.bug&&bugK.wish?'🐞💡 помилка й побажання':bugK.bug?'🐞 помилка':'💡 побажання',action:'',excerpt:ex,note:note||'(скриншот)',image:bugImg};
   bugClose();try{const r=await fetch(new URL('improve',API.replace(/app\/api$/,'')).href,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({initData:init,marks:[m]})});toast(r.ok?'Записано — дякую! Врахую під час вдосконалення':'Не вдалося зберегти')}catch(_){toast('Не вдалося зберегти')}}
+function gpTheme(){  // фірмові кольори в обох темах Telegram; шапку й тло застосунку теж фарбуємо
+  const dark=TG?TG.colorScheme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.classList.toggle('gp-dark',dark);document.documentElement.classList.toggle('gp-light',!dark);
+  if(TG){try{const c=dark?'#122f41':'#ffffff';TG.setHeaderColor(c);TG.setBackgroundColor(c);TG.setBottomBarColor&&TG.setBottomBarColor(c)}catch(_){}}
+}
+gpTheme();if(TG){try{TG.onEvent('themeChanged',gpTheme)}catch(_){}}
 if(TG){TG.ready();TG.expand();try{TG.BackButton.onClick(back)}catch(_){}}
 (function start(){
   if(TG && TG.isVersionAtLeast && !TG.isVersionAtLeast('6.1')){
