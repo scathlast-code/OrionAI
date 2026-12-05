@@ -8,6 +8,7 @@ def test_whatsnew_once(tmp_path):
     try:
         os.environ["MANAGER_DB_PATH"] = str(tmp_path / "m.db")
         import bot as B
+        orig = (B.whatsnew_items, B.bot_version)
         sent = []
 
         class Bot:
@@ -29,5 +30,9 @@ def test_whatsnew_once(tmp_path):
         asyncio.run(B.whatsnew_maybe(Bot(), uid, True))  # нового немає — не повторює
         assert len(sent) == 1
     finally:
+        try:
+            B.whatsnew_items, B.bot_version = orig
+        except NameError:
+            pass
         os.environ.clear()
         os.environ.update(env)

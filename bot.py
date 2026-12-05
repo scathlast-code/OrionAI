@@ -28,7 +28,7 @@ import sqlite3
 import socket
 import time
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -8458,7 +8458,7 @@ async def whatsnew_maybe(bot, uid, is_start=False):
     ver = bot_version()
     if prefs(uid).get("seen_ver") == ver:
         return
-    today = (datetime.utcnow() + timedelta(hours=2)).strftime("%Y-%m-%d")  # день за Києвом
+    today = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%d")  # день за Києвом
     new_day = prefs(uid).get("wn_day") != today
     if prefs(uid).get("seen_ver") and not (is_start or new_day):
         return  # 🆕 не після кожного оновлення: лише після /start або коли почався новий день
