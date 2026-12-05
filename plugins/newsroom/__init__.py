@@ -1809,7 +1809,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                 return JSONResponse({"ok": False, "error": "json expected"}, status_code=400)
             text = str(body.get("text") or "")[:20000]
             url = str(body.get("url") or "")[:500]
-            iid, status, dup = self.ingest("webhook", text, str(body.get("source") or "webhook")[:120], url)
+            iid, status, dup = self.ingest("webhook", text, str(body.get("source") or "webhook")[:120], url, auto_write=False)  # без дозволу не переписуємо
             if iid is None:
                 return JSONResponse({"ok": False, "error": "empty"}, status_code=400)
             return JSONResponse({"ok": True, "id": iid, "status": status, "duplicate_of": dup})
@@ -1840,7 +1840,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                         photo = await whatsapp_media(media)
                     except Exception:  # noqa: BLE001
                         log.warning("whatsapp media download failed")
-                self.ingest("whatsapp", text, f"WhatsApp +{sender}", "", photo)
+                self.ingest("whatsapp", text, f"WhatsApp +{sender}", "", photo, auto_write=False)  # без дозволу не переписуємо
             return Response(status_code=200)  # Meta чекає 200 швидко, обробка йде у фоні
 
         p = f"/{secret}/newsroom"
