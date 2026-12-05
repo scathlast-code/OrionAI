@@ -405,8 +405,8 @@ def test_calendar_grid_three_or_two_never_one():
 def test_calendar_last_row_filled_not_empty():
     from plugins.newsroom.observances import fill_last, grid_rows
     rows = grid_rows([(f"ср {d}", f"x:obcp:202612{d:02d}") for d in range(1, 32)])
-    rest = fill_last(rows, [("📄 Оригінал", "url:x"), ("ℹ️ Стан", "x:obcps")])
-    assert rows[-1][0][0] == "ср 31" and [t for t, _ in rows[-1][1:]] == ["📄 Оригінал", "ℹ️ Стан"] and rest == []
+    rest = fill_last(rows, [("📄 Файл", "url:x"), ("ℹ️ Стан", "x:obcps")])
+    assert rows[-1][0][0] == "ср 31" and [t for t, _ in rows[-1][1:]] == ["📄 Файл", "ℹ️ Стан"] and rest == []
     assert not any(d == "m:noop" for r in rows for _, d in r)
 
 
@@ -421,6 +421,7 @@ def test_replan_button_lists_topics_by_name(tmp_path):
     flat = [(t, d) for r in rows for t, d in r]
     assert not any(t.startswith("✏️") for t, _ in flat)
     rp = [d for t, d in flat if t == "🔁 Перепланувати"]
+    assert any([t for t, _ in r] == ["🔁 Перепланувати", "➕ Свій день"] for r in rows)
     assert rp and rp[0].endswith("obcr:20261205")
     _toast, (t, rows) = asyncio.run(p.route(None, None, 1, ["obcr", "20261205"]))
     names = [b[0] for r in rows for b in r]
