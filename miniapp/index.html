@@ -27,6 +27,10 @@ code,pre{font-family:ui-monospace,Menlo,monospace}
 .card a,.bub a{color:var(--acx)}
 nav button.on{color:var(--acx)}nav button.on span{filter:none;opacity:1}
 .cell .em{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+/* перемикачі замість «✅/▫️» у назві кнопки — як у налаштуваннях телефона */
+.sw{flex:none;width:46px;height:28px;border-radius:14px;background:color-mix(in srgb,var(--hint) 40%,transparent);position:relative;transition:.2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:.2s}
+.sw.on{background:var(--acc)}.sw.on::after{left:21px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 Lora,Georgia,"Times New Roman",serif}
 main{padding:14px 16px calc(92px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
@@ -361,8 +365,11 @@ function editCap(label,h){capEdit={label,size:h&&typeof h==='object'?+h.s:0};
     const x=document.createElement('button');x.textContent='↺ Стандартний';x.onclick=async()=>{document.getElementById('sheet').classList.remove('on');await call('hint',cur,{label:capEdit.label,text:null});capEdit=null;reopen()};r.appendChild(x)};
   draw();r.style.display='flex'}
 function reopen(){if(cur==='menu'){menuCache=null;openMenu(false)}else if(cur&&cur!=='chat'){curTitle='';open_(cur,false)}}
+const OFF_RE=/^(▫️|⬜️?|⚪️?|☐)\s*/;
 function drawRows(parent, rows, H){
   let list=null; H=H||[];
+  // перемикачі — лише на екранах, де справді є вимкнений пункт: інакше «✅ Схвалити» — це дія, а не перемикач
+  const toggles=(rows||[]).some(r=>r.some(([t])=>OFF_RE.test(t)));
   (rows||[]).forEach((row,ri)=>{const rh=H[ri];
     const segment = row.length>1 && row.every(([t])=>t.length<=24);
     if(segment){list=null;const g=document.createElement('div');g.className='seg';
@@ -377,9 +384,12 @@ function drawRows(parent, rows, H){
     row.forEach(([t,d],bi)=>{
       if(/^[^\p{L}]*Назад$/u.test(t)||t.startsWith('«')) return;
       if(!list){list=document.createElement('div');list.className='list';parent.appendChild(list)}
-      const s=split(t);const b=document.createElement('button');b.className='cell'+(/^🗑|видалити/i.test(t)?' danger':'');
-      b.innerHTML='<span class="em"></span><span class="lb"></span>'+(s.badge?'<span class="badge"></span>':'')+'<span class="chev">›</span>';
-      b.querySelector('.em').textContent=s.icon||'•';b.querySelector('.lb').textContent=s.rest;if(s.badge)b.querySelector('.badge').textContent=s.badge;
+      const tg=toggles?(/^(✅|☑️|🟢)\s*/.exec(t)||OFF_RE.exec(t)):null;  // кнопка-перемикач: стан — на початку назви
+      const sw=tg?(/^(✅|☑️|🟢)/.test(t)?'on':'off'):'';
+      const s=split(tg?t.slice(tg[0].length):t);const b=document.createElement('button');b.className='cell'+(/^🗑|видалити/i.test(t)?' danger':'');
+      b.innerHTML='<span class="em"></span><span class="lb"></span>'+(s.badge?'<span class="badge"></span>':'')+(sw?'<span class="sw'+(sw==='on'?' on':'')+'"></span>':'<span class="chev">›</span>');
+      if(sw)b.setAttribute('role','switch'),b.setAttribute('aria-checked',sw==='on');
+      b.querySelector('.em').textContent=s.icon||(sw?'⚙️':'•');b.querySelector('.lb').textContent=s.rest;if(s.badge)b.querySelector('.badge').textContent=s.badge;
       const h=typeof rh==='string'?rh:(rh||[])[bi];const sm=makeCap(h);if(sm)b.querySelector('.lb').appendChild(sm);
       longPress(b,t,h);b.onclick=()=>press(t,d);list.appendChild(b)});
     if(row.length>1) list=null;
