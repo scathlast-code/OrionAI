@@ -7211,6 +7211,7 @@ import lifeboat  # noqa: E402
 import appfeed  # noqa: E402
 import notify  # noqa: E402
 import collect as collect_mod  # noqa: E402
+import newstag  # noqa: E402  🏷 тема/географія/час репосту для «ок»
 
 import spaces as spaces_mod  # noqa: E402
 import translate as translate_mod  # noqa: E402
@@ -7483,16 +7484,38 @@ FWD_BURST = {}  # чат -> {"msg": надісланий «ок», "n": скіл
 FWD_GAP = 30  # секунд тиші, після яких серія закінчується
 
 
-async def _ack_forward(chat_id, msg):
-    """«ок» на перший репост серії; наступні в тій самій серії — лише лічильник у тому ж повідомленні."""
+TOPIC_N = {}  # (чат, дата) -> {тема: скільки репостів на цю тему від початку сьогоднішнього збору}
+
+
+def topic_ack(chat_id, text):
+    """«ок · ⚔️ війна · Харківщина · вночі · №3» — тема, географія, час і номер на цю тему за сьогодні."""
+    key = (chat_id, datetime.now(TZ).date().isoformat())
+    for k in [k for k in TOPIC_N if k[0] == chat_id and k != key]:
+        TOPIC_N.pop(k, None)
+    cnt = TOPIC_N.setdefault(key, {})
+    t = newstag.topic(text)[0] or "other"
+    cnt[t] = cnt.get(t, 0) + 1
+    return newstag.ack_line(text, cnt[t])
+
+
+def topic_ack_reset(chat_id):
+    for k in [k for k in TOPIC_N if k[0] == chat_id]:
+        TOPIC_N.pop(k, None)
+
+
+async def _ack_forward(chat_id, msg, text=""):
+    """«ок» з темою, географією, часом і номером на перший репост серії; наступні в тій самій серії —
+    лічильник і короткий опис останнього в тому ж повідомленні (не «ок» після кожного)."""
     now = time.time()
+    line = topic_ack(chat_id, text) if text else "ок"
     b = FWD_BURST.get(chat_id)
     if not b or now - b["t"] > FWD_GAP:
-        sent = await msg.reply_text("ок", disable_notification=True)
-        FWD_BURST[chat_id] = {"msg": sent, "n": 1, "t": now, "edit": now, "pending": False}
+        sent = await msg.reply_text(line, disable_notification=True)
+        FWD_BURST[chat_id] = {"msg": sent, "n": 1, "t": now, "edit": now, "pending": False, "last": line}
         return
     b["n"] += 1
     b["t"] = now
+    b["last"] = line
     if now - b["edit"] >= 3:
         await _burst_edit(chat_id, b)
     elif not b["pending"]:  # не частіше за раз на 3 с — останнє значення дописуємо з затримкою
@@ -7510,7 +7533,7 @@ async def _ack_forward(chat_id, msg):
 async def _burst_edit(chat_id, b):
     b["edit"] = time.time()
     try:
-        await b["msg"].edit_text(f"ок · репостів: {b['n']}")
+        await b["msg"].edit_text(f"ок · репостів: {b['n']}" + (f"\nостанній: {b['last'][5:]}" if b.get("last", "ок") != "ок" else ""))
     except Exception:  # noqa: BLE001 — повідомлення могли видалити; не лякаємо людину
         log.info("лічильник репостів не оновлено", exc_info=True)
 
@@ -7537,7 +7560,7 @@ async def take_forward(update, ctx, text, fwd=True):
         if grp in ALBUM_OK:
             return
         ALBUM_OK[grp] = now
-    await _ack_forward(chat_id, msg)  # один «ок» на серію репостів, а не після кожного
+    await _ack_forward(chat_id, msg, text or "")  # один «ок» на серію репостів, а не після кожного
     chars = BATCH.pending_chars(chat_id)
     if chars >= collect_mod.LIMIT:
         asyncio.get_running_loop().create_task(col_summarize(ctx.bot, chat_id, auto=True))
