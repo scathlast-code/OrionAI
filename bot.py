@@ -3633,11 +3633,20 @@ async def show(update: Update, text, rows, edit=True, nav=True):
     text = re.sub(r"&amp;(?:nbsp|#160|#xa0);", " ", text or "")  # 🧹 видимі «&nbsp;» з чужих текстів — у пробіл
     text = html_cut(text, 4096)  # довгий екран — обрізаємо, не розриваючи HTML-теги
     q = update.callback_query
+    SHOW_SEQ[chat] = SHOW_SEQ.get(chat, 0) + 1
     if q and edit:
+        hint = btn_hint(chat, getattr(q, "data", "") or "")
         try:
-            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup, link_preview_options=NO_PREVIEW)
+            if hint:  # 💬 підказка на 6 с згори екрана, потім зникає сама
+                await q.edit_message_text(html_cut(f"💬 <i>{esc(hint)}</i>\n\n{text}", 4096), parse_mode=ParseMode.HTML, reply_markup=markup,
+                                          link_preview_options=NO_PREVIEW)
+            else:
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup, link_preview_options=NO_PREVIEW)
             if getattr(q.message, "message_id", None):
                 LAST_MSG[chat] = (q.message.message_id, rows)
+                if hint:
+                    asyncio.get_running_loop().create_task(_unhint(q.get_bot(), chat, q.message.message_id, time.time(), text, markup,
+                                                                   SHOW_SEQ.get(chat)))
             return
         except BadRequest as e:
             if "not modified" in str(e).lower():
@@ -4508,6 +4517,7 @@ def scr_settings(chat_id):
             ("🔔 Сповіщення", "m:ntf"),
             (("🧾 " if p["footer"] else "▫️ ") + "Підпис моделі", "m:set:footer:toggle"),
         ],
+        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказка до кнопок (6 с)", "m:set:btn_hints:toggle")],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
         *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
@@ -4526,7 +4536,7 @@ def apply_setting(chat_id, key, val):
         set_pref(chat_id, key, max(2, min(8, p[key] + (1 if val == "+" else -1))))
     elif key in ("length", "shape"):
         set_pref(chat_id, key, val)
-    elif key in ("alerts", "footer"):
+    elif key in ("alerts", "footer", "btn_hints"):
         set_pref(chat_id, key, not p[key])
     elif key == "reset":
         keep = p.get("dialog")
@@ -10369,6 +10379,44 @@ def part_what(data):
     import explain
     e = explain.E.get(key) or {}
     return (e.get("what") or "").strip() if isinstance(e, dict) else ""
+
+
+HINT_SECONDS = 6
+
+
+def btn_hint(chat, data):
+    """💬 Що ви щойно відкрили, як цим користуватись і навіщо — на 6 с згори екрана (для переходів у розділи)."""
+    if not data or not prefs(chat).get("btn_hints", True) or not is_view(data) or data.startswith(("m:nav", "m:home", "m:why", "help:")):
+        return ""
+    t = PART_WHAT.get(data, "")
+    if not t and data.startswith("m:hub:") and data.split(":")[2] in HUBS:
+        t = re.sub(r"<[^>]+>", "", HUBS[data.split(":")[2]][1] or "")
+    if not t:
+        key = data.removeprefix("m:pl:").removeprefix("m:").split(":")[0]
+        import explain
+        e = explain.E.get(key) or {}
+        if isinstance(e, dict) and e.get("what"):
+            t = (e["what"].strip() + " " + (e.get("how") or "").strip()).strip()
+        elif data.startswith("m:pl:") and data.count(":") <= 3:  # корінь модуля — його опис
+            pl = PLUGINS.get(data.split(":")[2])
+            t = getattr(pl, "summary", "") if isinstance(getattr(pl, "summary", ""), str) else ""
+    t = re.sub(r"\s+", " ", t).strip()
+    return (t[:277] + "…") if len(t) > 280 else t
+
+
+SHOW_SEQ = {}  # чат -> лічильник показаних екранів (підказку прибираємо, лише якщо після неї нічого не показували)
+
+
+async def _unhint(bot, chat, mid, t0, text, markup, seq):
+    """Через 6 с прибираємо підказку — якщо людина нічого не натиснула і на повідомленні той самий екран."""
+    await asyncio.sleep(HINT_SECONDS)
+    if LAST_CB.get(chat, 0) > t0 or (LAST_MSG.get(chat) or (None,))[0] != mid or SHOW_SEQ.get(chat) != seq:
+        return
+    try:
+        await bot.edit_message_text(chat_id=chat, message_id=mid, text=text, parse_mode=ParseMode.HTML, reply_markup=markup,
+                                    link_preview_options=NO_PREVIEW)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def scr_hub(chat_id, key):

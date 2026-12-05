@@ -142,7 +142,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
     summary = ("Завантаження відео, фото, аудіо й тексту дописів за посиланням із YouTube, Instagram, TikTok, Facebook, "
                "Threads, X, Telegram, Reddit, Vimeo та сотень інших сайтів: якість, MP3, GIF, без звуку, озвучка, субтитри, "
                "таймкоди, запис ефіру, ZIP. А також звіт і очищення метаданих власних файлів.")
-    VIEWS = {"ck", "tools", "help", "arc", "arcl", "rls", "utg", "gra", "grl", "pend", "bad", "ted", "fnd"}
+    VIEWS = {"ck", "tools", "help", "arc", "arcl", "rls", "utg", "gra", "grl", "pend", "bad", "ted", "fnd", "av", "cov", "mt", "mkv"}
     # екрани, які «◀️ Назад» може відкрити знову; решта кнопок — дії (завантаження, пошук за посиланням, накладання…)
     REPLAY = VIEWS | {"dq", "cap", "tpl", "tpm", "tpe", "tel", "tea", "cookies"}
 
