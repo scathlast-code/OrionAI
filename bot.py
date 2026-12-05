@@ -7043,6 +7043,11 @@ def scr_diag(chat_id, tab="sum"):
         body, extra = links_report(chat_id)
         rows = [[(("● " if t == tab else "") + label, f"m:diag:{t}") for t, label in DIAG_TABS[:3]], [(("● " if t == tab else "") + label, f"m:diag:{t}") for t, label in DIAG_TABS[3:]]]
         return head + "\n\n" + "\n".join(body), rows + extra
+    elif tab == "why":  # 🔎 розшифровка цифр огляду: кожна проблема, суперечність і порада окремим пунктом
+        body = [f"<b>❌ Проблеми · {len(d['bad'])}</b>", *(f"• {x}" for x in d["bad"] or ["немає — усе гаразд"]), "",
+                f"<b>⚠️ Суперечності · {len(d['conflicts'])}</b>", *(f"• {x}" for x in d["conflicts"] or ["немає"]), "",
+                f"<b>💡 Поради · {len(d['tips'])}</b>", *(f"• {x}" for x in d["tips"] or ["немає — налаштовано добре"]), "",
+                f"<b>🤝 Гармонійно · {len(d['good'])}</b>", *(f"• {x}" for x in d["good"] or ["—"])]
     elif tab == "tips":
         body = ["<b>💡 Що краще увімкнути чи змінити</b>", *(f"• {t}" for t in d["tips"])] if d["tips"] else ["<b>💡 Поради</b>", "Порад немає — налаштовано добре."]
         body += ["", "<b>⚠️ Що суперечить одне одному</b>", *(f"• {c}" for c in d["conflicts"] or ["нічого"])]
@@ -7060,6 +7065,8 @@ def scr_diag(chat_id, tab="sum"):
         elif d["conflicts"]:
             body += ["", "<b>Головне зараз:</b>", *d["conflicts"][:2]]
     rows = [[(("● " if t == tab else "") + label, f"m:diag:{t}") for t, label in DIAG_TABS[:3]], [(("● " if t == tab else "") + label, f"m:diag:{t}") for t, label in DIAG_TABS[3:]]]
+    if tab != "why":
+        rows.insert(0, [("🔎 Що саме: проблеми, суперечності, поради", "m:diag:why")])
     rows.append([("🤖 Моделі", "m:md"), ("🎛 Поведінка", "m:st"), ("🧭 Меню й кнопки", "m:btn")])
     if is_admin_id(chat_id):
         rows.append([("💾 Копії", "m:bk"), ("🧩 Інтеграції", "m:svc")])
@@ -10179,6 +10186,7 @@ HUBS = {
     ]),
     "diag": ("🖥 Сервер", "Стан бота, режим роботи сервера, модулі, журнал і корисні посилання.", [
         ("🩺 Стан", "m:diag", 6, "open"),
+        ("🔎 Що саме: проблеми, суперечності, поради", "m:diag:why", 0, "open"),
         ("🛰 Системні сповіщення", "m:sysn", 6, "open"),
         ("🐞 Помилки й ідеї", "m:imp", 3, "open"),
         ("🔌 Модулі (плагіни)", "m:pl", 3, "open"),

@@ -173,11 +173,11 @@ class WeatherPlugin(Plugin):
         if data is None:
             self._om_down = time.time() + 600
             if hit and time.time() - hit[0] < 3 * 3600:  # свіжий справжній прогноз — краще, ніж помилка
-                log.warning("погода: Open-Meteo не відповідає (%s) — показую прогноз від %s", err, time.strftime("%H:%M", time.localtime(hit[0])))
+                log.info("погода: Open-Meteo не відповідає (%s) — показую прогноз від %s", err, time.strftime("%H:%M", time.localtime(hit[0])))
                 return hit[1]
             met = await self.fetch_met(pts, tz)  # 🔁 запасне джерело — MET Norway (yr.no)
             if met:
-                log.warning("погода: Open-Meteo не відповідає (%s) — прогноз від MET Norway", err)
+                log.info("погода: Open-Meteo не відповідає (%s) — прогноз від MET Norway", err)
                 self._cache[key] = (time.time() - 900, met)  # за 5 хв спробуємо Open-Meteo знову
                 return met
             if hit and time.time() - hit[0] < 12 * 3600:
