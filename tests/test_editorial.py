@@ -247,3 +247,17 @@ def test_editorial_group_can_be_deleted_with_confirmation(tmp_path):
     asyncio.run(p.route(None, None, 1, ["chdelo", "-1001234567"]))
     with closing(p.db()) as con:
         assert con.execute("SELECT COUNT(*) FROM chats WHERE id=-1001234567").fetchone()[0] == 0
+
+
+def test_task_needs_assignment_signal():
+    from types import SimpleNamespace as N
+    from plugins.editorial import Plugin
+    u1, u2 = N(id=1, is_bot=False), N(id=2, is_bot=False)
+    post = lambda **k: N(**{"forward_origin": None, "forward_date": None, "reply_to_message": None, "from_user": u1, **k})
+    assert Plugin.classify(post(), "Треба було б колись оновити сайт") == "talk"
+    assert Plugin.classify(post(), "Прошу вибачення, запізнюсь") == "talk"
+    assert Plugin.classify(post(), "Ларисо, напиши про ліси") == "task"
+    assert Plugin.classify(post(), "@valentyn підготуй огляд") == "task"
+    assert Plugin.classify(post(reply_to_message=N(from_user=u2)), "Зроби, будь ласка, картку") == "task"
+    assert Plugin.classify(post(), "Треба написати про ліси до п'ятниці") == "task"
+    assert Plugin.classify(post(), "Нове завдання: огляд тижня") == "task"
