@@ -3774,11 +3774,11 @@ def _plural(n, one, few, many):
 
 
 def home_greeting_html(g, hello=True):
-    """👋 Привітання (у застосунку) або лише підсумок (у боті): «У вас 37 завдань і 7 днів сьогодні»."""
+    """👋 Привітання (у застосунку) або лише підсумок (у боті): «37 завдань і 4 дні.»"""
     days = g.get("days") or 0
-    tail = f" і <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')} сьогодні" if days else ""
-    line = (f"У вас <b>{g['total']}</b> {g['word']}{tail}." if g['total'] else
-            (f"Відкритих завдань немає, сьогодні <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')}." if days else "Відкритих завдань немає."))
+    tail = f" і <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')}" if days else ""
+    line = (f"<b>{g['total']}</b> {g['word']}{tail}." if g['total'] else
+            (f"Відкритих завдань немає, <b>{days}</b> {_plural(days, 'день', 'дні', 'днів')}." if days else "Відкритих завдань немає."))
     return ((f"👋 <b>{g['hello']}{', ' + esc(g['name']) if g['name'] else ''}!</b>\n\n" if hello else "") + line
             + (f"\n{esc(g['sysn'])}" if g.get("sysn") else ""))
 
@@ -4807,7 +4807,7 @@ async def scr_today(chat_id):
     if news and is_admin_id(chat_id) and hasattr(news, "obs_digest"):
         try:
             text, rows = await news.obs_digest(chat_id)
-            return ag_text + "🌅 " + text, rows + extra
+            return ag_text + text, rows + extra
         except Exception:  # noqa: BLE001
             log.exception("today: зведення днів")
     if wx:
@@ -13368,7 +13368,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             room = 3900 - len(html_lib.unescape(re.sub(r"<[^>]+>", "", text))) - 10
             short, _r = await news_.obs_digest(chat_id, only=("days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan"), limit=room)
             if short:
-                text += "\n\n🌅 " + short
+                text += "\n\n" + short
         except Exception:  # noqa: BLE001
             log.exception("/start: коротке зведення дня")
     L.visit(chat_id, "m:home")
