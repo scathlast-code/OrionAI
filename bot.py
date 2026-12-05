@@ -2700,7 +2700,8 @@ async def welcome_approved(bot, user, how="за вашим дозволом"):
     member_set(user.id, "approved")
     await open_app_for(bot, user.id)
     await bot.send_message(user.id, "👋 Ласкаво просимо! Доступ до бота й застосунку відкрито.", reply_markup=menu_kb(user.id))
-    t, r = scr_home(user.id)
+    import tour
+    t, r = tour.screen(0)  # 🧭 новій людині — знайомство з ботом замість голого меню
     await bot.send_message(user.id, t, parse_mode=ParseMode.HTML, reply_markup=kb(r))
     who = esc(user.full_name) + (f" (@{esc(user.username)})" if user.username else "")
     for admin in admin_ids():
@@ -2876,6 +2877,7 @@ def help_main(open_key=None):
                 elif item in H.GENERAL:
                     buttons.append((HELP_SHORT.get(item, H.GENERAL[item][0]), f"help:g:{item}"))
             rows.extend(pairs(buttons))
+    rows.insert(0, [("🧭 Знайомство з ботом", "m:tour:0")])
     text = (
         "<b>📖 Довідка</b>\n\n"
         "Натисніть ▼, щоб розгорнути підпункти прямо під категорією. Натисніть ▲, щоб згорнути."
@@ -10155,7 +10157,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
-VIEW_ACTIONS = {"tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
+VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
                 "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
 
 
@@ -10631,6 +10633,9 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                 set_pref(chat_id, k, old[k])
         toast = "Меню повернуто, як було до об'єднання"
         screen = scr_home(chat_id)
+    elif a == "tour":  # 🧭 знайомство з ботом
+        import tour
+        screen = tour.screen(arg or 0)
     elif a == "why" and arg:
         import explain
         key = ":".join(parts[2:])
@@ -11577,7 +11582,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                     "або відкрийте застосунок синьою кнопкою «🧩 Застосунок» біля поля вводу.",
                     reply_markup=menu_kb(uid),
                 )
-                t, r = scr_home(uid)
+                import tour
+                t, r = tour.screen(0)  # 🧭 знайомство з ботом
                 await ctx.bot.send_message(uid, t, parse_mode=ParseMode.HTML, reply_markup=kb(r))
             except Exception:  # noqa: BLE001
                 log.warning("не вдалося написати новому учаснику %s", uid)

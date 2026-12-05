@@ -20,6 +20,10 @@ async def main():
     bot.set_pref(111, "btn_hints", False)
     await tg.press(111, "m:tl")
     assert not tg.last_text(111).startswith("💬")
+    await tg.press(111, "m:tour:0")
+    assert "OrionAI" in tg.last_text(111)
+    await tg.press(111, "m:tour:2")
+    assert "Новинарня" in tg.last_text(111)
     print("OK hints")
 
 asyncio.run(main())
