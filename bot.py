@@ -8452,12 +8452,17 @@ def scr_whatsnew():
     return text, [[("📖 Довідка", "help:main")], [HOME]]
 
 
-async def whatsnew_maybe(bot, uid):
+async def whatsnew_maybe(bot, uid, is_start=False):
     """Після оновлення: людина отримує одну тиху згадку «що нового» при першій своїй дії (без /start).
     Якщо людина ще не користувалась ботом після оновлення — згадка додається до ранкового зведення чи копії (див. notify)."""
     ver = bot_version()
     if prefs(uid).get("seen_ver") == ver:
         return
+    today = (datetime.utcnow() + timedelta(hours=2)).strftime("%Y-%m-%d")  # день за Києвом
+    new_day = prefs(uid).get("wn_day") != today
+    if prefs(uid).get("seen_ver") and not (is_start or new_day):
+        return  # 🆕 не після кожного оновлення: лише після /start або коли почався новий день
+    set_pref(uid, "wn_day", today)
     first = not prefs(uid).get("seen_ver")
     set_pref(uid, "seen_ver", ver)
     if first:
@@ -8757,7 +8762,9 @@ async def log_activity(update: Update, ctx):
     if not u or not is_allowed_id(u.id):
         return  # незнайомих не записуємо
     if update.effective_chat and update.effective_chat.type == "private":
-        asyncio.create_task(whatsnew_maybe(ctx.bot, u.id))  # 🆕 бот оновився — коротка тиха згадка, раз на версію
+        msg = update.effective_message
+        is_start = bool(msg and not update.callback_query and (msg.text or "").startswith("/start"))
+        asyncio.create_task(whatsnew_maybe(ctx.bot, u.id, is_start))  # 🆕 лише після /start або першої дії нового дня
     mrow = member_get(u.id)
     if mrow and not mrow.get("name"):
         with closing(db()) as con, con:
