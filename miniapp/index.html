@@ -74,7 +74,7 @@ body.marking .cell,body.marking .seg button,body.marking .card{outline:1.5px das
 .bub{max-width:86%;padding:9px 12px;border-radius:16px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
 .arow{display:flex;gap:8px;align-items:flex-end;margin:6px 0}.arow .bub{margin:0}
 .ava{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:700}
-.mbar{position:fixed;left:0;right:0;bottom:calc(116px + env(safe-area-inset-bottom));display:flex;gap:6px;overflow-x:auto;padding:6px 12px;background:var(--bg);z-index:5}.mbar button{flex:none;border:0;border-radius:16px;padding:6px 12px;background:var(--card);color:var(--txt);font:inherit;font-size:13.5px}.mbar button.on{background:var(--acc);color:var(--acct);font-weight:600}
+.mbar{position:fixed;left:0;right:0;bottom:calc(116px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px 8px;background:var(--bg);z-index:5}.mbar button{flex:none;border:0;border-radius:12px;padding:3px 8px;background:var(--card);color:var(--txt);font:inherit;font-size:12px;line-height:1.3;white-space:nowrap}.mbar .mava{width:14px;height:14px;margin-right:3px;vertical-align:-2px}.mbar .mava img{width:10px;height:10px}.mbar button.on{background:var(--acc);color:var(--acct);font-weight:600}
 .switch{text-align:center;margin:10px 0}.switch span{display:inline-block;font-size:12px;color:var(--hint);background:var(--card);border-radius:12px;padding:4px 10px}
 .bub.user{margin-left:auto;background:var(--acc);color:var(--acct);border-bottom-right-radius:5px}
 .bub.assistant{background:var(--card);border-bottom-left-radius:5px}.bub b{font-weight:650}.bub a{color:var(--acc)}.bub pre{white-space:pre-wrap;background:color-mix(in srgb,var(--hint) 14%,transparent);padding:8px;border-radius:8px;font-size:13px}.bub small{display:block;opacity:.65;font-size:11.5px;margin-top:3px}
@@ -260,7 +260,7 @@ function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
       b.onclick=async()=>{haptic();await call('screen',m.id==='auto'?'m:mmode:all':'m:pick:'+m.id);toast('Відповідає: '+(m.id==='auto'?'Авто':avatar(m.id).name));const h=await call('history','chat');if(h)renderChat(h)};bar.appendChild(b)}
     const old=document.getElementById('mbar');if(old)old.remove();bar.id='mbar';document.body.appendChild(bar)}
   if(typing){const t=document.createElement('div');t.className='typing';t.id='typing';t.textContent='Думаю над відповіддю…';main.appendChild(t)}
-  main.style.paddingBottom=res.reply?'250px':'200px';
+  {const mb_=document.getElementById('mbar');main.style.paddingBottom=((res.reply?190:140)+(mb_&&mb_.isConnected?mb_.offsetHeight:0))+'px'}  // кнопки моделей у 1–2 ряди — розмова не ховається під ними
   let c=document.getElementById('composer');
   if(!c){c=document.createElement('div');c.id='composer';c.className='composer';
     c.innerHTML='<div class="rq" id="rq"><span></span><button title="Не відповідати на це повідомлення">✕</button></div><button title="Файл або фото">📎</button><textarea placeholder="Повідомлення…"></textarea><button class="send">➤</button>';
