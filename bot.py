@@ -11142,6 +11142,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             COLLECT.pop_last(chat_id)
         elif sub == "clr":
             COLLECT.clear(chat_id)
+            topic_ack_reset(chat_id)  # нумерація «№N» за темами — з нового збору
             BATCH.reset(chat_id)
         elif sub == "out" and len(parts) > 3:
             set_pref(chat_id, "col_out", parts[3])
