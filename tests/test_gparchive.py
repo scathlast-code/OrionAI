@@ -71,3 +71,39 @@ def test_viral(tmp_path):
     p.desk.add_ours(G.GP_SRC, "https://t.me/greenpostua/999", "🔥", "новий допис", at=now - 3 * 3600, metrics={"views": 3500, "likes": 9})
     c = p.viral_candidates(now)
     assert len(c) == 1 and c[0][1][0][0] == "views"
+
+
+def test_channel_post_moves_draft_to_published(tmp_path):
+    """📤 Опубліковане в каналі зникає з «Нових»; допис без чернетки — додається в «Опубліковані»."""
+    import time as _t
+    host, bot, _ = make_host(tmp_path, lambda p, n: "{}")
+    p = News(host)
+    did = p.store.add_draft(None, {"headline": "У Карпатах побачили стадо зубрів біля села",
+                                   "body": "Стадо зубрів вийшло до людей у Карпатах. Екологи радіють."})
+    assert p.gp_add(500, "🦬 У Карпатах побачили стадо зубрів біля села\n\nСтадо вийшло до людей. #екологія", at=_t.time())
+    assert p.store.draft(did)["status"] == "published"
+    assert p.gp_add(501, "⚡️ Відключення світла в Києві\n\nЕнергетики попередили про графіки на вихідні.", at=_t.time())
+    pub = p.store.drafts(("published",), limit=10)
+    assert len(pub) == 2 and any("Відключення" in d["headline"] for d in pub)
+    assert not p.store.drafts(("draft",), limit=10)
+    # старий допис з архіву (імпорт) чернеток не створює
+    assert p.gp_add(502, "Старий допис про ліси Полісся і їхню охорону", at=_t.time() - 30 * 86400)
+    assert len(p.store.drafts(("published",), limit=10)) == 2
+
+
+def test_tag_delivery_hours(tmp_path):
+    """🕘 Тег о вибраних годинах: запускається раз у кожну з цих годин (за Києвом), а не за інтервалом."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    host, bot, _ = make_host(tmp_path, lambda p, n: "{}")
+    p = News(host)
+    kyiv = ZoneInfo("Europe/Kyiv")
+    at = lambda h, m=5: _dt.datetime(2026, 12, 5, h, m, tzinfo=kyiv).timestamp()  # noqa: E731
+    t = {"id": 7, "interval": 3600, "last_run": at(8)}
+    assert p.tag_due(t, at(10))  # без годин — за інтервалом
+    p.set_tag_hours(7, [9, 18])
+    assert not p.tag_due(t, at(10)) and p.tag_due(t, at(9, 1))
+    t["last_run"] = at(9, 2)
+    assert not p.tag_due(t, at(9, 40)) and p.tag_due(t, at(18, 0))
+    p.set_tag_hours(7, [])
+    assert p.tag_hours(7) == []

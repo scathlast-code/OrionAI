@@ -281,7 +281,9 @@ def history(B, uid, limit=40):
 def chats(B, uid):
     """Усі розмови й теки — для перемикача в застосунку."""
     cur = B.current_dialog(uid)
-    return {"current": cur, "folders": [{"id": f["id"], "name": f["name"]} for f in B.folders_list(uid)],
+    fs = B.prefs(uid).get("fsort", "name")
+    return {"current": cur, "fsort": fs, "fsort_label": B.FSORT_LABEL.get(fs, "за назвою"),
+            "folders": [{"id": f["id"], "name": f["name"], "n": f.get("nd", 0)} for f in B.folders_list(uid)],
             "dialogs": [{"id": d["id"], "title": d["title"], "folder": d["folder_id"], "n": d["n"], "updated": d["updated"], "pinned": bool(d.get("pinned_at"))}
                         for d in B.dialogs_list(uid, limit=200)]}
 
@@ -319,6 +321,26 @@ def chat_action(B, uid, body):
             if own(target):
                 B.set_pref(uid, "dialog", target)
             B.APP_REPLY[uid] = m["text"][:1500]
+    elif act == "frename" and fid and name:  # ✏️ перейменувати теку
+        B.folder_rename(fid, name)
+    elif act == "fdel" and fid:  # 🗑 тека зникає, розмови з неї — у «Без теки»
+        B.folder_delete(fid)
+    elif act == "fdelall" and fid:  # 🗑 тека разом із розмовами — у кошик
+        with B.closing(B.db()) as con:
+            ids = [r[0] for r in con.execute("SELECT id FROM dialogs WHERE folder_id=? AND chat_id=?", (fid, uid))]
+        for x in ids:
+            B.set_state("d", x, "trash")
+            if B.prefs(uid).get("dialog") == x:
+                B.set_pref(uid, "dialog", None)
+        B.folder_delete(fid)
+    elif act == "fsort":  # ↕️ сортування тек по колу
+        ks = list(B.FSORT_SQL)
+        c = B.prefs(uid).get("fsort", "name")
+        B.set_pref(uid, "fsort", ks[(ks.index(c) + 1) % len(ks)] if c in ks else "name")
+    elif act == "trash" and did and own(did):  # 🗑 розмову — у кошик
+        B.set_state("d", did, "trash")
+        if B.prefs(uid).get("dialog") == did:
+            B.set_pref(uid, "dialog", None)
     elif act == "noreply":
         B.APP_REPLY.pop(uid, None)
     elif act == "del":  # 🗑 видалити повідомлення і з розмови, і з чату з ботом
@@ -360,8 +382,12 @@ def menu(B, uid):
     g = B.home_counts(uid)  # те саме привітання й лічильник справ, що й на головному екрані бота
     greet = re.sub(r"<[^>]+>", "", B.home_greeting_html(g))
     unseen = B.FEED.unseen(uid) if hasattr(B, "FEED") else 0
-    info = [("📓", "Завдань", str(g["total"]), "m:hub:zap"),
-            ("🌅", "На сьогодні", str(g["today"]), "m:today")]
+    info = [("📓", "Завдань", str(g["total"]), "m:hub:zap")]  # «На сьогодні» — лічильником на плитці «🌅 Сьогодні», без дубля
+    today_n = g["today"] + g.get("days", 0)
+    for sec in sections:
+        for it in sec["items"]:
+            if it["data"] == "m:today" and today_n:
+                it["count"] = today_n
     if g["red"]:
         info.append(("🗞", "Редакційні", str(g["red"]), "m:pl:red"))
     info.append(("🔔", "Події", f"{unseen} нових" if unseen else "немає нових", "feed"))
@@ -485,11 +511,11 @@ async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
     text_out, rows = sink.screen or ("", [])
     replies = [t for t in (capbot.msgs.values() if capbot else []) if t and not t.startswith(("⏳", "🕒", "💭"))]
     import button_hints
-    rows = clean_rows(rows)
+    rows = B.pack_rows(clean_rows(rows))  # так само компактно, як у чаті: короткі кнопки по 2–3 в ряд
     secs = getattr(B, "HUB_LAST", {}).pop(uid, None) if op == "screen" else None
     if secs:  # об'єднаний розділ — частинами, щоб кожну можна було згорнути
         for sec in secs:
-            sec["rows"] = clean_rows([[(t, d) for t, d in r if d != "m:noop"] for r in sec["rows"]])
+            sec["rows"] = B.pack_rows(clean_rows([[(t, d) for t, d in r if d != "m:noop"] for r in sec["rows"]]))
             sec["hints"] = button_hints.apply_over(sec["rows"], button_hints.for_rows(sec["rows"]), B.prefs(uid).get("hint_over"))
     cc = getattr(B, "COPY_CARDS", {}).pop(uid, None)
     cards = None

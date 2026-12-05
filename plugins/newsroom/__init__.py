@@ -955,12 +955,12 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                 f"📋 Мої списки: {len(mine)} ({sum(l['n'] for l in mine)} каналів і чатів)\n"
                 f"📲 Підписки акаунта: {('🟢 ' + str(acc['n'])) if acc and self.mt.ready else '⚪️ не підключено'}\n"
                 f"🏠 Наші ресурси (не беремо, лише звіряємо): {ours} каналів · {self.desk.ours_count()} публікацій\n"
-                f"🏷 Теги (лише стежити): {len(self.desk.tags())}\n"
+                f"🔔 Моніторинг тем і слів: {len(self.desk.tags())}\n"
                 f"🌐 Соцмережі: {self.social_count()} акаунтів (X, Threads, Instagram, Facebook, Tumblr, YouTube)\n"
                 f"📶 RSS-стрічок: {len(self.store.sources('rss'))}")
         rows = [[("📋 Списки каналів і чатів", self.cb("L"))],
                 [("📲 Підписки акаунта", self.cb("Lacc")), ("🏠 Наші ресурси", self.cb("Ou"))],
-                [("🌐 Соцмережі", self.cb("SN")), ("🏷 Теги", self.cb("Tg"))],
+                [("🌐 Соцмережі", self.cb("SN")), ("🔔 Моніторинг слів", self.cb("Tg"))],
                 [("📶 RSS і вебхуки", self.cb("so"))],
                 [("✍️ Додати новину вручну", self.cb("in"))],
                 [("« Новинарня", self.cb())]]
@@ -1047,7 +1047,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         f = next((x for x in FILTERS if x[0] == flt), FILTERS[0])
         ds = self.store.drafts(f[2], limit=PAGE + 1, offset=offset)
         tabs = [(("● " if k == f[0] else "") + t, self.cb("ls", k)) for k, t, _ in FILTERS]
-        rows = [tabs[:2], tabs[2:]]
+        rows = [tabs[:2], tabs[2:4]]  # «🗄 Архівні» — у нижньому ряду поруч із «« Новинарня», а не окремим рядком на всю ширину
         for d in ds[:PAGE]:
             mark = URGENCY.get(d["urgency"], "") + ("🧾" if d["kind"] == "digest" else "")
             ln = f" · {length_of(d['body'])}" if d["target"] else ""
@@ -1059,7 +1059,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             nav.append(("➡️", self.cb("ls", f[0], offset + PAGE)))
         if nav:
             rows.append(nav)
-        rows.append([("« Новинарня", self.cb())])
+        rows.append([("« Новинарня", self.cb())] + tabs[4:])
         empty = "" if ds else "\n\nТут поки порожньо."
         return f"📰 <b>{f[1]}</b>" + empty, rows
 
