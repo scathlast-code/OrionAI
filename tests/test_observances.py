@@ -474,3 +474,14 @@ def test_same_topic_dedup():
     assert O.same_topic("Всесвітній день ґрунтів", "Міжнародний день ґрунтів")
     assert not O.same_topic("Міжнародний день волонтера", "Міжнародний день цивільної авіації")
     assert not O.same_topic("День матері", "День матері-героїні")
+
+
+def test_digest_weather_keeps_three_days(tmp_path):
+    """Погода в зведенні — завжди всі 3 дні, навіть коли місця й посилань мало."""
+    from plugins.newsroom.observances import ObservancesUI as Observances
+    w = "<b>🌤 Погода по Україні · 3 дні</b>\n<blockquote expandable><b>Сьогодні</b>\nа\nб\n\n<b>Завтра</b>\nв\nг\n\n<b>Післязавтра</b>\nґ\nд</blockquote>"
+    big = "<b>Дні</b>\n<blockquote expandable>" + "\n".join(f'<a href="https://x/{i}">день {i}</a> ' + "т" * 60 for i in range(80)) + "</blockquote>"
+    parts = [(big, big, 0), (w, w, 1, w)] + [(f"<b>Р{i}</b>\n<blockquote>" + "\n".join(f'<a href="https://y/{j}">р</a>' for j in range(20)) + "</blockquote>",) * 2 + (3,)
+                                                for i in range(6)]
+    out = Observances.fit(Observances.__new__(Observances), "", parts, "")
+    assert "Післязавтра" in out and "Завтра" in out
