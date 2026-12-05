@@ -7,12 +7,15 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import logging
 import re
 import sqlite3
 import time
 from contextlib import closing
 
 from plugins import Plugin as Base, esc
+
+log = logging.getLogger("orion.plugins.editorial")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, title TEXT, username TEXT, on_ INTEGER NOT NULL DEFAULT 0, seen REAL);
@@ -242,7 +245,12 @@ class Plugin(GreetUI, Base):
 
     # ---------------------------------------------------------------- 📋 завдання з контент-плану
     def sync_plan(self):
-        """Позначки «сайт / блог / соцмережі» в плані — це завдання, імена — виконавці. Від учора на 60 днів уперед."""
+        """Позначки «сайт / блог / соцмережі» в плані — це завдання, імена — виконавці. Від сьогодні на 60 днів уперед."""
+        if getattr(self, "_expired_on", None) != dt.date.today():  # ⏳ раз на день, у фоні — щоб кнопки не чекали
+            try:
+                asyncio.get_running_loop().run_in_executor(None, self._expire_safe)
+            except RuntimeError:  # циклу немає (тести, скрипти) — одразу
+                self._expire_safe()
         news = self.host.extra.get("plugin", lambda pid: None)("news")
         if not news:
             return
@@ -250,7 +258,7 @@ class Plugin(GreetUI, Base):
         with closing(self.db()) as con, con:  # хибні завдання «день сайту / день СММ» з кольорових клітинок (05.12) — прибираємо
             con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу')")
         t0 = dt.date.today()
-        lo, hi = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(days=60)).isoformat()
+        lo, hi = t0.isoformat(), (t0 + dt.timedelta(days=60)).isoformat()  # минулі дні вже в архіві — не відроджуємо
         gone = {n.upper() for n in self.people_off("archived") + self.people_off("removed")}  # архівованим і видаленим завдань не даємо
         with closing(self.db()) as con, con:
             for day, items in data.items():
@@ -265,6 +273,59 @@ class Plugin(GreetUI, Base):
                                 "VALUES(0,0,'task',?,?,?,?,?,?,?,?,?)",
                                 (i["title"], "контент-план", "" if str(i.get("author") or "").upper() in gone else (i.get("author") or ""),
                                  i.get("src") or "", time.time(), day, reason, where, key))
+
+    def next_year_day(self, title, day):
+        """Тема дня чи свято, що минуло: на яку дату вона випаде наступного року (той самий день чи перехідне свято —
+        за календарем тем дня, ±40 днів). None — наступного року такої немає (або календар тем недоступний)."""
+        news = self.host.extra.get("plugin", lambda pid: None)("news")
+        if not (news and hasattr(news, "obs_on") and hasattr(news, "_tkey")):
+            return None
+        try:
+            d0 = dt.date.fromisoformat(day)
+            key = news._tkey(title)
+            try:
+                same = d0.replace(year=d0.year + 1)
+            except ValueError:  # 29 лютого
+                same = d0.replace(year=d0.year + 1, day=28)
+            for off in [0] + [s * k for k in range(1, 41) for s in (1, -1)]:
+                x = same + dt.timedelta(days=off)
+                if any(news._tkey(r.get("title")) == key for r in news.obs_on(x) if r.get("kind") == "day"):
+                    return x
+        except Exception:  # noqa: BLE001
+            log.info("наступний рік: не визначено «%s»", title, exc_info=True)
+        return None
+
+    def _expire_safe(self):
+        try:
+            self.expire_tasks()
+        except Exception:  # noqa: BLE001
+            log.warning("завдання: прострочені не оброблено", exc_info=True)
+
+    def expire_tasks(self, today=None):
+        """⏳ Прострочені завдання: теми дня й свята з плану — переносимо на їхню дату наступного року (без виконавця:
+        люди оберуть самі), решту — в архів. Раз на день. → (перенесено, в архіві)."""
+        today = today or dt.date.today()
+        if getattr(self, "_expired_on", None) == today:
+            return 0, 0
+        self._expired_on = today
+        moved = archived = 0
+        with closing(self.db()) as con, con:
+            rs = [dict(r) for r in con.execute("SELECT * FROM items WHERE kind='task' AND hidden=0 AND done=0 AND day<>'' AND day<?",
+                                               (today.isoformat(),))]
+            for r in rs:
+                if r["chat"] == 0 and not r.get("where_"):  # тема дня / свято з плану
+                    nxt = self.next_year_day(r["text"], r["day"])
+                    if nxt:
+                        con.execute("INSERT OR IGNORE INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) "
+                                    "VALUES(0,0,'task',?,?,'',?,?,?,?,'',?)",
+                                    (r["text"], r.get("author") or "контент-план", r.get("url") or "", time.time(), nxt.isoformat(),
+                                     r.get("reason") or "", f"p{nxt.isoformat()}|{r['text']}|"))
+                        moved += 1
+                con.execute("UPDATE items SET hidden=2 WHERE id=?", (r["id"],))  # 2 — архів (не видалено: видно в історії)
+                archived += 1
+        if moved or archived:
+            log.info("завдання: перенесено на наступний рік %d, в архів %d", moved, archived)
+        return moved, archived
 
     def up(self, uid):
         with closing(self.db()) as con:
