@@ -1353,6 +1353,10 @@ def get_choice(chat_id):
 
 
 def set_choice(chat_id, provider):
+    try:
+        set_pref(chat_id, "addr", None)  # обрали кнопкою — звертання на ім'я більше не діє
+    except Exception:  # noqa: BLE001
+        pass
     with closing(db()) as con, con:
         con.execute(
             "INSERT INTO settings(chat_id, provider) VALUES (?,?) "
@@ -13745,10 +13749,10 @@ async def send_media(bot, chat_id, items):
 
 
 BADGE = {"gemini": "🔵", "openrouter": "🟣", "groq": "🟠", "mistral": "🔴", "nvidia": "🟢", "ollama_cloud": "⚫", "ollama_local": "🟤",
-         "cloudflare": "🟡", "cohere": "⚪", "github": "⬛"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
-NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок|groq|gpt-oss|гпт-осс",
+         "cloudflare": "🟡", "cohere": "⚪"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
+NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок\w*|груку|groq|gpt-oss|гпт-осс|гпт",
          "mistral": r"містрал[ья]?|mistral", "nvidia": r"нвідіа|nvidia", "cohere": r"кохер|cohere", "cloudflare": r"клаудфлер|cloudflare",
-         "github": r"гпт|gpt|чатгпт|chatgpt|гітхаб|github|копайлот|copilot", "ollama_local": r"ollama|оллама|олама"}
+         "ollama_local": r"ollama|оллама|олама"}
 
 
 def addressed_model(text):
@@ -14458,8 +14462,24 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             set_pref(chat_id, "model_mode", "one")
         await msg.reply_text(f"{BADGE.get(want, '🔁')} Тепер відповідає: {choice_label(want)}" + ("" if want == "auto" else " (якщо вона не зможе — підстрахує інша)"))
         preferred = None if want == "auto" else want
-    elif want and want != "auto":  # «хай Gemini…», «@openrouter …» — лише це повідомлення
+    elif want and want != "auto":  # «хай Gemini…», «груку, …» — ця модель відповідає в цій розмові, доки не оберуть іншу чи не почнуть нову
+        did_ = current_dialog(chat_id)
+        old_ = prefs(chat_id).get("addr") or {}
+        if old_.get("pid") != want or old_.get("did") != did_:
+            set_pref(chat_id, "addr", {"pid": want, "did": did_})
+            await msg.reply_text(f"{BADGE.get(want, '🎯')} У цій розмові тепер відповідає {PROVIDERS[want]['title']} — доки не оберете іншу кнопкою, "
+                                 "не звернетесь до іншої чи не почнете нову розмову (тоді знову «Авто»).", disable_notification=True)
         preferred = want
+    elif not want:
+        a_ = prefs(chat_id).get("addr") or {}
+        if a_.get("pid") in PROVIDERS and a_.get("did") == current_dialog(chat_id):
+            preferred = a_["pid"]  # 🎯 раніше звернулись на ім'я — та сама модель і далі в цій розмові
+        elif a_:
+            set_pref(chat_id, "addr", None)  # нова розмова — звертання скінчилось
+            if choice != "auto":
+                set_choice(chat_id, "auto")
+                set_pref(chat_id, "model_mode", "all")
+            preferred = None
     if msg.photo:
         caption = msg.caption or "Що на цьому фото?"
         file = await msg.photo[-1].get_file()
