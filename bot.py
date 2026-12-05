@@ -3689,14 +3689,16 @@ def home_counts(chat_id):
             ed_n = 0
     total = open_tasks + today_n + (ed_n or red_n)  # ed_n уже включає red_n — не рахуємо двічі
     word = "завдання" if total % 10 in (1, 2, 3, 4) and not 11 <= total % 100 <= 14 else "завдань"
-    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word}
+    sysn = SYSN.greet_line() if chat_id in ALLOWED_USERS and is_admin_id(chat_id) else ""  # 🛰 нові системні сповіщення — лише власнику
+    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word, "sysn": sysn}
 
 
 def home_greeting_html(g):
     return (f"👋 <b>{g['hello']}{', ' + esc(g['name']) if g['name'] else ''}!</b>\n\n"
             + (f"У вас <b>{g['total']}</b> {g['word']}" + (f" (на сьогодні — {g['today']})" if g['today'] else "") + ".\n"
                "Перегляньте їх у «🌅 Сьогодні» чи «📓 Записнику»." if g['total'] else
-               "Відкритих завдань немає. Що нового — у «🌅 Сьогодні»."))
+               "Відкритих завдань немає. Що нового — у «🌅 Сьогодні».")
+            + (f"\n{esc(g['sysn'])}" if g.get("sysn") else ""))
 
 
 def scr_group(chat_id, gid):
@@ -7811,6 +7813,82 @@ def scr_pay():
     return "\n".join(L), rows
 
 
+import sysnotices  # noqa: E402  🛰 системні сповіщення GitHub, Railway…
+SYSN = sysnotices.Notices(kv_get, kv_set)
+SYSN_SNOOZE = [("⏰ 1 год", 3600), ("⏰ 3 год", 3 * 3600), ("⏰ Завтра", 86400), ("⏰ Тиждень", 7 * 86400)]
+
+
+def scr_sysn(page=0):
+    """🛰 Системні сповіщення: нові зверху, кожне — «✅ прочитано» або «⏰ нагадати пізніше»."""
+    un, later = SYSN.unread(), SYSN.snoozed()
+    old = [x for x in SYSN.all() if x.get("read")][-10:]
+    L = ["🛰 <b>Системні сповіщення</b>", "Від підключених сервісів: GitHub, Railway та інших (входи в акаунт, оплата, збої розгортання).", ""]
+    if not (un or later or old):
+        L.append("Поки сповіщень немає.")
+    for x in reversed(un[-12:]):
+        L.append(f"{'❗' if x.get('imp') else '•'} {sysnotices.ICON.get(x['source'], '🛰')} <b>{esc(x['title'])}</b>"
+                 f" · {datetime.fromtimestamp(x['at'], TZ):%d.%m %H:%M}" + (f"\n  {esc(x['text'][:200])}" if x.get("text") else "")
+                 + (f"\n  <a href=\"{esc(x['url'])}\">відкрити</a>" if x.get("url") else ""))
+    if later:
+        L += ["", f"⏰ <b>Відкладено · {len(later)}</b>"] + [f"• {esc(x['title'][:80])} — нагадаю {datetime.fromtimestamp(x['snooze'], TZ):%d.%m %H:%M}" for x in later[-6:]]
+    if old:
+        L += ["", f"<i>Прочитані (останні {len(old)}): " + "; ".join(esc(x["title"][:40]) for x in reversed(old[-5:])) + "</i>"]
+    L += ["", "<i>Звідки: GitHub — змінна GITHUB_TOKEN (право notifications); Railway — RAILWAY_API_TOKEN; будь-який сервіс із вебхуками — "
+          + (f"адреса <code>{esc(WEBHOOK_BASE)}/{esc(sysn_secret())}/sysnotice</code>" if WEBHOOK_BASE else "адреса …/&lt;секрет&gt;/sysnotice")
+          + ". Листи, що приходять лише на пошту, бот бачить, якщо переслати їх на цей вебхук.</i>"]
+    rows = []
+    for x in reversed(un[-6:]):
+        rows.append([(f"✅ {x['title'][:22]}", f"m:sysn:r:{x['id']}")] + [(lbl, f"m:sysn:z:{x['id']}:{sec}") for lbl, sec in SYSN_SNOOZE[:2]])
+    if un:
+        rows.append([("✅ Усі прочитано", "m:sysn:ra"), ("⏰ Усі — завтра", "m:sysn:za")])
+    rows.append([("🔄 Перевірити зараз", "m:sysn:chk")])
+    rows.append([("« Сервер", "m:hub:diag")])
+    return "\n".join(L)[:4000], rows
+
+
+def sysn_secret():
+    s_ = kv_get("sysn_secret")
+    if not s_:
+        s_ = secrets.token_urlsafe(12)
+        kv_set("sysn_secret", s_)
+    return s_
+
+
+async def sysn_poll():
+    async with httpx.AsyncClient() as client:
+        n = 0
+        for fn in (SYSN.poll_github, SYSN.poll_railway):
+            try:
+                n += await fn(client)
+            except Exception:  # noqa: BLE001
+                log.info("системні сповіщення: опитування не вдалося", exc_info=True)
+        return n
+
+
+async def sysn_loop():
+    """🛰 Раз на 15 хв: нове від GitHub/Railway; важливе (вхід, оплата, збій) — одразу власнику; настав час «нагадати пізніше» — нагадати."""
+    await asyncio.sleep(150)
+    while True:
+        try:
+            if tg_app and NODE.active:
+                before = {x["id"] for x in SYSN.all()}
+                await sysn_poll()
+                fresh = [x for x in SYSN.all() if x["id"] not in before and x.get("imp")]
+                due = SYSN.due_reminders()
+                for x in fresh + due:
+                    for uid in ENV_OWNERS[:1]:
+                        try:
+                            await tg_app.bot.send_message(uid, ("⏰ Нагадую: " if x in due else "🛰 ") + f"<b>{esc(x['title'])}</b>"
+                                                          + (f"\n{esc(x['text'][:300])}" if x.get("text") else ""), parse_mode=ParseMode.HTML,
+                                                          reply_markup=kb([[("✅ Прочитано", f"m:sysn:r:{x['id']}"), ("⏰ Завтра", f"m:sysn:z:{x['id']}:86400")],
+                                                                           [("🛰 Усі сповіщення", "m:sysn")]]))
+                        except Exception:  # noqa: BLE001
+                            log.info("sysn: не вдалося надіслати")
+        except Exception:  # noqa: BLE001
+            log.exception("sysn loop")
+        await asyncio.sleep(900)
+
+
 async def pay_loop():
     """💳 Щомісячні нагадування про оплату сервісів — власнику, о 10:00 у вказане число."""
     import calendar as _cal
@@ -10101,6 +10179,7 @@ HUBS = {
     ]),
     "diag": ("🖥 Сервер", "Стан бота, режим роботи сервера, модулі, журнал і корисні посилання.", [
         ("🩺 Стан", "m:diag", 6, "open"),
+        ("🛰 Системні сповіщення", "m:sysn", 6, "open"),
         ("🐞 Помилки й ідеї", "m:imp", 3, "open"),
         ("🔌 Модулі (плагіни)", "m:pl", 3, "open"),
         ("⚡ Режим роботи", "m:rm", 2, "all"),
@@ -11426,6 +11505,27 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             toast = "Меню оновлено"  # нижньої клавіатури немає — окреме повідомлення не потрібне
     elif a in ("svc", "sv", "svcon", "svdis", "svls", "svdone", "svdef", "svauto", "svadd", "svtg", "svtg2", "svp", "svsend") and not is_admin_id(chat_id):
         screen = ("🔗 Сервіси підключені до акаунтів власника бота, тому доступні лише йому.", [])
+    elif a == "sysn" and not is_admin_id(chat_id):
+        screen = ("🛰 Системні сповіщення сервісів — лише для власника бота.", [])
+    elif a == "sysn":  # 🛰 m:sysn | :r:id | :ra | :z:id:сек | :za | :chk
+        sub = parts[2] if len(parts) > 2 else ""
+        if sub == "r" and len(parts) > 3:
+            SYSN.mark_read(parts[3])
+            toast = "✅ Прочитано"
+        elif sub == "ra":
+            SYSN.mark_read()
+            toast = "✅ Усі прочитано"
+        elif sub == "z" and len(parts) > 4 and parts[4].isdigit():
+            SYSN.snooze(parts[3], int(parts[4]))
+            toast = f"⏰ Нагадаю {datetime.fromtimestamp(time.time() + int(parts[4]), TZ):%d.%m %H:%M}"
+        elif sub == "za":
+            for x in SYSN.unread():
+                SYSN.snooze(x["id"], 86400)
+            toast = "⏰ Нагадаю завтра"
+        elif sub == "chk":
+            n = await sysn_poll()
+            toast = f"🔄 Нових: {n}" if n else "🔄 Нового немає"
+        screen = scr_sysn()
     elif a == "svc":
         screen = scr_services(chat_id)
     elif a == "sv":
@@ -15020,6 +15120,28 @@ async def main():
 
     app.router.routes.insert(0, _Route("/app/font/{name}", _app_font, methods=["GET"]))
 
+    async def _sysn_hook(request):  # 🛰 вебхук системних сповіщень: GitHub, Railway, будь-що з JSON
+        if request.path_params["key"] != sysn_secret():
+            return _Resp(status_code=404)
+        try:
+            payload = await request.json()
+        except Exception:  # noqa: BLE001
+            payload = {"text": (await request.body()).decode("utf-8", "replace")[:2000]}
+        added = SYSN.from_webhook(payload, dict(request.headers))
+        if added:
+            x = SYSN.all()[-1]
+            if x.get("imp") and tg_app:
+                for uid in ENV_OWNERS[:1]:
+                    try:
+                        await tg_app.bot.send_message(uid, f"🛰 <b>{esc(x['title'])}</b>" + (f"\n{esc(x['text'][:300])}" if x.get("text") else ""),
+                                                      parse_mode=ParseMode.HTML, reply_markup=kb([[("✅ Прочитано", f"m:sysn:r:{x['id']}"),
+                                                                                                    ("⏰ Завтра", f"m:sysn:z:{x['id']}:86400")]]))
+                    except Exception:  # noqa: BLE001
+                        pass
+        return _Resp(content='{"ok":true}', media_type="application/json")
+
+    app.router.routes.insert(0, _Route("/{key}/sysnotice", _sysn_hook, methods=["POST"]))
+
     async def _app_file(request):  # 📥 завантажене відео/фото для перегляду в застосунку (посилання-токен, живе 3 год)
         from starlette.responses import FileResponse
         token, name = request.path_params["token"], request.path_params["name"]
@@ -15107,6 +15229,7 @@ async def main():
         BACKGROUND.add(asyncio.create_task(lifeboat_loop()))
         BACKGROUND.add(asyncio.create_task(premium_loop()))
         BACKGROUND.add(asyncio.create_task(pay_loop()))
+        BACKGROUND.add(asyncio.create_task(sysn_loop()))
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами
         asyncio.create_task(silent_refresh_all(tg_app.bot))  # 🆕 оновлення доходить до всіх без /start
