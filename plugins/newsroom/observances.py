@@ -1436,14 +1436,7 @@ class ObservancesUI:
             rows.append([(f"✍️ Написати на тему · {len(topics)} {'▾' if t_open else '▸'}", self.cb("obh", flip("t")))])
             if t_open:
                 rows += [[(f"✍️ {clean_title(r['title'])}", self.cb("ob", r["id"]))] for r in topics]  # скорочує kb() розумно
-        auth = {}
-        for it in (self.store.get("cplan_data") or {}).get(self.today().isoformat(), []):
-            a_ = str(it.get("author") or "").strip()
-            if a_:
-                auth[canon(a_)] = a_
-        if auth:  # ✍️ виконавці дня — натиснути й побачити їхні найближчі завдання
-            btns = [(f"✍️ {k.title()}", self.cb("obau", k[:40])) for k, n in sorted(auth.items())]
-            rows += [btns[i:i + 3] for i in range(0, len(btns), 3)]
+        # ✍️ окремих кнопок з іменами виконавців тут немає: вони вже є в контент-плані (побажання редакції 05.12)
         rows.append([(f"📝 Списки дня {'▾' if l_open else '▸'}", self.cb("obh", flip("l")))])
         if l_open:
             ymd = d.strftime("%Y%m%d")
