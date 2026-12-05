@@ -4519,7 +4519,7 @@ def scr_settings(chat_id):
             ("🔔 Сповіщення", "m:ntf"),
             (("🧾 " if p["footer"] else "▫️ ") + "Підпис моделі", "m:set:footer:toggle"),
         ],
-        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказка до нових розділів (6 с, раз)", "m:set:btn_hints:toggle")],
+        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказки", "m:set:btn_hints:toggle")],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
         *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
@@ -5689,9 +5689,54 @@ def _fit_button_rows(rows):
     return out
 
 
+TRIPLE_MAX = 10  # видимих символів, щоб три кнопки стали в один ряд
+
+
+def _vis(t):
+    return len(re.sub("[\ufe0f\u200d]", "", str(t)))
+
+
+def pack_rows(rows):
+    """Компактно: однакові кнопки — один раз; поодинокі короткі кнопки, що стоять підряд, — по 3 або по 2 в ряд
+    (навігацію, сітки й кнопки «назад» не чіпаємо)."""
+    seen, dedup = set(), []
+    for row in rows:
+        r2 = []
+        for t, d in row:
+            key = (str(t), d)
+            if d and not str(d).startswith(("m:nav", "m:noop", "url:", "copy:")) and key in seen:
+                continue
+            seen.add(key)
+            r2.append((t, d))
+        if r2:
+            dedup.append(r2)
+    movable = lambda r: (len(r) == 1 and not str(r[0][1]).startswith(("m:nav", "m:noop", "m:more", "imp:"))  # noqa: E731
+                         and not str(r[0][0]).startswith("«") and not re.search(r"obcp\W?\d{8}$", str(r[0][1])))
+    out, i = [], 0
+    while i < len(dedup):
+        r = dedup[i]
+        if movable(r):
+            run = [r[0]]
+            j = i + 1
+            while j < len(dedup) and movable(dedup[j]) and len(run) < 3:
+                run.append(dedup[j][0])
+                j += 1
+            if len(run) == 3 and all(_vis(t) <= TRIPLE_MAX for t, _ in run):
+                out.append(run)
+                i = j
+                continue
+            if len(run) >= 2 and all(_vis(t) <= PAIR_MAX for t, _ in run[:2]):
+                out.append(run[:2])
+                i += 2
+                continue
+        out.append(r)
+        i += 1
+    return out
+
+
 def kb(rows):
     """Кнопки: (підпис, дані). "url:…" — посилання, "copy:…" — скопіювати текст, інше — дія бота."""
-    return InlineKeyboardMarkup([[_button(t, d) for t, d in row] for row in _fit_button_rows(rows)])
+    return InlineKeyboardMarkup([[_button(t, d) for t, d in row] for row in pack_rows(_fit_button_rows(rows))])
 
 
 async def on_ui_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

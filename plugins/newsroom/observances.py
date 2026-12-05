@@ -1650,9 +1650,12 @@ class ObservancesUI:
                 if wx.ua_day(data, 0):
                     times = (data[0].get("daily") or {}).get("time") or []
 
-                    def wx_text(notes, data=data, extra=extra, times=times):  # 3 дні: сьогодні, завтра, післязавтра
-                        days_ = [f"<b>{wx.day_title(times[i], i)}</b>\n" + wx.ua_day(data, i, notes, flush=False)
-                                 for i in range(min(3, len(times))) if wx.ua_day(data, i)]
+                    pts_ = [(n_, la_, lo_) for n_, la_, lo_, _r in __import__("plugins.weather", fromlist=["UA_POINTS"]).UA_POINTS]
+
+                    def wx_text(notes, data=data, extra=extra, times=times, pts_=pts_):  # 3 дні: сьогодні, завтра, післязавтра — стисло,
+                        # щоб усі три вмістились (детально — «🌤 Погода детально»)
+                        days_ = [f"<b>{wx.day_title(times[i], i)}</b>\n" + wx.day_summary(pts_, data, i)
+                                 for i in range(min(3, len(times))) if wx.day_summary(pts_, data, i)]
                         return ("<b>🌤 Погода по Україні · 3 дні</b>\n<blockquote expandable>" + "\n\n".join(days_)
                                 + "</blockquote>" + (("\n" + extra) if extra else ""))
             except Exception:  # noqa: BLE001
