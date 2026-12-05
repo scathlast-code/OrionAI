@@ -224,14 +224,14 @@ CATALOG = {
         "limit": None,
     },
     "github": {  # GitHub Models — та сама підписка, що й Copilot: безкоштовно з будь-яким акаунтом GitHub, ліміт на кожну модель
-        "title": "GitHub Models",
+        "title": "GPT-4.1",
         "base_url": "https://models.github.ai/inference",
         "key_env": "GITHUB_MODELS_TOKEN",
-        "model": "openai/gpt-4.1-mini",
+        "model": "openai/gpt-4.1",
         "free": True,
         "site": "github.com/settings/personal-access-tokens",
         "models_url": "github.com/marketplace?type=models",
-        "limit": ("day", 150),
+        "limit": ("day", 50),
     },
     "cohere": {
         "title": "Cohere",
@@ -4248,7 +4248,7 @@ AVA_OFFICIAL = {
     "groq": ("groq", "https://groq.com/"), "mistral": ("mistralai", "https://mistral.ai/"), "nvidia": ("NVIDIA", "https://www.nvidia.com/"),
     "ollama_cloud": ("ollama", "https://ollama.com/"), "ollama_local": ("ollama", "https://ollama.com/"),
     "cloudflare": ("cloudflare", "https://www.cloudflare.com/"), "cohere": ("cohere-ai", "https://cohere.com/"),
-    "github": ("github", "https://github.com/marketplace?type=models"),
+    "github": ("openai", "https://openai.com/"),
 }
 AVA_FOUND = {}  # pid -> [(назва, data:image)] — знайдені офіційні картинки (кеш на час роботи)
 
@@ -13675,7 +13675,7 @@ BADGE = {"gemini": "🔵", "openrouter": "🟣", "groq": "🟠", "mistral": "�
          "cloudflare": "🟡", "cohere": "⚪", "github": "⬛"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
 NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок|groq",
          "mistral": r"містрал[ья]?|mistral", "nvidia": r"нвідіа|nvidia", "cohere": r"кохер|cohere", "cloudflare": r"клаудфлер|cloudflare",
-         "github": r"гітхаб|github|копайлот|copilot", "ollama_local": r"ollama|оллама|олама"}
+         "github": r"гпт|gpt|чатгпт|chatgpt|гітхаб|github|копайлот|copilot", "ollama_local": r"ollama|оллама|олама"}
 
 
 def addressed_model(text):

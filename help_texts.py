@@ -324,7 +324,7 @@ MODEL_SHORT = {
     "openrouter": "один ключ до багатьох моделей",
     "cloudflare": "моделі на мережі Cloudflare, денна квота",
     "cohere": "пробний ключ, малий місячний ліміт",
-    "github": "GPT-4.1 та інші через GitHub (як Copilot), безкоштовно з лімітом",
+    "github": "GPT-4.1 від OpenAI через GitHub, безкоштовно з лімітом",
     "ollama_local": "на вашому комп'ютері, приватно, без лімітів",
 }
 
@@ -566,7 +566,7 @@ MODEL_HELP["cloudflare"] = """<b>Cloudflare Workers AI</b>
 • «Ключ недійсний» — у токена немає прав Workers AI або Account ID від іншого акаунта.
 • «Денний ліміт» — 10 000 нейронів вичерпано."""
 
-MODEL_HELP["github"] = """<b>GitHub Models</b>
+MODEL_HELP["github"] = """<b>GPT-4.1 (через GitHub Models)</b>
 
 <b>Що це</b>
 Безкоштовний доступ до моделей OpenAI (GPT-4.1, GPT-4o), Llama, Mistral, DeepSeek та інших через ваш акаунт GitHub — той самий доступ, що й у Copilot. Картка не потрібна.
@@ -1271,7 +1271,7 @@ PAID_HELP["cloudflare"] = """<b>💳 Cloudflare Workers AI: платний до�
 
 Ціни: developers.cloudflare.com/workers-ai/platform/pricing"""
 
-PAID_HELP["github"] = """<b>💳 GitHub Models: платний доступ</b>
+PAID_HELP["github"] = """<b>💳 GPT-4.1 через GitHub: платний доступ</b>
 
 <b>Як працює</b>
 У налаштуваннях GitHub можна ввімкнути платне використання моделей — більші ліміти й довші запити, оплата за використане. Без цього працює безкоштовно з денним лімітом.
