@@ -380,7 +380,8 @@ SPACE_WORLD = {
     "spacecom": ("Space.com", "https://www.space.com/feeds/all"),
 }
 SPACE_UA = {
-    "nkau": ("ДКА України", "https://www.nkau.gov.ua/rss"),
+    # сайт ДКА з простроченим сертифікатом — через пошук новин
+    "nkau": ("ДКА України", "https://news.google.com/rss/search?q=site%3Ankau.gov.ua+when%3A7d&hl=uk&gl=UA&ceid=UA:uk"),
     "space_ua_news": ("Космос · Україна", "https://news.google.com/rss/search?q=%D0%BA%D0%BE%D1%81%D0%BC%D1%96%D1%87%D0%BD%D0%B0+%D0%BF%D1%80%D0%BE%D0%B3%D1%80%D0%B0%D0%BC%D0%B0+%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D0%B8+OR+%D0%94%D0%B5%D1%80%D0%B6%D0%BA%D0%BE%D1%81%D0%BC%D0%BE%D1%81+OR+%D0%9A%D0%91+%D0%9F%D1%96%D0%B2%D0%B4%D0%B5%D0%BD%D0%BD%D0%B5+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
 }
 WORLD_RSS.update(SPACE_WORLD)
