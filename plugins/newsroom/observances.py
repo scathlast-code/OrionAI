@@ -34,6 +34,16 @@ SUBS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 def sub_count(n):
     """Кількість у дужках дрібними цифрами: 29₍₃₎ — щоб влазило в клітинку календаря."""
     return f"₍{str(n).translate(SUBS)}₎" if n else ""
+
+
+SUPS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def sup_count(n):
+    """Скільки тем дня знайшов бот сам — верхніми дрібними цифрами: 16⁽⁵⁾ (у плані — нижніми ₍₃₎)."""
+    return f"⁽{str(n).translate(SUPS)}⁾" if n else ""
+
+
 WD = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"]
 KINDS = {"day": "📌 день", "week": "🗓 тиждень", "month": "📆 місяць / місячник", "year": "🎆 рік"}
 
@@ -435,6 +445,16 @@ class ObservancesUI:
             except Exception:  # noqa: BLE001
                 return []
 
+        noai_ = bool(self.store.get("cplan_noai"))
+
+        def found_days(x, its):  # теми дня, які бот знайшов сам (Вікіпедія, канали, ваші записи), без тих, що вже є в плані
+            try:
+                have = {self._tkey(i.get("title")) for i in its}
+                return [r for r in self.obs_on(x) if r["kind"] == "day" and r.get("source") != "Контент-план"
+                        and r.get("title") and self._tkey(r["title"]) not in have]
+            except Exception:  # noqa: BLE001
+                return []
+
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             its = data.get(x.isoformat(), [])
@@ -443,9 +463,13 @@ class ObservancesUI:
             kinds = [CP_LETTER[w] for w in ("Сайт", "Блог", "Соцмережі") if any(i.get("where") == w for i in its)]
             mark = "ˣ" if len(kinds) == 3 else "".join(kinds)
             imp = IMP_MARK if any(self.db_imp_title(i.get("title")) for i in its) else ""
+            found = [] if noai_ else found_days(x, its)  # 🔎 теми дня, які бот знайшов сам (не з плану) — теж позначаємо
+            if not imp and any(r.get("imp_") or self.db_imp_title(r.get("title")) for r in found):
+                imp = IMP_MARK
             suf = (imp + mark)[:2]
             # у клітинці — лише число (7 кнопок у ряд на телефоні вміщають 2–3 знаки); кількість і позначки — у тексті над календарем
-            num = (f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its)) + suf
+            num = ((f"▹{day}" if x == today else f"›{day}" if (day_mode and x == sel) else f"{day}") + sub_count(len(its))
+                   + (sup_count(len(found)) if found else "") + suf)
             ini = "".join(initials(x, its))  # виконавці — літерами на самій кнопці
             label = f"{WD[x.weekday()]} {num}" + (f" {ini}" if ini else "")  # день тижня — обов'язково, у кожній даті
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
@@ -459,7 +483,8 @@ class ObservancesUI:
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
-                 "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
+                 "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань у плані · ⁽⁵⁾ — скільки тем дня знайшов бот сам "
+                 "(у режимі «без ШІ» не показується) · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
