@@ -509,17 +509,17 @@ class DeskUI:
             title, desc = tp["title"], "ключові слова: " + tp["keywords"]
         children = [t for t in self.desk.topics() if t["key"].startswith(key + "_")]
         rows = [[(t["title"], self.cb("Dm", t["key"]))] for t in children]
-        rows += [[(SIZES[s][0], self.cb("Dgo", key, s))] for s in ("short", "news", "big")]
-        rows.append([("🔎 Лише знайти, не писати", self.cb("Dfind", key)), ("⏰ За розкладом", self.cb("sch", key))])
+        # спершу лише знайти; про що писати (одну чи кілька знахідок разом) і якого розміру — обираєте вже у списку знайденого
+        rows.append([("🔎 Знайти", self.cb("Dfind", key)), ("⏰ За розкладом", self.cb("sch", key))])
         rows.append([("« Знайти й написати", self.cb("D"))])
-        word = "\n📄 Велика стаття одразу йде у Word українською й російською." if self.store.get("word_bilingual") else ""
-        return (f"{esc(title)}\n<i>{esc(desc)}</i>\n\nЩо написати?\n" + "\n".join(f"{SIZES[s][0]} — {SIZES[s][1]}" for s in SIZES) + word), rows
+        return f"{esc(title)}\n<i>{esc(desc)}</i>", rows
 
     def finds_screen(self, origin, ref, sort="prio", offset=0, only_ids=None, title=None, folder=None):
         fs = self.desk.finds(origin=origin, ref=ref, folder=folder, ids=only_ids, sort=sort, limit=9, offset=offset)
         name = title or ("🏷 " + (self.desk.tag(ref) or {}).get("query", "") if origin == "tag" else FOLDERS.get(folder, "🔎 Знайдене"))
-        lines = [f"<b>{esc(name)}</b>", ""]
-        rows, nums = [], []
+        lines = [f"<b>{esc(name)}</b>", "", "☐ — оберіть одну чи кілька знахідок, потім «✍️ Написати з обраних» і розмір.", ""]
+        rows, nums, picks = [], [], []
+        sel = self.picked()
         last_g = None
         for n, f in enumerate(fs[:8], offset + 1):
             sc = f["score"]
@@ -531,9 +531,14 @@ class DeskUI:
                          f"   {esc(f['source'] or domain(f['url']))} · {age(f['published'])}" + (f" · {esc(sc.get('topic'))}" if sc.get("topic") else "")
                          + (f"\n   {esc(short(f['snippet'], 140))}" if f["snippet"] else "") + (f"\n   {esc(f['url'][:120])}" if f["url"] else ""))
             nums.append((f"{n} ⋯", self.cb("Fi", f["id"])))
+            picks.append((("☑️ " if f["id"] in sel else "☐ ") + str(n), self.cb("Fp", f["id"], f"{origin or ''}|{ref if ref is not None else ''}|{sort}|{offset}")))
         if not fs:
             lines.append("Порожньо.")
         rows += [nums[i:i + 4] for i in range(0, len(nums), 4)]
+        if fs:  # ☑️ обрати одну чи кілька знахідок → потім розмір
+            rows += [picks[i:i + 4] for i in range(0, len(picks), 4)]
+            if sel:
+                rows.append([(f"✍️ Написати з обраних · {len(sel)}", self.cb("Fpw")), ("✖️ Зняти вибір", self.cb("Fpc"))])
         if origin and ref is not None and not only_ids:
             srt = [(("● " if sort == k else "") + t, self.cb("Fl", origin, ref, k)) for k, t in SORTS]
             rows += [srt[:3], srt[3:]]
@@ -548,6 +553,9 @@ class DeskUI:
             rows.append([("📚 Біг ньюз із верхніх", self.cb("Fbig", fs[0]["id"]))])
         rows.append([("🔎 Знайти й написати", self.cb("D"))])
         return "\n".join(lines)[:4000], rows
+
+    def picked(self):
+        return [int(x) for x in (self.store.get("find_pick") or [])]
 
     def F_card(self, fid):
         f = self.desk.find(fid)
@@ -751,8 +759,11 @@ class DeskUI:
         cancel = [[("✖️ Скасувати", "m:cancel")]]
         if a == "D":
             return None, self.D_home(chat)
-        if a == "Dm":
-            return None, self.D_mode(x)
+        if a == "Dm":  # 🔥 Гарячі, ♾ Вічні… — одразу шукаємо; що й якого розміру писати — у списку знайденого
+            if not [t for t in self.desk.topics() if t["key"].startswith((x or "") + "_")]:
+                a, y = "Dfind", None
+            else:
+                return None, self.D_mode(x)
         if a == "Dgo":
             self._bg(self.run_mode(chat, x, y))
             return "🔎 Шукаю й пишу…", ("🔎 <b>Шукаю, оцінюю й пишу</b>\nУ чаті з ботом з'явиться повідомлення з ходом роботи (крок і секунди), потім — список знайденого й чернетка.\nЯкщо ШІ відмовиться — там будуть «📋 Промт для іншого ШІ» і «🔁 Іншою моделлю».",
@@ -795,7 +806,10 @@ class DeskUI:
                     return await self.host.notify(chat, "🔎 Нічого свіжого не знайшов.")
                 await self.host.notify(chat, *self.finds_screen("mode", run, "prio", 0))
             self._bg(only_find())
-            return "🔎 Шукаю…", ("🔎 Шукаю — список прийде окремим повідомленням.", [[("🔎 Знайти й написати", self.cb("D"))]])
+            title_ = MODES.get(x, (None,))[0] or (self.desk.topic(x) or {}).get("title", x)
+            return "🔎 Шукаю…", (f"🔎 <b>{esc(title_)}</b>: шукаю — список прийде окремим повідомленням.\n"
+                                 "Там оберете одну чи кілька знахідок (☐), а потім — якого розміру писати.",
+                                 [[("⏰ За розкладом", self.cb("sch", x)), ("« Знайти й написати", self.cb("D"))]])
         if a == "Ds":
             return None, self.desk_settings()
         if a == "Dst":
@@ -814,6 +828,37 @@ class DeskUI:
             return None, self.finds_screen(None, None, "time", 0, folder=x)
         if a == "Fi":
             return None, self.F_card(int(x))
+        if a == "Fp":  # ☐/☑️ вибір знахідки (кілька — у одну новину)
+            sel = self.picked()
+            fid = int(x)
+            sel = [i for i in sel if i != fid] if fid in sel else sel + [fid]
+            self.store.set("find_pick", sel[-8:])
+            origin, ref, sort, off = ((y or "") + "|||").split("|")[:4]
+            back = self.finds_screen(origin or None, (int(ref) if ref.isdigit() else ref) if ref else None, sort or "prio", int(off or 0)) \
+                if origin else self.F_card(fid)
+            return None, back
+        if a == "Fpc":
+            self.store.set("find_pick", [])
+            return "Вибір знято", self.D_home(chat)
+        if a == "Fpw":  # розмір — уже після вибору, про що писати
+            sel = self.picked()
+            fs = [D.find(i) for i in sel]
+            fs = [f for f in fs if f]
+            if not fs:
+                return "Нічого не обрано", self.D_home(chat)
+            lines = ["✍️ <b>Написати з обраних</b>", ""] + [f"• {esc(short(f['title'], 100))}" for f in fs] + ["", "Якого розміру?"]
+            lines += [f"{SIZES[s_][0]} — {SIZES[s_][1]}" for s_ in ("short", "news", "big")]
+            return None, ("\n".join(lines), [[(SIZES[s_][0], self.cb("Fpg", s_)) for s_ in ("short", "news", "big")], [("✖️ Зняти вибір", self.cb("Fpc"))]])
+        if a == "Fpg":
+            fs = [f for f in (D.find(i) for i in self.picked()) if f]
+            if not fs:
+                return "Нічого не обрано", self.D_home(chat)
+            self.store.set("find_pick", [])
+            size = x if x in SIZES else "news"
+            self._bg(self.compose(chat, fs, size, "big" if size == "big" else size,
+                                  "Об'єднай ці матеріали в одну публікацію." if len(fs) > 1 else ""))
+            return "✍️ Пишу…", (f"✍️ <b>Пишу</b> · {SIZES[size][0]} з {len(fs)} {'матеріалу' if len(fs) == 1 else 'матеріалів'} — чернетка прийде окремим повідомленням.",
+                               [[("🔎 Знайти й написати", self.cb("D"))]])
         if a == "Fw":
             f = D.find(x)
             same = [g for g in D.finds(sort="prio", limit=40) if g["story_id"] == f["story_id"] and g["id"] != f["id"]] if f["story_id"] else []
