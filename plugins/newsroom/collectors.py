@@ -27,7 +27,8 @@ UA = "Mozilla/5.0 (compatible; OrionAI-Newsroom/2.1)"
 # ==================================================================== web (t.me/s)
 POST_RE = re.compile(r'data-post="([A-Za-z0-9_]+)/(\d+)"')
 TEXT_RE = re.compile(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', re.S)
-FWD_RE = re.compile(r'tgme_widget_message_forwarded_from_name"[^>]*href="https://t\.me/([A-Za-z0-9_]+)')
+FWD_RE = re.compile(r'tgme_widget_message_forwarded_from_name"[^>]*href="https://t\.me/([A-Za-z0-9_]+)(?:/(\d+))?')
+REPLY_RE = re.compile(r'<a class="tgme_widget_message_reply"[^>]*href="https://t\.me/[A-Za-z0-9_]+/(\d+)"[^>]*>.*?</a>', re.S)
 PHOTO_RE = re.compile(r"tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)")
 TIME_RE = re.compile(r'<time[^>]*datetime="([^"]+)"')
 VIEWS_RE = re.compile(r'tgme_widget_message_views">([^<]+)<')
@@ -62,13 +63,17 @@ def parse_preview(page: str):
     posts = []
     for i, m in enumerate(marks):
         chunk = page[m.start(): marks[i + 1].start() if i + 1 < len(marks) else len(page)]
+        rp = REPLY_RE.search(chunk)  # відповідь на інший допис: його цитата — не текст цього допису
+        if rp:
+            chunk = chunk[:rp.start()] + chunk[rp.end():]
         t = TEXT_RE.search(chunk)
         ph = PHOTO_RE.search(chunk)
         tm = TIME_RE.search(chunk)
         fw = FWD_RE.search(chunk)
         vw = VIEWS_RE.search(chunk)
         posts.append({"id": int(m.group(2)), "text": strip_html(t.group(1)) if t else "",
-                      "photo": ph.group(1) if ph else "", "date": tm.group(1) if tm else "", "fwd": fw.group(1).lower() if fw else "",
+                      "photo": ph.group(1) if ph else "", "date": tm.group(1) if tm else "", "fwd": (fw.group(1).lower() + (f"/{fw.group(2)}" if fw.group(2) else "")) if fw else "",
+                      "reply_to": int(rp.group(1)) if rp else 0,
                       "metrics": {"views": count_num(vw.group(1)) if vw else 0}})
     uniq = {p["id"]: p for p in posts}
     return title, [uniq[k] for k in sorted(uniq)]
@@ -124,7 +129,8 @@ def fwd_of(message) -> str:
     f = getattr(message, "fwd_from", None)
     pid = getattr(f, "from_id", None) if f else None
     cid = getattr(pid, "channel_id", None)
-    return f"-100{cid}" if cid else ""
+    post = getattr(f, "channel_post", None) if f else None
+    return (f"-100{cid}" + (f"/{post}" if post else "")) if cid else ""
 
 
 class MTProto:

@@ -501,6 +501,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         fwd = (str(fch.id) if fch else "")
         if fch is not None and fch.username and fch.username.lower() in self.echo.our_refs():
             fwd = fch.username.lower()
+        if fwd and getattr(fo, "message_id", None):
+            fwd += f"/{fo.message_id}"  # конкретний оригінальний допис, а не «щось із каналу»
         await self._take_source(found, post.message_id, text, photo, url, ch.title or "", via="bot", fwd=fwd)
 
     # ================================================================ списки: збір
@@ -526,7 +528,9 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         if not self.store.seen_once(key):
             return False
         body = (text or "").strip()
-        if e.get("auto") == "ours":  # наш ресурс: не беремо, лише запам'ятовуємо для звірки
+        ours_e = next((x for x in entries if x.get("auto") == "ours"), None)
+        if ours_e or self.is_our_chat(e, url):  # наш ресурс — навіть якщо він є ще й в інших списках: лише для звірки
+            e = ours_e or e
             if body:
                 self.desk.add_ours(e["label"] or title or e["title"], url, "", body, at=at, platform=platform, metrics=metrics)
             return False
@@ -556,6 +560,14 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             self.lists.update_entry(e["id"], taken=e["taken"] + 1)
             return True
         return False
+
+    def is_our_chat(self, e, url=""):
+        """Наш власний канал/сайт за стабільними ознаками: id чату, username, посилання — незалежно від списків."""
+        refs = self.echo.our_refs()
+        cid, ref = str(e.get("chat_id") or ""), str(e.get("ref") or "").lstrip("@").lower()
+        if (cid and (cid in refs or cid == str(self.store.get("publish_chat") or ""))) or (ref and ref in refs):
+            return True
+        return self.echo.own_url(url)
 
     async def _check_entry(self, e, force=False):
         """Перевіряє одне джерело зі списку. -> скільки нових матеріалів узято."""
@@ -772,7 +784,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         icon, title = ECHO_KINDS[rec["kind"]]
         o = rec.get("ours")
         text = (f"{icon} <b>{title}</b> нашої новини\n\n"
-                + (f"🏠 Наша: {esc(o['title'][:120])}\n{esc(o['url'])}\n\n" if o else "")
+                + (f"🏠 Наша: {esc(o['title'][:120])}\n{esc(o['url'])}\n\n" if o else
+                   ("🏠 Який саме наш допис — не визначено (немає ні номера, ні схожого тексту).\n\n" if rec["kind"] == "repost" else ""))
                 + f"📡 {esc(rec['source'])}" + (f"\n{esc(rec['url'])}" if rec["url"] else "")
                 + (f"\nЗбіг: {int(rec['score'] * 100)} %" if rec["score"] else "")
                 + ("\n✅ з посиланням на нас" if rec["attributed"] else ("\n⚠️ без посилання на нас" if rec["kind"] != "repost" else ""))
