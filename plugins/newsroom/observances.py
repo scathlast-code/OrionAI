@@ -516,9 +516,8 @@ class ObservancesUI:
                  "(у режимі «без ШІ» не показується) · ▹ — сьогодні · › — обраний день. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
-            ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
-            # ✏️ олівці — по одному на кожну тему обраного дня (✏️1 — правити 1-шу тему…), без порожніх клітинок
-            rows[-2:-2] = [ed[i:i + 7] for i in range(0, len(ed), 7)] + [
+            # ✏️ правка тем — під однією кнопкою «Перепланувати»: там теми названі, а не пронумеровані олівці
+            rows[-2:-2] = ([[("🔁 Перепланувати", self.cb("obcr", f"{sel:%Y%m%d}"))]] if items_ else []) + [
                 [("➕ Тема", self.cb("obca", f"{sel:%Y%m%d}.topics")), ("➕ Сайт", self.cb("obca", f"{sel:%Y%m%d}.site")),
                  ("➕ Блог", self.cb("obca", f"{sel:%Y%m%d}.blog")), ("➕ Соцм.", self.cb("obca", f"{sel:%Y%m%d}.smm"))]]
         if day_mode:
@@ -609,6 +608,26 @@ class ObservancesUI:
                 + (f"3. Поділитися таблицею з <code>{esc(em)}</code> як редактор.\n" if em else
                    "3. Поділитися таблицею з адресою сервісного акаунта (бот покаже її, щойно ключ буде доданий) як редактор.\n")
                 + "\nБот змінює лише ту клітинку, яку ви відредагували, і тільки після вашого «✅ Зберегти».")
+
+    def cplan_replan(self, chat, ymd):
+        """🔁 Перепланувати день: кожна тема плану — кнопкою з її назвою; торкнулись — правите саме її."""
+        ymd = ymd if ymd and len(ymd) == 8 and ymd.isdigit() else self.today().strftime("%Y%m%d")
+        back = [[("« План дня", self.cb("obcp", ymd))]]
+        if not self.host.is_admin(chat):
+            return "Правити план можуть лише адміністратори.", back
+        day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        items = (self.store.get("cplan_data") or {}).get(day, [])
+        if not items:
+            return f"🔁 <b>Перепланувати · {ymd[6:]}.{ymd[4:6]}</b>\n\nНа цей день у плані порожньо.", back
+        rows = []
+        for k, it in enumerate(items[:20]):
+            t = str(it.get("title") or "")
+            t = t if len(t) <= 30 else t[:29].rstrip() + "…"
+            who = f" · {canon(it['author'])}" if it.get("author") else ""
+            where = f"{CP_ICON.get(it['where'], '📍')} " if it.get("where") else ""
+            rows.append([(f"✏️ {where}{t}{who}"[:60], self.cb("obce", f"{ymd}.{k}"))])
+        return (f"🔁 <b>Перепланувати · {ymd[6:]}.{ymd[4:6]}</b>\n\nОберіть тему, яку змінити або прибрати. "
+                "Правка йде просто в таблицю — лише після вашого «✅ Зберегти»."), rows + back
 
     async def cplan_edit_route(self, chat, a, x):
         from . import gsheets as G
@@ -2162,6 +2181,8 @@ class ObservancesUI:
             return None, ("🔗 Надішліть посилання на контент-план (Google Таблицю або файл у Google Диску).", [[("« Стан", self.cb("obcps"))]])
         if a in ("obce", "obca", "obcd", "obcw", "obcx"):
             return await self.cplan_edit_route(chat, a, x)
+        if a == "obcr":
+            return None, self.cplan_replan(chat, x)
         if a == "obsec":
             k, _, ymd = (x or "").partition(".")
             return None, self.obs_section(chat, k, ymd or self.today().strftime("%Y%m%d"))

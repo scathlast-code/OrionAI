@@ -408,3 +408,21 @@ def test_calendar_last_row_filled_not_empty():
     rest = fill_last(rows, [("📄 Оригінал", "url:x"), ("ℹ️ Стан", "x:obcps")])
     assert rows[-1][0][0] == "ср 31" and [t for t, _ in rows[-1][1:]] == ["📄 Оригінал", "ℹ️ Стан"] and rest == []
     assert not any(d == "m:noop" for r in rows for _, d in r)
+
+
+def test_replan_button_lists_topics_by_name(tmp_path):
+    import asyncio
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 2)
+    p.host.is_admin = lambda c: True
+    p.store.set("cplan_data", {"2026-12-05": [{"title": "День волонтера", "author": "Валентин", "where": ""},
+                                              {"title": "Ліси Полісся", "author": "", "where": "Сайт"}]})
+    _t, rows = p.cplan_screen(1, "20261205")
+    flat = [(t, d) for r in rows for t, d in r]
+    assert not any(t.startswith("✏️") for t, _ in flat)
+    rp = [d for t, d in flat if t == "🔁 Перепланувати"]
+    assert rp and rp[0].endswith("obcr:20261205")
+    _toast, (t, rows) = asyncio.run(p.route(None, None, 1, ["obcr", "20261205"]))
+    names = [b[0] for r in rows for b in r]
+    assert any("День волонтера" in n for n in names) and any("🌐 Ліси Полісся" in n for n in names), names
+    assert any(b[1].endswith("obce:20261205.1") for r in rows for b in r)
