@@ -487,6 +487,7 @@ class ObservancesUI:
             except Exception:  # noqa: BLE001
                 return []
 
+        found_n = 0
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             its = data.get(x.isoformat(), [])
@@ -495,7 +496,8 @@ class ObservancesUI:
             kinds = [CP_LETTER[w] for w in ("Сайт", "Блог", "Соцмережі") if any(i.get("where") == w for i in its)]
             mark = "ˣ" if len(kinds) == 3 else "".join(kinds)
             imp = IMP_MARK if any(self.db_imp_title(i.get("title")) for i in its) else ""
-            found = [] if noai_ else found_days(x, its)  # 🔎 теми дня, які бот знайшов сам (не з плану) — теж позначаємо
+            found = [] if noai_ else found_days(x, its)
+            found_n += len(found)  # 🔎 теми дня, які бот знайшов сам (не з плану) — теж позначаємо
             if not imp and any(r.get("imp_") or self.db_imp_title(r.get("title")) for r in found):
                 imp = IMP_MARK
             suf = (imp + mark)[:2]
@@ -514,7 +516,8 @@ class ObservancesUI:
         rows.append(rest)  # може бути й порожнім — тоді прибираємо нижче (індекси rows[-2:-2] мають лишитися тими самими)
         rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
-        lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
+        lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n + found_n}"
+                 + (f" (у файлі плану {month_n}, знайшов бот {found_n})" if found_n else ""),
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
                  "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань у плані · ⁽⁵⁾ — скільки тем дня знайшов бот сам "
                  "(у режимі «без ШІ» не показується) · ❓ — на день ще нічого немає · ▹ — сьогодні · › — обраний день. Минулі дні — без позначок. Торкніться дня, щоб побачити план.", ""]
@@ -526,7 +529,18 @@ class ObservancesUI:
                  ("➕ Блог", self.cb("obca", f"{sel:%Y%m%d}.blog")), ("➕ Соцм.", self.cb("obca", f"{sel:%Y%m%d}.smm"))]]
         if day_mode:
             items = data.get(sel.isoformat(), [])
-            lines.append(f"<b>{'Сьогодні' if sel == today else f'{sel.day} {MONTHS_GEN[sel.month - 1]}'}, {WD[sel.weekday()]} · {len(items)}</b>")
+            try:  # теми днів, які бот знайшов сам, — частина зведення плану (і на рік уперед)
+                obs = [r for r in self.obs_on(sel, chat) if r.get("title")]
+            except Exception:  # noqa: BLE001
+                obs = []
+            if self.store.get("cplan_noai"):  # «без ШІ»: лише позначки з файлу контент-плану, нічого знайденого в інтернеті
+                obs = [r for r in obs if r.get("source") == "Контент-план"]
+            have_ = {self._tkey(i.get("title")) for i in items}
+            obs = [r for r in obs if self._tkey(r["title"]) not in have_]
+            lasting = [r for r in obs if r.get("kind") in ("week", "month", "year")]  # тижні/місяці/роки — не теми саме цього дня
+            obs = [r for r in obs if r not in lasting]  # лічимо так само, як ⁽N⁾ на кнопці дня
+            lines.append(f"<b>{'Сьогодні' if sel == today else f'{sel.day} {MONTHS_GEN[sel.month - 1]}'}, {WD[sel.weekday()]} · "
+                         f"{len(items) + len(obs)}</b>" + (f" (у файлі плану {len(items)}, знайшов бот {len(obs)})" if obs and items else ""))
             notes = Notes()
             try:
                 known = [] if self.store.get("cplan_noai") else [r for r in self.obs_on(sel) if r.get("source") != "Контент-план" and str(r.get("url") or "").startswith("http")]
@@ -541,16 +555,20 @@ class ObservancesUI:
                 lines.append(("‼️ " if im == 2 else "❗ " if im else "") + f"{k}. {esc(it['title'])}"
                              + (f" · ✍️ {DB.person(it['author'])}" if it.get("author") else "")
                              + (f" · {CP_ICON.get(it['where'], '📍')} {it['where']}" if it.get("where") else "") + self.cplan_sources(it, known, notes))
-            if not items:
-                lines.append("На цей день у плані порожньо.")
-            try:  # теми днів із загального календаря — тут же, в дні плану
-                obs = [r for r in self.obs_on(sel, chat) if r.get("title")]
-            except Exception:  # noqa: BLE001
-                obs = []
-            if self.store.get("cplan_noai"):  # «без ШІ»: лише позначки з файлу контент-плану, нічого знайденого в інтернеті
-                obs = [r for r in obs if r.get("source") == "Контент-план"]
+            if not items and not obs:
+                lines.append("На цей день поки нічого: ні в файлі плану, ні серед знайдених тем дня.")
             if obs:
-                lines += ["", "<b>Теми дня й традиції</b>"] + [f"• {esc(r['title'])}" for r in obs[:12]]
+                head_ = "🔎 Теми дня, які знайшов бот" if items else "🔎 У файлі плану на цей день нічого — теми дня, які знайшов бот"
+                lines += ["", f"<b>{head_}</b>"]
+                for k, r in enumerate(obs[:15], len(items) + 1):
+                    u = str(r.get("url") or "")
+                    t_ = f'<a href="{esc(u)}">{esc(r["title"])}</a>' if u.startswith("http") else esc(r["title"])
+                    im = self.db_imp_title(r.get("title"))
+                    lines.append(("‼️ " if im == 2 else "❗ " if im else "") + f"{k}. {t_}")
+                if len(obs) > 15:
+                    lines.append(f"…і ще {len(obs) - 15}")
+            if lasting:
+                lines += ["", "<i>Також триває: " + esc("; ".join(r["title"] for r in lasting[:6])) + "</i>"]
             if day_mode:
                 rp = next((r for r in rows if r and r[0][0] == "🔁 Перепланувати"), None)
                 if rp is not None:  # в одному ряду, по дві: «🔁 Перепланувати» і «➕ Свій день»
