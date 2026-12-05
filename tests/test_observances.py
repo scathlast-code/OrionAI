@@ -385,3 +385,26 @@ def test_found_topics_marked_when_plan_empty(tmp_path):
     p.store.set("cplan_noai", True)  # «без ШІ» — лише план
     _t, rows = p.cplan_screen(1, "202612")
     assert not any("⁽" in t for r in rows for t, _d in r)
+    p.store.set("cplan_data", {"2026-12-05": [{"title": "А", "author": "", "where": ""}, {"title": "Б", "author": "", "where": ""}]})
+    p.host.is_admin = lambda c: True
+    for ymd in ("202612", "20261205"):  # ні порожніх клітинок, ні порожніх рядів — і в місяці, і в обраному дні з олівцями
+        _t, rows = p.cplan_screen(1, ymd)
+        assert all(r for r in rows) and not any(d == "m:noop" or not t.strip() for r in rows for t, d in r), rows
+
+
+def test_calendar_grid_three_or_two_never_one():
+    from plugins.newsroom.observances import grid_rows
+    btns = [(f"сб ▹{d + 10}₍₂₎⁽⁶⁾ꜝˢ ВЛТ" if d < 7 else f"ср {d}⁽³⁾", f"x:obcp:202612{d:02d}") for d in range(1, 31)]
+    rows = grid_rows(btns)
+    assert all(len(r) in (2, 3) for r in rows), [len(r) for r in rows]
+    assert len(rows[-1]) == 3 and len(rows[0]) == 2
+    days = [d for r in rows for _, d in r if d != "m:noop"]
+    assert days == [d for _, d in btns]
+
+
+def test_calendar_last_row_filled_not_empty():
+    from plugins.newsroom.observances import fill_last, grid_rows
+    rows = grid_rows([(f"ср {d}", f"x:obcp:202612{d:02d}") for d in range(1, 32)])
+    rest = fill_last(rows, [("📄 Оригінал", "url:x"), ("ℹ️ Стан", "x:obcps")])
+    assert rows[-1][0][0] == "ср 31" and [t for t, _ in rows[-1][1:]] == ["📄 Оригінал", "ℹ️ Стан"] and rest == []
+    assert not any(d == "m:noop" for r in rows for _, d in r)

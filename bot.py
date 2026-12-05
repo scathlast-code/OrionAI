@@ -5623,7 +5623,7 @@ def _fit_button_rows(rows):
     out = []
     for row in rows:
         row = [(str(t), d) for t, d in row]
-        fixed = any(d.startswith(("m:nav:", "m:prm:", "m:pv", "m:noop")) for _, d in row)
+        fixed = any(d.startswith(("m:nav:", "m:prm:", "m:pv", "m:noop")) or re.search(r"obcp\W?\d{8}$", d) for _, d in row)  # 🗓 дні календаря плану розкладає сам календар (по 3 або по 2)
         if fixed:
             out.append(row)
             continue
