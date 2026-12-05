@@ -17,6 +17,10 @@ async def main():
     await asyncio.sleep(1.6)
     after = tg.last_text(111)
     assert not after.startswith("💬"), after[:200]
+    await tg.press(111, "m:nt")  # удруге — без підказки
+    assert not tg.last_text(111).startswith("💬")
+    await tg.press(111, "m:today")
+    assert not tg.last_text(111).startswith("💬")
     bot.set_pref(111, "btn_hints", False)
     await tg.press(111, "m:tl")
     assert not tg.last_text(111).startswith("💬")
