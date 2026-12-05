@@ -288,6 +288,30 @@ def short_line(ws: list[dict], now: float | None = None) -> str:
     return " · ".join(parts)
 
 
+ICON_WORD = {"🌨️": "град", "🫯": "зсуви", "🌊": "хвилі", "💦": "відлига", "🌪️": "смерч", "🔥": "пожежі", "💨": "повітря", "🧊": "ожеледь",
+             "❄️": "сніг", "⛈️": "гроза", "🌬️": "вітер", "☀️": "спека", "🌡️": "потепління", "🥶": "мороз", "☔️": "злива", "🌫️": "туман",
+             "🏔️": "лавини"}
+
+
+def word_line(ws: list[dict], now: float | None = None, width: int = 38) -> str:
+    """Один рядок під «Погодою»: значок і коротке слово — «⚠️ 🌊 хвилі · 🌬️ вітер 15–20 м/с · 💨 повітря».
+    Лише те, що діє впродовж доби; не вміщається — коротше (без слів), щоб не переносилось."""
+    now = now or time.time()
+    ws = [w for w in ws if (w["onset"] or 0) <= now + 86400 and (not w["expires"] or w["expires"] >= now)]
+    main = ([w for w in ws if w["src"] == "УкрГМЦ"] or [w for w in ws if w["src"] == "ДСНС"]) + [w for w in ws if w["src"] in ("CAMS", "ДЕІ")]
+    if not main:
+        return ""
+    top = max(w["level"] for w in main)
+    ics = list(dict.fromkeys(ic for lvl in (3, 2, 1) for w in main if w["level"] == lvl for ic in w["icons"]))
+    wind = next((w["wind"] for w in main if w["wind"]), "")
+    full = [ic + " " + ICON_WORD.get(ic, "") + (f" {wind}" if ic == "🌬️" and wind else "") for ic in ics]
+    for variant in (full, [x.replace(f" {wind}", "") for x in full], ics):
+        line = LEVEL_ICON[top] + " " + " · ".join(v.strip() for v in variant)
+        if len(line) <= width:
+            return line
+    return LEVEL_ICON[top] + " " + " ".join(ics)
+
+
 def _hm(ts):
     return dt.datetime.fromtimestamp(ts, dt.timezone(dt.timedelta(hours=2))).strftime("%d.%m %H:%M") if ts else ""
 

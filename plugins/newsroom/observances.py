@@ -1751,18 +1751,12 @@ class ObservancesUI:
                         from plugins.weather import warnings as W_
                         ws_ = getattr(wx, "_ws", None) or []
 
-                        def day_(i):  # прогноз дня + попередження саме на цей день
-                            body_ = wx.day_summary(pts_, data, i)
-                            try:
-                                extra_ = W_.day_lines(ws_, dt.date.fromisoformat(times[i]), esc)
-                            except Exception:  # noqa: BLE001
-                                extra_ = []
-                            return "\n".join([body_] + extra_) if body_ else ""
+                        def day_(i):  # у зведенні — лише сама погода; де/коли/що з попереджень — у повній погоді за кнопкою
+                            return wx.day_summary(pts_, data, i) or ""
                         days_ = [f"<b>{wx.day_title(times[i], i)}</b>\n" + day_(i) for i in range(min(3, len(times))) if day_(i)]
-                        # ⚠️ коротко значками — у заголовку; де, коли і що — першим усередині розгортного прогнозу
-                        return ("<b>🌤 Погода по Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n<blockquote expandable>"
-                                + "\n\n".join(days_) + ("\n\n<!--wdet-->" + det_w if det_w else "")  # спершу сама погода, далі — де/коли/що
-                                + "</blockquote>" + (("\n" + extra) if extra else ""))
+                        wl = W_.word_line(ws_) if ws_ else ""  # ⚠️ одним рядком під заголовком: значок і слово
+                        return ("<b>🌤 Погода по Україні · 3 дні</b>" + (f"\n{wl}" if wl else "") + "\n<blockquote expandable>"
+                                + "\n\n".join(days_) + "</blockquote>" + (("\n" + extra) if extra else ""))
             except Exception:  # noqa: BLE001
                 log.info("obs digest: weather failed", exc_info=True)
         await self.ensure_lore(d)
