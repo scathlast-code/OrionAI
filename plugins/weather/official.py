@@ -30,7 +30,7 @@ SOURCES = [
     ("mindov", "Міндовкілля", ["mindovkillia"], "довкіл"),
     ("minagro", "Мінагро", ["mapfu2022", "minagro_ua"], "аграр"),
     ("minenergo", "Міненерго", ["energyofukraine"], "енерг"),
-    ("minrozv", "Мінрозвитку", ["MinInfraUA", "minregionua"], "Мін"),
+    ("minrozv", "Мінвідновлення", ["MinInfraUA", "minregionua"], "Мін"),
     ("ukrenergo", "Укренерго", ["Ukrenergo"], "Укренерго"),
     ("naftogaz", "Нафтогаз", ["naftogaz", "NaftogazUA", "naftogazofficial"], "Нафтогаз"),
     ("nerc", "НКРЕКП", ["nerc_ua", "nkrekp", "NKREKP_gov"], "НКРЕКП"),
@@ -43,6 +43,11 @@ SOURCES = [
     ("greenpost", "GreenPost", ["greenpostua"], "Green"),
     ("kom_energy", "Комітет з енергетики", ["EnergyCommittee"], "нерг"),
     ("kom_health", "Комітет зі здоров'я", ["komzn"], "здоров"),
+    ("forests", "Ліси України", ["forestsofukraine"], "ліс"),
+    ("president", "Президент", ["V_Zelenskiy_official"], "Україн"),
+    ("dtek", "ДТЕК", ["dtek_ua"], "ДТЕК"),
+    ("dei_tg", "Держекоінспекція", ["deionline"], "екоінспек"),
+    ("dei_sw", "ДЕІ Південно-Західного округу", ["derzhecoinspekciya_pivdenno_zah"], "екоінспек"),
 ]
 # Профільні комітети Ради (довкілля, енергетика, агро, здоров'я): окремих публічних каналів не знайдено —
 # їхні рішення публікує канал Верховної Ради; свій канал комітету можна додати в «🏛 Офіційні джерела».
