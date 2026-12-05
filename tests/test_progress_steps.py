@@ -46,7 +46,7 @@ def test_article_progress_shows_done_and_current_steps():
 def test_miniapp_keeps_brand_font_and_colours():
     """Захист від випадкового стирання: Lora підключено, фірмові кольори на місці."""
     html = (SRC.parent / "miniapp" / "index.html").read_text(encoding="utf-8")
-    assert html.count("@font-face{font-family:Lora") == 3 and "16px/1.45 Lora}" in html and "Georgia" not in html
+    assert html.count("@font-face{font-family:Lora") == 3 and "15px/1.4 Lora}" in html and "Georgia" not in html
     for c in ("#277055", "#93D09B", "#ffffff"):
         assert c in html
 
