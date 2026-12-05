@@ -392,7 +392,7 @@ class ObservancesUI:
             try:
                 n = await asyncio.to_thread(self.cplan_sync, merged)
                 if n:
-                    log.warning("контент-план: додано в календар днів: %d", n)
+                    log.info("контент-план: додано в календар днів: %d", n)
             except Exception:  # noqa: BLE001
                 log.warning("контент-план: синхронізація з календарем", exc_info=True)
         elif not prev:

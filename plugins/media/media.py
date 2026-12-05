@@ -474,7 +474,9 @@ def explain(raw):
         why = "Не вдалося отримати медіа з цього посилання."
     tech = re.sub(r"^(?:\w[\w-]*: )?(?:[\w-]+ · код \d+\. )?(?:ERROR: )?", "", raw.splitlines()[-1] if raw else "")[:220]
     if tech:  # англійський технічний текст — у журнал для розбору, а людині — лише зрозуміле пояснення
-        log.warning("медіа: %s", tech)
+        # не помилки коду, а властивість самого допису/файлу — у журнал помилок не пишемо (там вони лише засмічують)
+        quiet = re.search(r"no video in this post|unable to obtain file audio codec|ffprobe|private|has been removed|not available", tech, re.I)
+        (log.info if quiet else log.warning)("медіа: %s", tech)
     return why
 
 
