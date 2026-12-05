@@ -13575,6 +13575,34 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if m_obl and news_ and hasattr(news_, "obs_list"):  # 📝 «… ще N — відкрити повний список» із зведення дня
         return await show(update, *news_.obs_list(update.effective_chat.id, m_obl.group(1), m_obl.group(2)), edit=False)
     chat_id = update.effective_chat.id
+    # ⏳ одразу видно, що бот живий і працює: етапи й секунди, поки збирається зведення (прибирається, щойно готово)
+    t0_ = time.time()
+    stage_ = {"t": "збираю завдання"}
+    try:
+        pmsg = await update.effective_chat.send_message("⏳ Запускаю: збираю завдання…", disable_notification=True)
+    except Exception:  # noqa: BLE001
+        pmsg = None
+
+    async def tick_():
+        while pmsg:
+            await asyncio.sleep(2)
+            try:
+                await pmsg.edit_text(f"⏳ Запускаю: {stage_['t']}… {int(time.time() - t0_)} с")
+            except Exception:  # noqa: BLE001
+                pass
+    ticker_ = asyncio.get_running_loop().create_task(tick_())
+    try:
+        return await _start_home(update, ctx, chat_id, stage_)
+    finally:
+        ticker_.cancel()
+        if pmsg:
+            try:
+                await pmsg.delete()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def _start_home(update, ctx, chat_id, stage_):
     current_dialog(chat_id)
     rk = menu_kb(chat_id)
     if rk:  # лише щоб прибрати стару нижню клавіатуру (раз)
@@ -13589,6 +13617,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception:  # noqa: BLE001
         log.exception("/start: завдання")
     news_ = PLUGINS.get("news")
+    stage_["t"] = "збираю дні, погоду й контент-план"
     if news_ and is_admin_id(chat_id) and hasattr(news_, "obs_digest"):
         try:
             # усе зведення дня (дні, погода, прикмети, городникам, небо, традиції) — згорнутими цитатами, у межах одного повідомлення
@@ -14032,6 +14061,9 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     head = f"💬 <b>{esc(dialog_name(did))}</b>\n" if (away or parallel) else ""
     foot = footer(pid, attempts, warnings) if show_footer else usage_line(pid)  # 📊 витрати лімітів — після кожної відповіді
     top = f"💬 «{dialog_name(did)}» · {PROVIDERS.get(pid, {}).get('title', pid)}\n\n" if head else ""
+    a_ = prefs(chat_id).get("addr") or {}
+    if a_.get("pid") == pid and a_.get("did") == did:  # 🔝 модель підвищена зверненням на ім'я — доки це не скасується
+        top = "🔝 " + top
     skipped = [PROVIDERS[p]["title"] for p, i in attempts if p in PROVIDERS and p != pid]
     if chat_id in NOTE_SWITCH:
         top += NOTE_SWITCH[chat_id] + "\n\n"
@@ -14536,9 +14568,7 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         did_ = current_dialog(chat_id)
         old_ = prefs(chat_id).get("addr") or {}
         if old_.get("pid") != want or old_.get("did") != did_:
-            set_pref(chat_id, "addr", {"pid": want, "did": did_})
-            await msg.reply_text(f"{BADGE.get(want, '🎯')} У цій розмові тепер відповідає {PROVIDERS[want]['title']} — доки не оберете іншу кнопкою, "
-                                 "не звернетесь до іншої чи не почнете нову розмову (тоді знову «Авто»).", disable_notification=True)
+            set_pref(chat_id, "addr", {"pid": want, "did": did_})  # 🔝 позначка біля її відповідей, доки звертання діє
         preferred = want
     elif not want:
         a_ = prefs(chat_id).get("addr") or {}
