@@ -105,7 +105,7 @@ class VidPanelUI:
         rows = [[("🗣 Розшифрувати голос", c("stt")), ("🔤 Субтитри ▸", c("sub"))],
                 [("🎵 Музика з відео ▸", c("mus")), ("🔊 Увесь звук", c("aud"))],
                 [("🔇 Без звуку", c("mute")), ("🔁 Інший формат ▸", c("fmt"))],
-                [("🏷 Лого GreenPost", c("logo")), ("✍️ Текст і лого ▸", self.cb("capu", tok))]]
+                [("🏷 Лого GreenPost", c("logo")), ("✍️ Текст і лого ▸", self.cb("capj", v["job"]) if v.get("job") else self.cb("capu", tok))]]
         return text, rows
 
     def vid_sub_screen(self, tok):
@@ -121,7 +121,7 @@ class VidPanelUI:
         rows.append([(on(v["font"], k) + t, c("sf", k)) for k, (t, _b, _i) in FONTS.items()])
         rows.append([(on(v["fsize"], k) + t, c("ss", k)) for k, (t, _s) in SIZES.items()])
         rows.append([("▶️ Зробити субтитри", c("sgo"))])
-        return text, rows + [[("« До відео", c("p"))]]
+        return text, rows + [[("« Медіа", self.cb()) if v.get("job") else ("« До відео", c("p"))]]
 
     def vid_fmt_screen(self, tok):
         c = lambda *p: self.cb("vp", tok, *p)  # noqa: E731
@@ -188,6 +188,13 @@ class VidPanelUI:
 
     # ---------------------------------------------------------------- робота
     async def _vid_src(self, v, work):
+        if v.get("job"):  # 📥 відео, скачане ботом: беремо його з джерела ще раз (як студія)
+            from .common import JobError
+            job = self.job_by(v["chat"], v["job"])
+            if not job:
+                raise JobError("набір скачаного вже забувся — надішліть посилання ще раз")
+            path, _item = await self._studio_src(job, Path(work))
+            return path
         dest = Path(work) / ("in" + (Path(v["name"]).suffix or ".mp4"))
         if v["size"] > 20 * 1024 * 1024:
             if not self.big.ready():
