@@ -50,7 +50,7 @@ main{padding:14px 16px calc(92px + env(safe-area-inset-bottom));max-width:720px;
 .cell{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;color:var(--txt);text-align:left;padding:13px 15px;font:inherit;cursor:pointer;position:relative}
 .cell+.cell::before{content:"";position:absolute;left:56px;right:0;top:0;height:1px;background:var(--sep)}
 .cell .em{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:color-mix(in srgb,var(--acc) 16%,transparent);font-size:17px;flex:none}
-.cell .lb{flex:1;min-width:0}.cell .badge{background:var(--acc);color:var(--acct);border-radius:20px;padding:1px 9px;font-size:13px;font-weight:600}
+.tile .cnt{position:absolute;left:10px;top:8px;background:var(--acc);color:var(--acct);border-radius:20px;min-width:22px;padding:1px 7px;font-size:13px;font-weight:700;text-align:center}.cell .lb{flex:1;min-width:0}.cell .badge{background:var(--acc);color:var(--acct);border-radius:20px;padding:1px 9px;font-size:13px;font-weight:600}
 .cell .chev{color:var(--hint);font-size:18px}.cell.danger{color:var(--danger)}.cell.danger .em{background:color-mix(in srgb,var(--danger) 16%,transparent)}
 .cell:active{background:color-mix(in srgb,var(--hint) 12%,transparent)}
 .seg{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
@@ -298,13 +298,23 @@ async function pickChat(title,fn){const r=await call('chats','chat');if(!r)retur
   acts(title,r.dialogs.filter(d=>d.id!==r.current).map(d=>({label:(d.folder?'📁 '+fname[d.folder]+' › ':'💬 ')+d.title,fn:()=>fn(d.id)})))}
 async function openChats(){haptic();const r=await call('chats','chat');if(!r)return;
   const items=[{label:'➕ Новий чат',fn:()=>ask('Назва нового чату (можна залишити порожнім):',t=>chatAct({act:'new',name:t}))},
-               {label:'📁 Нова тека (і перенести в неї цей чат)',fn:()=>ask('Назва теки:',t=>t&&chatAct({act:'folder',name:t,did:r.current}))},
                {label:'✏️ Перейменувати цей чат',fn:()=>ask('Нова назва чату:',t=>t&&chatAct({act:'rename',did:r.current,name:t}),(lastChat&&lastChat.dialog)||'')},
-               {label:'🗂 Перенести цей чат у теку…',fn:()=>acts('У яку теку?',[{label:'— Без теки',fn:()=>chatAct({act:'move',did:r.current,folder:null})}].concat(r.folders.map(f=>({label:'📁 '+f.name,fn:()=>chatAct({act:'move',did:r.current,folder:f.id})}))))}];
-  const groups=[[null,'Без теки']].concat(r.folders.map(f=>[f.id,'📁 '+f.name]));
-  for(const [fid,name] of groups){const ds=r.dialogs.filter(d=>(d.folder||null)===fid);if(!ds.length)continue;
-    items.push({label:name,sub:true});for(const d of ds)items.push({label:(d.id===r.current?'▶️ ':'💬 ')+d.title+(d.n?' · '+d.n:''),on:d.id===r.current,fn:()=>chatAct({act:'switch',did:d.id})})}
-  acts('Чати й теки. Кожна модель бачить лише історію відкритого чату; щоб узяти інші — напишіть «бери з сусідніх чатів» або «з усіх чатів».',items)}
+               {label:'🗂 Перенести цей чат у теку…',fn:()=>acts('У яку теку?',[{label:'📁 Нова тека…',fn:()=>ask('Назва теки:',t=>t&&chatAct({act:'folder',name:t,did:r.current}))},{label:'— Без теки',fn:()=>chatAct({act:'move',did:r.current,folder:null})}].concat(r.folders.map(f=>({label:'📁 '+f.name,fn:()=>chatAct({act:'move',did:r.current,folder:f.id})}))))},
+               {label:'↕️ Теки: '+r.fsort_label,fn:()=>chatAct({act:'fsort'}).then(openChats)}];
+  for(const f of r.folders) items.push({label:'📁 '+f.name+(f.n?' · '+f.n:''),fn:()=>openFolder(r,f)});
+  const loose=r.dialogs.filter(d=>!d.folder);if(loose.length)items.push({label:'Без теки',sub:true});
+  for(const d of loose)items.push(chatItem(r,d));
+  acts('Чати й теки',items)}
+function chatItem(r,d){return {label:(d.id===r.current?'▶️ ':'💬 ')+d.title+(d.n?' · '+d.n:''),on:d.id===r.current,fn:()=>openOne(r,d)}}
+function openOne(r,d){acts(d.title,[{label:'▶️ Продовжити',fn:()=>chatAct({act:'switch',did:d.id})},
+  {label:'✏️ Перейменувати',fn:()=>ask('Нова назва чату:',t=>t&&chatAct({act:'rename',did:d.id,name:t}),d.title)},
+  {label:'🗂 У теку…',fn:()=>acts('У яку теку?',[{label:'— Без теки',fn:()=>chatAct({act:'move',did:d.id,folder:null})}].concat(r.folders.map(f=>({label:'📁 '+f.name,fn:()=>chatAct({act:'move',did:d.id,folder:f.id})}))))},
+  {label:'🗑 Видалити (у кошик)',fn:()=>chatAct({act:'trash',did:d.id})}])}
+function openFolder(r,f){const ds=r.dialogs.filter(d=>d.folder===f.id);
+  acts('📁 '+f.name,ds.map(d=>chatItem(r,d)).concat([{label:'Тека',sub:true},
+    {label:'✏️ Перейменувати теку',fn:()=>ask('Нова назва теки:',t=>t&&chatAct({act:'frename',folder:f.id,name:t}),f.name)},
+    {label:'📤 Прибрати теку (чати лишаються)',fn:()=>chatAct({act:'fdel',folder:f.id})},
+    {label:'🗑 Видалити теку з чатами',fn:()=>chatAct({act:'fdelall',folder:f.id})}]))}
 async function say(){const ta=document.querySelector('#composer textarea');const t=ta.value.trim();if(!t||busy)return;ta.value='';
   const h=await call('history','chat');if(h){h.messages.push({role:'user',text:t});renderChat(h,true)}
   const tick=setInterval(async()=>{const p=await call('progress','chat',null,true);const el=document.getElementById('typing');if(!el||!p||!(p.title||p.stage))return;
@@ -519,7 +529,7 @@ function renderMenu(res){
       const g=document.createElement('div');g.className='grid';
       for(const it of its){n++;const sp=split(it.label);const b=document.createElement('button');b.className='tile';
         const pos=editTabs?editTabs.indexOf(it.key):-1;
-        b.innerHTML='<span class="em"></span><span class="tx"><span></span><small></small></span>'+(editTabs?(pos>=0?'<span class="num">'+(pos+1)+'</span>':''):(it.why?'<span class="q" title="Що це і як скасувати">ⓘ</span>':''));
+        b.innerHTML='<span class="em"></span><span class="tx"><span></span><small></small></span>'+(editTabs?(pos>=0?'<span class="num">'+(pos+1)+'</span>':''):(it.why?'<span class="q" title="Що це і як скасувати">ⓘ</span>':'')+(it.count&&!editTabs?'<span class="cnt">'+it.count+'</span>':''));
         if(pos>=0) b.classList.add('pick');
         b.querySelector('.em').textContent=sp.icon||'•';b.querySelector('.tx span').textContent=sp.rest;const tsm=b.querySelector('small');tsm.textContent=it.hint||'';
         if(it.hs){tsm.style.fontSize=it.hs+'px'}else{tsm.dataset.fit='1';tsm.dataset.max='11.5';tsm.dataset.min='9'}

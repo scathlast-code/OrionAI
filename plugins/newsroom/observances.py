@@ -1228,6 +1228,14 @@ class ObservancesUI:
     def wiki_day_url(self, d):
         return f"https://uk.wikipedia.org/wiki/{d.day}_{MONTHS_GEN[d.month - 1]}"
 
+    def today_count(self, chat=None):
+        """🌅 Скільки днів і тем відзначається сьогодні (і триває) — те саме, що показує «Сьогодні» (лише з джерелами)."""
+        try:
+            return sum(1 for r in self.obs_on(self.today(), chat) if self.sourced(r))
+        except Exception:  # noqa: BLE001
+            log.info("лічильник сьогодні", exc_info=True)
+            return 0
+
     def sections(self, d, chat=None, with_links=True, notes=None, compact=False):
         """[(ключ, заголовок, [рядки])] — порожні списки пропускаємо. notes — зноски-джерела [n] до кожної частини."""
         md = d.strftime("%m-%d")
@@ -1538,8 +1546,10 @@ class ObservancesUI:
                 body = [ln for ln in lines if "відкрити " not in ln and not ln.startswith("… ще")]
                 short = body[:2] + ([f"… ще {len(body) - 2} · {link}"] if len(body) > 2 and link else [f"↗️ {link}"] if link else [])
                 full_ = f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(lines) + "</blockquote>"
-                if key == "days":  # усі дні, що відзначаються сьогодні, і всі, що тривають, — завжди повністю
-                    parts.append((full_, full_, 0))
+                if key == "days":  # усі дні, що відзначаються сьогодні, і всі, що тривають, — завжди повністю, НЕ згорнуто
+                    # (згорнута цитата в Telegram показує лише перші ~3 рядки — і решта тем «зникала»)
+                    days_q = f"<b>{title}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
+                    parts.append((days_q, days_q, 0))
                 else:
                     parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>", 3))
         up = self.upcoming(chat, 30) if not only else []

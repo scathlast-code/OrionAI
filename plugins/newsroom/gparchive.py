@@ -180,10 +180,55 @@ class GPArchiveUI:
         new = self.desk.add_ours(GP_SRC, url, title_of(text), text, at=at, key="u:" + url, metrics=metrics) is not None
         if int(pid) > int(self.store.get("gp_last_id") or 0):
             self.store.set("gp_last_id", int(pid))
+        if new and (at is None or time.time() - at < 3 * 86400):  # свіжий допис каналу — звірити з чернетками
+            try:
+                self.gp_to_drafts(pid, text, url)
+            except Exception:  # noqa: BLE001
+                log.info("звірка допису з чернетками не вдалася", exc_info=True)
         return new
+
+    def gp_to_drafts(self, pid, text, url=""):
+        """📤 Опубліковане в каналі: чернетка про те саме — у «Опубліковані» (з «Нових» і «Схвалених» зникає);
+        якщо такої чернетки не було — допис додається в «📤 Опубліковані». -> id чернетки."""
+        post = {gstem(w) for w in words(text)}
+        if not post:
+            return None
+        best, score = None, 0.0
+        for d in self.store.drafts(("draft", "length_mismatch", "approved", "published"), since=time.time() - 21 * 86400, limit=300):
+            if d.get("published_msg") and str(d["published_msg"]) == str(pid):
+                return d["id"]  # бот сам опублікував — уже позначено
+            head = {gstem(w) for w in words(d.get("headline") or "")}
+            body = {gstem(w) for w in words((d.get("body") or "")[:1500])}
+            sh = len(head & post) / len(head) if head else 0
+            sb = len(body & post) / len(body | post) if body else 0
+            sc = max(sh if len(head) >= 3 else 0, sb * 2)
+            if sc > score:
+                best, score = d, sc
+        if best and score >= 0.6:
+            if best["status"] != "published":
+                self.store.update_draft(best["id"], keep_version=True, status="published", published_msg=int(pid))
+            return best["id"]
+        return self.store.add_draft(None, {"headline": title_of(text), "body": text, "sources": [url] if url else [],
+                                           "notes": "Опубліковано в каналі напряму (не з чернеток бота)"}, status="published")
+
+    def gp_drafts_backfill(self, days=7):
+        """Разово: дописи каналу за останній тиждень, що вже були в архіві, — теж звірити з чернетками."""
+        if self.store.get("gp_drafts_bf") == 1:
+            return 0
+        n = 0
+        for r in self.desk.q("SELECT url, text FROM ours_posts WHERE source=? AND at>=? ORDER BY at", (GP_SRC, time.time() - days * 86400)):
+            m = re.search(r"/(\d+)$", r["url"] or "")
+            if m and self.gp_to_drafts(int(m.group(1)), r["text"], r["url"]):
+                n += 1
+        self.store.set("gp_drafts_bf", 1)
+        return n
 
     async def gp_sync(self, pages=15):
         """Дотягує дописи, яких ще немає в архіві: вебпревʼю t.me/s/<канал> (сторінками назад до останнього відомого)."""
+        try:
+            self.gp_drafts_backfill()
+        except Exception:  # noqa: BLE001
+            log.info("звірка чернеток з каналом не вдалася", exc_info=True)
         from .collectors import parse_preview
         last = int(self.store.get("gp_last_id") or 0)
         user = self.gp_user()

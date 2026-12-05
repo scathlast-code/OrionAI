@@ -662,6 +662,39 @@ def current_dialog(chat_id):
     return dialog_create(chat_id)
 
 
+SPLIT_HOURS = 8  # стільки годин тиші — і стара розмова сама згортається в теку місяця, а нове питання — нова розмова
+MONTHS_UA = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"]
+
+
+def auto_split(chat_id, now=None):
+    """🗂 Стара розмова (після SPLIT_HOURS тиші) згортається в теку «🗂 <Місяць рік>» з назвою з першого питання;
+    нове повідомлення починає нову розмову. Звідти її можна продовжити (▶️) або видалити. → id нової розмови або None."""
+    hours = prefs(chat_id).get("split_h", SPLIT_HOURS)
+    if not hours:
+        return None
+    did = prefs(chat_id).get("dialog")
+    d = dialog_get(did) if did else None
+    if not d or d.get("state", "active") != "active":
+        return None
+    now = now or time.time()
+    with closing(db()) as con:
+        n, last, first_q = con.execute(
+            "SELECT COUNT(*), MAX(ts), (SELECT text FROM messages WHERE dialog_id=? AND role='user' ORDER BY ts LIMIT 1) "
+            "FROM messages WHERE dialog_id=?", (did, did)).fetchone()
+    if not n or n < 2 or not last or now - last < hours * 3600:
+        return None
+    m = time.localtime(last)
+    fname = f"🗂 {MONTHS_UA[m.tm_mon - 1]} {m.tm_year}"
+    fid = next((f["id"] for f in folders_list(chat_id) if f["name"] == fname), None) or folder_create(chat_id, fname)
+    title = d["title"]
+    if title in ("Нова розмова", "", None) and first_q:
+        title = short_q(re.sub(r"^\W+", "", str(first_q)), 40) or title
+    with closing(db()) as con, con:
+        con.execute("UPDATE dialogs SET folder_id=COALESCE(folder_id, ?), title=? WHERE id=?",
+                    (fid, f"{time.strftime('%d.%m', m)} · {title}"[:60], did))
+    return dialog_create(chat_id)
+
+
 def folder_create(chat_id, name):
     with closing(db()) as con, con:
         return con.execute(
@@ -675,6 +708,10 @@ def folder_get(fid):
     return dict(row) if row else None
 
 
+FSORT_SQL = {"name": "name COLLATE NOCASE", "new": "created DESC", "old": "created", "big": "nd + nt DESC, name"}
+FSORT_LABEL = {"name": "за назвою", "new": "новіші вгорі", "old": "старіші вгорі", "big": "більші вгорі"}
+
+
 def folders_list(chat_id):
     with closing(db()) as con:
         return [
@@ -682,7 +719,7 @@ def folders_list(chat_id):
             for r in con.execute(
                 "SELECT f.*, (SELECT COUNT(*) FROM dialogs d WHERE d.folder_id=f.id AND d.state='active') AS nd, "
                 "(SELECT COUNT(*) FROM tasks t WHERE t.folder_id=f.id AND t.state='active' AND t.status IN ('choice','deferred','scheduled')) AS nt "
-                "FROM folders f WHERE chat_id=? AND state='active' ORDER BY pinned_at IS NULL, name",
+                "FROM folders f WHERE chat_id=? AND state='active' ORDER BY pinned_at IS NULL, " + FSORT_SQL.get(prefs(chat_id).get("fsort", "name"), "name"),
                 (chat_id,),
             ).fetchall()
         ]
@@ -3630,6 +3667,7 @@ async def show(update: Update, text, rows, edit=True, nav=True):
     if rows and prefs(chat).get("improve_btn", True):
         rows = [list(r) for r in rows]
         rows[-1].append(("💡", "imp:s"))  # непомітна позначка «Покращити» на кожному екрані
+    rows = compact_nav(rows)
     markup = kb(rows) if rows else None
     from footnotes import html_cut
     text = re.sub(r"&amp;(?:nbsp|#160|#xa0);", " ", text or "")  # 🧹 видимі «&nbsp;» з чужих текстів — у пробіл
@@ -3709,14 +3747,17 @@ def home_counts(chat_id):
     total = open_tasks + today_n + (ed_n or red_n)  # ed_n уже включає red_n — не рахуємо двічі
     word = "завдання" if total % 10 in (1, 2, 3, 4) and not 11 <= total % 100 <= 14 else "завдань"
     sysn = SYSN.greet_line() if chat_id in ALLOWED_USERS and is_admin_id(chat_id) else ""  # 🛰 нові системні сповіщення — лише власнику
-    return {"name": name, "hello": hello, "today": today_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word, "sysn": sysn}
+    days_n = 0  # 🌅 дні й теми дня, які показує «Сьогодні» (зведення днів бачить власник)
+    news = PLUGINS.get("news")
+    if news and hasattr(news, "today_count") and is_admin_id(chat_id):
+        days_n = news.today_count(chat_id)
+    return {"name": name, "hello": hello, "today": today_n, "days": days_n, "red": red_n, "open": open_tasks + (ed_n or red_n), "total": total, "word": word, "sysn": sysn}
 
 
 def home_greeting_html(g):
     return (f"👋 <b>{g['hello']}{', ' + esc(g['name']) if g['name'] else ''}!</b>\n\n"
-            + (f"У вас <b>{g['total']}</b> {g['word']}" + (f" (на сьогодні — {g['today']})" if g['today'] else "") + ".\n"
-               "Перегляньте їх у «🌅 Сьогодні» чи «📓 Записнику»." if g['total'] else
-               "Відкритих завдань немає. Що нового — у «🌅 Сьогодні».")
+            + (f"У вас <b>{g['total']}</b> {g['word']}" + (f" (на сьогодні — {g['today']})" if g['today'] else "") + "."
+               if g['total'] else "Відкритих завдань немає.")
             + (f"\n{esc(g['sysn'])}" if g.get("sysn") else ""))
 
 
@@ -3784,7 +3825,9 @@ def scr_dialogs(chat_id):
     rows = [[("➕ Нова розмова", "m:dnew"), ("✏️ Поточна", f"m:d:{cur}")]]
     if folders:
         rows += pairs([(("📌" if f.get("pinned_at") else "📁") + f" {f['name']} · {f['nd'] + f['nt']}", f"m:f:{f['id']}") for f in folders])
-    rows.append([("➕ Нова тека", "m:fnew"), ("ℹ️", "help:g:dialogs")])
+    rows.append([("➕ Нова тека", "m:fnew"), ("↕️ " + FSORT_LABEL.get(prefs(chat_id).get("fsort", "name"), "за назвою"), "m:fsort")])
+    rows.append([("🗂 Згортати старі: " + (f"після {prefs(chat_id).get('split_h', SPLIT_HOURS)} год" if prefs(chat_id).get("split_h", SPLIT_HOURS) else "ні"), "m:fsplit"),
+                 ("ℹ️", "help:g:dialogs")])
     for x in loose:
         mark = "▶️ " if x["id"] == cur else ("📌 " if x.get("pinned_at") else "💬 ")
         rows.append([(mark + x["title"], f"m:d:{x['id']}")])
@@ -5452,10 +5495,11 @@ def scr_notes(chat_id, page=0):
     pages = max(1, (len(notes) + PER_PAGE - 1) // PER_PAGE)
     page = max(0, min(page, pages - 1))
     chunk = notes[page * PER_PAGE : (page + 1) * PER_PAGE]
-    text = f"<b>📝 Нотатки</b> · {len(notes)}\n\n"
-    text += "\n".join(f"{'📌' if n['pinned'] else '•'} #{n['id']} · {esc(short_q(n['text'], 80))} · <i>{n['date'][8:10]}.{n['date'][5:7]}</i>" for n in chunk) if chunk else "<i>Поки порожньо.</i>"
-    rows = [sort_row(chat_id, "notes"), [("➕ Додати", "m:nadd"), ("🔍 Знайти", "m:nfind")]]
-    rows += pairs([(("📌" if n["pinned"] else "📝") + f" #{n['id']} {short_q(n['text'], 18)}", f"m:note:{n['id']}") for n in chunk])
+    text = f"<b>📝 Нотатки</b> · {len(notes)}" + ("" if chunk else "\n\n<i>Поки порожньо.</i>")
+    # кожна нотатка — стрічкою на всю ширину (натиснути — відкрити й редагувати); окремий список текстом над ними не дублюємо
+    rows = [[(("📌 " if n["pinned"] else "") + f"{short_q(n['text'].replace(chr(10), ' '), 60)} · {n['date'][8:10]}.{n['date'][5:7]}",
+              f"m:note:{n['id']}")] for n in chunk]
+    rows += [[("➕ Додати", "m:nadd"), ("🔍 Знайти", "m:nfind")], sort_row(chat_id, "notes")]
     if pages > 1:
         rows.append(page_row("m:nt", page, pages))
     return text, rows
@@ -5696,6 +5740,20 @@ def _vis(t):
     return len(re.sub("[\ufe0f\u200d]", "", str(t)))
 
 
+NAV_ICONS = {"🏠 Додому": "🏠", "Вперед ▶️": "▶️"}
+
+
+def compact_nav(rows):
+    """Нижній ряд з навігацією, де вже 4+ кнопки (◀️ · 🏠 · ▶️ · 💡 · 📋…): навігацію — самими значками, щоб підписи не обрізались."""
+    if not rows:
+        return rows
+    last = rows[-1]
+    if len(last) < 4 and sum(_vis(t) for t, _ in last) <= ROW_MAX:
+        return rows
+    icons = dict(NAV_ICONS, **{NAV_BACK_LABEL: "◀️"})
+    return [list(r) for r in rows[:-1]] + [[(icons.get(t, t), d) for t, d in last]]
+
+
 def pack_rows(rows):
     """Компактно: однакові кнопки — один раз; поодинокі короткі кнопки, що стоять підряд, — по 3 або по 2 в ряд
     (навігацію, сітки й кнопки «назад» не чіпаємо)."""
@@ -5710,7 +5768,7 @@ def pack_rows(rows):
             r2.append((t, d))
         if r2:
             dedup.append(r2)
-    movable = lambda r: (len(r) == 1 and not str(r[0][1]).startswith(("m:nav", "m:noop", "m:more", "imp:"))  # noqa: E731
+    movable = lambda r: (len(r) == 1 and not str(r[0][1]).startswith(("m:nav", "m:noop", "m:more", "imp:", "m:note:"))  # noqa: E731
                          and not str(r[0][0]).startswith("«") and not re.search(r"obcp\W?\d{8}$", str(r[0][1])))
     out, i = [], 0
     while i < len(dedup):
@@ -10891,6 +10949,16 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
     elif a == "fnew":
         ask_input(chat_id, "fnew")
         screen = ("📁 <b>Напишіть назву нової теки</b>\nНаприклад: «Робота», «GreenPost», «Ідеї»", [CANCEL_ROW])
+    elif a == "fsort":  # ↕️ сортування тек по колу
+        ks = list(FSORT_SQL)
+        cur_ = prefs(chat_id).get("fsort", "name")
+        set_pref(chat_id, "fsort", ks[(ks.index(cur_) + 1) % len(ks)] if cur_ in ks else "name")
+        screen = scr_dialogs(chat_id)
+    elif a == "fsplit":  # 🗂 через скільки годин тиші згортати стару розмову в теку
+        opts = [4, 8, 24, 0]
+        cur_ = prefs(chat_id).get("split_h", SPLIT_HOURS)
+        set_pref(chat_id, "split_h", opts[(opts.index(cur_) + 1) % len(opts)] if cur_ in opts else SPLIT_HOURS)
+        screen = scr_dialogs(chat_id)
     elif a == "fren":
         ask_input(chat_id, "fren", int(arg))
         screen = ("✏️ <b>Напишіть нову назву теки</b>", [CANCEL_ROW])
@@ -13262,7 +13330,6 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("👋 Привіт!", reply_markup=rk)
     # ОДНЕ повідомлення: привітання → завдання (якщо є) → коротке зведення (дні й погода, згорнуте) → меню
     text, rows = scr_home(chat_id)
-    text += "\n💬 Пишіть питання чи побажання своїми словами або надсилайте фото."
     try:
         ts = tasks_open(chat_id=chat_id)
         if ts:
@@ -14178,6 +14245,12 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         text = msg.text
         quote = APP_REPLY.pop(chat_id, None)
         r = msg.reply_to_message
+        if r is None and not quote:  # 🗂 давня розмова — у теку місяця, нове питання — з чистого аркуша
+            old_did = current_dialog(chat_id)
+            if auto_split(chat_id):
+                fo = folder_get((dialog_get(old_did) or {}).get("folder_id")) or {}
+                await msg.reply_text(f"🗂 Попередню розмову згорнуто в теку «{fo.get('name', '')}».",
+                                     reply_markup=kb([[("▶️ Продовжити її", f"m:dsw:{old_did}"), ("🗂 Теки", "m:dl")]]))
         if quote is None and r is not None and (r.text or r.caption):
             quote = (r.text or r.caption)
         if quote and BRANCH_RE.match(text):  # «🌿 …» у відповідь на повідомлення — продовжити з нього в новій розмові
@@ -14306,7 +14379,7 @@ async def on_improve(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     msg = q.message
     if parts[1] == "s":
         buttons = [(b.text, b.callback_data or "") for r in (msg.reply_markup.inline_keyboard if msg.reply_markup else []) for b in r
-                   if b.text not in ("💡", NAV_BACK_LABEL, "🏠 Додому", "Вперед ▶️") and (b.callback_data or "") != "imp:s"]
+                   if b.text not in ("💡", NAV_BACK_LABEL, "🏠 Додому", "Вперед ▶️", "◀️", "🏠", "▶️") and (b.callback_data or "") != "imp:s"]
         IMP_CTX[chat] = {"msg": msg.message_id, "text": msg.text_html or msg.text or msg.caption or "", "markup": msg.reply_markup,
                          "buttons": buttons[:14], "screen": L.current(chat) or "", "note": False}
         return await _imp_picker(q, chat)

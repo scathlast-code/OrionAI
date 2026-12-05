@@ -354,7 +354,8 @@ class DeskUI:
             await pg.done(f"⚠️ {esc(title)}: не вдалося — {esc(exc)[:300]}", self.prompt_rows())
 
     async def run_tag(self, tag, chat=None, notify=True):
-        hours = max(2, int(tag["interval"] // 3600) + 2) if tag["last_run"] else 24
+        span = (time.time() - tag["last_run"]) if self.tag_hours(tag["id"]) and tag["last_run"] else tag["interval"]  # за години — усе з попередньої розсилки
+        hours = min(72, max(2, int(span // 3600) + 2)) if tag["last_run"] else 24
         cands = await self.web_candidates([tag["query"]], hours, per_query=15)
         ids = []
         for c in cands:
@@ -421,7 +422,7 @@ class DeskUI:
             try:
                 if self.on():
                     for t in self.desk.tags():
-                        if t["enabled"] and time.time() - t["last_run"] >= t["interval"]:
+                        if t["enabled"] and self.tag_due(t):
                             await self.run_tag(t)
                             await asyncio.sleep(3)
                     for key, cfg in self.topic_watch().items():  # 🔔 теми пульта з автоперевіркою
@@ -492,12 +493,12 @@ class DeskUI:
         text = ("🔎 <b>Знайти й написати</b>\n\n"
                 "Оберіть, що шукати: бот знайде свіже в інтернеті, оцінить важливість і достовірність, згрупує схоже, "
                 "звірить із нашими публікаціями й одразу напише — коротко, новину або велику статтю.\n\n"
-                "Щоб лише стежити за темою без написання — «🏷 Стежити за темою».")
+                "Щоб лише стежити за темою без написання — «🔔 Моніторинг слів».")
         rows = [[("📅 Теми дня", self.cb("obh"))],
                 [(MODES[k][0], self.cb("Dm", k)) for k in ("hot", "ever")], [(MODES[k][0], self.cb("Dm", k)) for k in ("prov", "blog")]]
         tb = [(x["title"], self.cb("Dm", x["key"])) for x in t if "_" not in x["key"]]
         rows += [tb[i:i + 2] for i in range(0, len(tb), 2)]
-        rows += [[("🧾 Зведення", self.cb("dg")), ("🏷 Стежити за темою", self.cb("Tg"))],
+        rows += [[("🧾 Зведення", self.cb("dg")), ("🔔 Моніторинг слів", self.cb("Tg"))],
                  [("« Новинарня", self.cb())]]
         return text, rows
 
@@ -576,12 +577,13 @@ class DeskUI:
 
     def tags_screen(self):
         ts = self.desk.tags()
-        lines = ["🏷 <b>Теги</b>", "", "Тег лише стежить: шукає новини за запитом і надсилає заголовки, опис і посилання. "
-                 "Писати — з картки знахідки (⋯) або кнопками пульта.", ""]
+        lines = ["🏷 <b>Моніторинг тем і ключових слів</b>", "", "Кожен тег стежить за запитом і надсилає знайдене — кожні N хв/год або о вибраних годинах (🕘).", ""]
         rows = []
         for t in ts:
             iv = dict(TAG_IVS).get(t["interval"], f"{t['interval'] // 60} хв")
-            lines.append(f"{'🟢' if t['enabled'] else '⚪️'} <b>{esc(t['query'])}</b> · кожні {iv} · знайдено {t['found']} · {age(t['last_run']) if t['last_run'] else 'ще не запускався'}")
+            hrs = self.tag_hours(t["id"])
+            when_ = ("о " + ", ".join(f"{h}:00" for h in hrs)) if hrs else f"кожні {iv}"
+            lines.append(f"{'🟢' if t['enabled'] else '⚪️'} <b>{esc(t['query'])}</b> · {when_} · знайдено {t['found']} · {age(t['last_run']) if t['last_run'] else 'ще не запускався'}")
             rows.append([(("🟢 " if t["enabled"] else "⚪️ ") + short(t["query"], 26), self.cb("Tgi", t["id"]))])
         if not ts:
             lines.append("Поки жодного. Приклади: «Укренерго відключення», «сміттєзвалище OR звалище», «\"Зелений фронт\"».")
@@ -591,15 +593,44 @@ class DeskUI:
     def tag_screen(self, tid):
         t = self.desk.tag(tid)
         if not t:
-            return "Тег не знайдено.", [[("« Теги", self.cb("Tg"))]]
-        ivs = [(("● " if t["interval"] == v else "") + n, self.cb("Tgiv", tid, v)) for v, n in TAG_IVS]
+            return "Тег не знайдено.", [[("« Моніторинг", self.cb("Tg"))]]
+        hrs = self.tag_hours(tid)
+        ivs = [(("● " if t["interval"] == v and not hrs else "") + n, self.cb("Tgiv", tid, v)) for v, n in TAG_IVS]
         rows = [[(("⏸ Вимкнути" if t["enabled"] else "▶️ Увімкнути"), self.cb("Tgt", tid)), ("🔄 Шукати зараз", self.cb("Tgrun", tid))],
+                [(("● 🕘 О " + ", ".join(f"{h}:00" for h in hrs)) if hrs else "🕘 О певних годинах", self.cb("Tgh", tid))],
                 ivs[:3], ivs[3:],
                 [(("● " if t["sort"] == k else "") + n, self.cb("Tgs", tid, k)) for k, n in SORTS],
                 [("📋 Знайдене", self.cb("Fl", "tag", tid, t["sort"])), ("✏️ Запит", self.cb("Tged", tid))],
-                [("🗑 Видалити тег", self.cb("Tgdel", tid)), ("« Теги", self.cb("Tg"))]]
+                [("🗑 Видалити тег", self.cb("Tgdel", tid)), ("« Моніторинг", self.cb("Tg"))]]
         return (f"🏷 <b>{esc(t['query'])}</b>\nЗапит підтримує OR, лапки для точної фрази й мінус-слова (-реклама).\n"
                 f"Знайдено всього: {t['found']} · сортування дайджесту: {dict(SORTS)[t['sort']]}"), rows
+
+    def tag_hours(self, tid):
+        """🕘 Години, о котрі надсилати результати тегу (порожньо — за інтервалом)."""
+        return [int(h) for h in (self.store.get("tag_hours") or {}).get(str(tid), [])]
+
+    def set_tag_hours(self, tid, hours):
+        th = dict(self.store.get("tag_hours") or {})
+        if hours:
+            th[str(tid)] = sorted({int(h) % 24 for h in hours})
+        else:
+            th.pop(str(tid), None)
+        self.store.set("tag_hours", th)
+
+    def tag_due(self, t, now=None):
+        """Чи час запускати тег: за годинами (якщо задані) — раз на кожну з годин; інакше — за інтервалом."""
+        now = now or time.time()
+        hrs = self.tag_hours(t["id"])
+        if not hrs:
+            return now - t["last_run"] >= t["interval"]
+        import datetime as _dt
+        import os as _os
+        from zoneinfo import ZoneInfo
+        lt = _dt.datetime.fromtimestamp(now, ZoneInfo(_os.environ.get("BOT_TZ", "Europe/Kyiv")))  # години — за Києвом
+        if lt.hour not in hrs:
+            return False
+        slot = now - lt.minute * 60 - lt.second
+        return t["last_run"] < slot
 
     WATCH_IVS = [0, 3600, 3 * 3600, 6 * 3600, 86400]  # 🔔 як часто стежити за темою: вимк., 1 год, 3 год, 6 год, доба
 
@@ -846,7 +877,12 @@ class DeskUI:
             t = D.tag(x)
             D.x("UPDATE tags SET enabled=? WHERE id=?", (0 if t["enabled"] else 1, int(x)))
             return None, self.tag_screen(int(x))
+        if a == "Tgh":
+            self.ask(chat, "Tgh", int(x))
+            return None, ("🕘 О котрій надсилати знайдене? Години через кому, напр. <code>9, 13, 18</code>. "
+                          "Між розсилками бот збирає все нове. <code>0</code> або «ні» — знову за інтервалом.", cancel)
         if a == "Tgiv":
+            self.set_tag_hours(int(x), [])
             D.x("UPDATE tags SET interval=? WHERE id=?", (int(y), int(x)))
             return "Збережено", self.tag_screen(int(x))
         if a == "Tgs":
@@ -982,6 +1018,11 @@ class DeskUI:
                 D.x("INSERT INTO tags(query) VALUES(?)", (line[:200],))
                 n += 1
             return f"Додано тегів: {n}", self.tags_screen()
+        if key == "Tgh":
+            hrs = [int(h) for h in re.findall(r"\d{1,2}", t) if 0 <= int(h) <= 23]
+            self.set_tag_hours(int(data), [] if t.strip().lower() in ("0", "ні", "нет", "-") else hrs)
+            return ("🕘 Надсилатиму о " + ", ".join(f"{h}:00" for h in self.tag_hours(int(data)))
+                    if self.tag_hours(int(data)) else "Знову — за інтервалом"), self.tag_screen(int(data))
         if key == "Tged":
             D.x("UPDATE tags SET query=? WHERE id=?", (t[:200], int(data)))
             return "Збережено", self.tag_screen(data)

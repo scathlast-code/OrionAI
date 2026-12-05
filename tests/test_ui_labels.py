@@ -46,7 +46,7 @@ def test_one_label_one_action(tmp_path):
             continue
         for row in scr["rows"]:
             for label, d in row:
-                if not d or d.startswith(("m:nav", "url:", "app:", "m:cancel", "m:pl:hub:~")) or label.startswith("«") or "Скасувати" in label or label in ("◀️ Назад", "🏠 Додому", "Вперед ▶️"):  # навігація: одна назва, ціль — попередній екран
+                if not d or d.startswith(("m:nav", "url:", "app:", "m:cancel", "m:pl:hub:~")) or label.startswith("«") or "Скасувати" in label or label in ("◀️ Назад", "🏠 Додому", "Вперед ▶️", "◀️", "🏠", "▶️"):  # навігація: одна назва, ціль — попередній екран
                     continue
                 n = norm(label)
                 if not n or re.fullmatch(r"[\d ⋯⬅️➡️⏫⬆️⬇️⏬🗑]+", n) or n.startswith(("🟢", "⚪️", "⏸", "▶️", "📁 ", "📋 ", "🏠 #", "#")):
