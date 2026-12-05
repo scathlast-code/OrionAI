@@ -17,13 +17,18 @@ html.gp-light{--bg:#ffffff;--card:color-mix(in srgb,#122f41 5%,#ffffff);--txt:#1
   --acc:#2d6c4f;--acct:#ffffff;--acx:#2d6c4f}
 html.gp-dark{--bg:#122f41;--card:color-mix(in srgb,#ffffff 8%,#122f41);--txt:#ffffff;--hint:color-mix(in srgb,#ffffff 60%,#122f41);
   --acc:#2d6c4f;--acct:#ffffff;--acx:color-mix(in srgb,#2d6c4f 50%,#ffffff)}
-.top h1{font-family:Lora,Georgia,"Times New Roman",serif;font-weight:700;color:var(--txt)}
+@font-face{font-family:Lora;src:url(/app/font/Lora-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:Lora;src:url(/app/font/Lora-Bold.ttf) format("truetype");font-weight:600 800;font-display:swap}
+@font-face{font-family:Lora;src:url(/app/font/Lora-BoldItalic.ttf) format("truetype");font-weight:600 800;font-style:italic;font-display:swap}
+button,input,textarea,select{font-family:inherit}
+code,pre{font-family:ui-monospace,Menlo,monospace}
+.top h1{font-weight:700;color:var(--txt)}
 .sec{color:var(--acx);font-weight:650}
 .card a,.bub a{color:var(--acx)}
 nav button.on{color:var(--acx)}nav button.on span{filter:none;opacity:1}
 .cell .em{background:color-mix(in srgb,var(--acc) 18%,transparent)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,system-ui,"SF Pro Text",Roboto,sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 Lora,Georgia,"Times New Roman",serif}
 main{padding:14px 16px calc(92px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
 .top{display:flex;align-items:flex-start;gap:10px;margin:4px 0 12px}
 .top h1{flex:1;font-size:26px;line-height:1.15;margin:0;letter-spacing:-.4px}

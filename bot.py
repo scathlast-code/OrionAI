@@ -14875,6 +14875,18 @@ async def main():
     app.router.routes.insert(0, _Route("/app", _app_page, methods=["GET"]))
     app.router.routes.insert(0, _Route("/app/api", _app_api, methods=["POST"]))
 
+    async def _app_font(request):  # 🔤 фірмовий шрифт Lora для міні-застосунку (лише файли зі списку)
+        from starlette.responses import FileResponse
+        name = request.path_params["name"]
+        if name not in ("Lora-Regular.ttf", "Lora-Bold.ttf", "Lora-BoldItalic.ttf"):
+            return _Resp(status_code=404)
+        path = Path(__file__).resolve().parent / "plugins" / "newsroom" / "brand" / name
+        if not path.is_file():
+            return _Resp(status_code=404)
+        return FileResponse(path, media_type="font/ttf", headers={"Cache-Control": "public, max-age=2592000"})
+
+    app.router.routes.insert(0, _Route("/app/font/{name}", _app_font, methods=["GET"]))
+
     async def _app_file(request):  # 📥 завантажене відео/фото для перегляду в застосунку (посилання-токен, живе 3 год)
         from starlette.responses import FileResponse
         token, name = request.path_params["token"], request.path_params["name"]
