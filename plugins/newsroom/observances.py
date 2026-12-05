@@ -963,7 +963,7 @@ class ObservancesUI:
 
     # ----- довідник дня (події, народились, іменини…)
     def db_add(self, md, cat, text, url="", owner=0):
-        text = re.sub(r"\s+", " ", text or "").strip()[:220]
+        text = re.sub(r"\s+", " ", __import__("html").unescape(text or "").replace("\xa0", " ")).strip()[:220]
         if len(text) < 3:
             return None
         key = f"{cat}|{md}|{normalize(text)[:90]}" + (f"|u{owner}" if owner else "")
@@ -999,7 +999,8 @@ class ObservancesUI:
         if notes is not None:
             src = notes.mark(it.get("url"), _src_label(it.get("url"))) if str(it.get("url") or "").startswith("http") else \
                 (" · <i>ваш запис</i>" if it.get("owner") else "")
-        text = DB.clean_text(re.sub(r"\s*\([^)]*[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af][^)]*\)", "", it["text"]))  # ієрогліфи в дужках — геть
+        raw_ = __import__("html").unescape(it["text"] or "").replace("\xa0", " ")  # «1492&nbsp;—» з Вікіпедії → «1492 —»
+        text = DB.clean_text(re.sub(r"\s*\([^)]*[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af][^)]*\)", "", raw_))  # ієрогліфи в дужках — геть
         if text.count("[") != text.count("]"):  # уламки посилань «]», «[» з вікі-розмітки — геть (як у DX.tidy)
             text = re.sub(r"\s{2,}", " ", text.replace("[", " ").replace("]", " ")).strip(" ,;:")
         emo = (DB.topic_emoji(text) + " " if it.get("cat") in ("born", "died", "history", "discover")

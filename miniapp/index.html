@@ -223,13 +223,13 @@ async function open_(data, push=true){
   const res=await call('screen',data); clearTimeout(t); if(my!==seq||!res) return;
   if(!res.text){ if(res.toast) toast(res.toast); for(const n of res.notes||[]) toast(n); return }
   const title=titleOf(res.text), same=!!cur && title===curTitle;
-  if(!same){ if(push && cur && curView && cur!==data) hist.push(cur); cur=data; curView=!!res.view }
+  if(!same){ if(push && cur && curView && cur!==data) pushHist(cur); cur=data; curView=!!res.view }
   else if(res.view){ cur=data; curView=true }
   curTitle=title; syncBack();
   render(res);
 }
 async function openChat(push=true){
-  const my=++seq; if(push && cur && curView && cur!=='chat') hist.push(cur); cur='chat'; curView=true; curTitle='💬'; syncBack();
+  const my=++seq; if(push && cur && curView && cur!=='chat') pushHist(cur); cur='chat'; curView=true; curTitle='💬'; syncBack();
   const res=await call('history','chat'); if(my!==seq||!res) return; renderChat(res);
 }
 function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
@@ -321,7 +321,7 @@ async function say(){const ta=document.querySelector('#composer textarea');const
     el.textContent=liveText(p)},1000);
   const res=await call('say','chat',{text:t,user:userInfo()});clearInterval(tick);if(!res)return;showResult(res)}
 function showResult(res){
-  if(res.text){hist.push('chat');cur=null;render(res);return}   // плагін показав екран (новинарня, стікери, імпорт…)
+  if(res.text){pushHist('chat');cur=null;render(res);return}   // плагін показав екран (новинарня, стікери, імпорт…)
   for(const n of res.notes||[]) if(!(res.replies||[]).length) toast(n);
   openChat(false);
 }
@@ -468,7 +468,7 @@ function render(res, bare){
   if(!(res.rows||[]).length && !rest.trim()){const e=document.createElement('div');e.className='empty';e.textContent='Тут поки порожньо';main.appendChild(e)}
   if(res.toast) toast(res.toast);
   if(res.awaiting) askInput(res.text);
-  tabs(); window.scrollTo(0,0); fitAll();
+  tabs(); fitAll(); applyScroll();
 }
 document.addEventListener('click',e=>{if(typeof marking!=='undefined'&&marking)return;const p=e.target.closest&&e.target.closest('pre');if(p){e.preventDefault();copyText(p.textContent,p)}});
 function copyText(t,el){const ok=()=>{haptic('light');toast('📋 Скопійовано');if(el){el.classList.add('copied');setTimeout(()=>el.classList.remove('copied'),900)}};
@@ -499,7 +499,7 @@ function marquee(root){(root||document).querySelectorAll('button').forEach(b=>{
 let mqTimer=null;new MutationObserver(()=>{clearTimeout(mqTimer);mqTimer=setTimeout(()=>marquee(document.getElementById('main')),120)})
   .observe(document.body,{childList:true,subtree:true});
 async function openMenu(push=true){
-  const my=++seq; if(push && cur && curView && cur!=='menu') hist.push(cur); cur='menu'; curView=true; curTitle='☰'; syncBack();
+  const my=++seq; if(push && cur && curView && cur!=='menu') pushHist(cur); cur='menu'; curView=true; curTitle='☰'; syncBack();
   if(menuCache) renderMenu(menuCache); else {tabs();loading()}
   const res=await call('menu','m:home'); if(my!==seq||!res) return; menuCache=res; setTabs(res.tabs); renderMenu(res);
 }
@@ -538,11 +538,14 @@ function renderMenu(res){
         b.onclick=editTabs?()=>{haptic();const i=editTabs.indexOf(it.key);if(i>=0)editTabs.splice(i,1);else if(editTabs.length>=(res.tabs_max||4)){toast('Панель повна — спершу зніміть одну з кнопок');return}else editTabs.push(it.key);renderMenu(res)}:()=>press(it.label,it.data);g.appendChild(b)}
       body.appendChild(g)}
     if(!n){const e=document.createElement('div');e.className='empty';e.textContent='Нічого не знайдено';body.appendChild(e)}};
-  s.oninput=()=>{draw();fitAll()}; draw(); tabs(); fitAll();
+  s.oninput=()=>{draw();fitAll()}; draw(); tabs(); fitAll(); if(restoreY!=null) applyScroll();
 }
-function back(){if(!hist.length)return;const h=hist.pop();curTitle='';h==='chat'?openChat(false):h==='menu'?openMenu(false):h==='feed'?openFeed(false):open_(h,false)}
+const SCROLL={};let restoreY=null;  // ↩️ «Назад» повертає на те саме місце екрана, а не нагору
+function pushHist(k){SCROLL[k]=window.scrollY;hist.push(k)}
+function applyScroll(){const y=restoreY;restoreY=null;if(y==null){window.scrollTo(0,0);return}window.scrollTo(0,y);requestAnimationFrame(()=>window.scrollTo(0,y));setTimeout(()=>window.scrollTo(0,y),120)}
+function back(){if(!hist.length)return;const h=hist.pop();restoreY=SCROLL[h]==null?null:SCROLL[h];curTitle='';h==='chat'?openChat(false):h==='menu'?openMenu(false):h==='feed'?openFeed(false):open_(h,false)}
 async function openFeed(push=true){ // 🔔 усе, що бот надіслав сам: результати фонових завдань, новинарня, скринька, нагадування
-  const my=++seq; if(push&&cur&&cur!=='feed') hist.push(cur); cur='feed'; curView=true; curTitle='🔔 Події'; syncBack(); tabs(); loading();
+  const my=++seq; if(push&&cur&&cur!=='feed') pushHist(cur); cur='feed'; curView=true; curTitle='🔔 Події'; syncBack(); tabs(); loading();
   const res=await call('feed','feed'); if(my!==seq||!res) return;
   const main=document.getElementById('main'); main.innerHTML=''; main.style.paddingBottom='';
   const comp=document.getElementById('composer'); if(comp) comp.style.display='none'; const mb=document.getElementById('mbar'); if(mb) mb.remove();

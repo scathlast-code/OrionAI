@@ -509,12 +509,15 @@ async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
             except ValueError:
                 pass
     text_out, rows = sink.screen or ("", [])
+    text_out = B.clean_entities(text_out)  # без «&nbsp;» та інших технічних позначок
     replies = [t for t in (capbot.msgs.values() if capbot else []) if t and not t.startswith(("⏳", "🕒", "💭"))]
     import button_hints
     rows = B.pack_rows(clean_rows(rows))  # так само компактно, як у чаті: короткі кнопки по 2–3 в ряд
     secs = getattr(B, "HUB_LAST", {}).pop(uid, None) if op == "screen" else None
     if secs:  # об'єднаний розділ — частинами, щоб кожну можна було згорнути
         for sec in secs:
+            if sec.get("text"):
+                sec["text"] = B.clean_entities(sec["text"])
             sec["rows"] = B.pack_rows(clean_rows([[(t, d) for t, d in r if d != "m:noop"] for r in sec["rows"]]))
             sec["hints"] = button_hints.apply_over(sec["rows"], button_hints.for_rows(sec["rows"]), B.prefs(uid).get("hint_over"))
     cc = getattr(B, "COPY_CARDS", {}).pop(uid, None)
