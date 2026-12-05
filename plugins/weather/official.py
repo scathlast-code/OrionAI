@@ -40,7 +40,6 @@ SOURCES = [
     ("kmu", "Уряд", ["KabminUA_official", "kabmin_ua_official", "KabminUA"], "Кабінет"),
     ("op", "Офіс Президента", ["OP_UA"], "Офіс Президента"),
     ("vru", "Верховна Рада", ["verkhovnaradaukrainy"], "Рада"),
-    ("greenpost", "GreenPost", ["greenpostua"], "Green"),
     ("kom_energy", "Комітет з енергетики", ["EnergyCommittee"], "нерг"),
     ("kom_health", "Комітет зі здоров'я", ["komzn"], "здоров"),
     ("forests", "Ліси України", ["forestsofukraine"], "ліс"),
@@ -88,6 +87,7 @@ def _state_load():
         with open(_state_file(), encoding="utf-8") as f:
             d = json.load(f)
         _STATE.update({k: v for k, v in d.items() if v is not None})
+        _STATE["posts"] = [p_ for p_ in (_STATE.get("posts") or []) if p_.get("key") not in ("greenpost", "gp_rss")]  # GreenPost — це ми, не джерело
         _STATE["t"] = min(float(_STATE.get("t") or 0), time.time() - 1500)  # після перезапуску — оновити скоро, але показувати збережене
     except FileNotFoundError:
         pass
@@ -323,7 +323,6 @@ WEB = [
      r"еколог|довкілл|природ|енергетик|житлово-комунал|аграрн|земельн|сільськ|здоров|медичн|охорон\w* здоров"),
 ]
 RSS_EXTRA = {
-    "gp_rss": ("GreenPost", "https://greenpost.ua/rssfeed/rss.xml"),
     # ▶️ YouTube — публічні RSS каналів (без ключів)
     "yt_mepr": ("Міндовкілля", "https://www.youtube.com/feeds/videos.xml?channel_id=UCo7vyKSW7hGIgBUXWs_wiQQ"),
     "yt_nanc": ("НАНЦ", "https://www.youtube.com/feeds/videos.xml?channel_id=UC9gaUkmCs675ie5gij8tewg"),
