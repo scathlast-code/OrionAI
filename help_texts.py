@@ -324,6 +324,7 @@ MODEL_SHORT = {
     "openrouter": "один ключ до багатьох моделей",
     "cloudflare": "моделі на мережі Cloudflare, денна квота",
     "cohere": "пробний ключ, малий місячний ліміт",
+    "github": "GPT-4.1 та інші через GitHub (як Copilot), безкоштовно з лімітом",
     "ollama_local": "на вашому комп'ютері, приватно, без лімітів",
 }
 
@@ -564,6 +565,23 @@ MODEL_HELP["cloudflare"] = """<b>Cloudflare Workers AI</b>
 <b>Типові проблеми</b>
 • «Ключ недійсний» — у токена немає прав Workers AI або Account ID від іншого акаунта.
 • «Денний ліміт» — 10 000 нейронів вичерпано."""
+
+MODEL_HELP["github"] = """<b>GitHub Models</b>
+
+<b>Що це</b>
+Безкоштовний доступ до моделей OpenAI (GPT-4.1, GPT-4o), Llama, Mistral, DeepSeek та інших через ваш акаунт GitHub — той самий доступ, що й у Copilot. Картка не потрібна.
+
+<b>Як підключити</b>
+github.com/settings/personal-access-tokens → «Generate new token» (fine-grained) → у «Permissions» → «Models: Read-only» → створити. У Railway додати змінну GITHUB_MODELS_TOKEN з цим токеном.
+
+<b>Для чого найкраще</b>
+• запасна сильна модель для «Авто», коли Gemini перевантажена;
+• тексти й переклади на рівні GPT-4.1.
+
+<b>Слабкі місця</b>
+• невеликий денний ліміт на кожну модель;
+• короткі запити й відповіді (обмеження на розмір).
+"""
 
 MODEL_HELP["cohere"] = """<b>Cohere</b>
 
@@ -1252,6 +1270,12 @@ PAID_HELP["cloudflare"] = """<b>💳 Cloudflare Workers AI: платний до�
 Ті самі <code>CF_API_TOKEN</code> і <code>CF_ACCOUNT_ID</code>.
 
 Ціни: developers.cloudflare.com/workers-ai/platform/pricing"""
+
+PAID_HELP["github"] = """<b>💳 GitHub Models: платний доступ</b>
+
+<b>Як працює</b>
+У налаштуваннях GitHub можна ввімкнути платне використання моделей — більші ліміти й довші запити, оплата за використане. Без цього працює безкоштовно з денним лімітом.
+"""
 
 PAID_HELP["cohere"] = """<b>💳 Cohere: платний доступ</b>
 
