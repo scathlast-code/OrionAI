@@ -8482,6 +8482,68 @@ async def whatsnew_maybe(bot, uid, is_start=False):
         pass
 
 
+async def railway_billing():
+    """💳 Railway: баланс кредитів, витрачено за період, ліміти й коли поповнення (через RAILWAY_API_TOKEN; ключ не показуємо)."""
+    tok = os.environ.get("RAILWAY_API_TOKEN", "")
+    if not tok:
+        return None, "Немає змінної RAILWAY_API_TOKEN у Railway — без неї бот не бачить баланс. Створіть токен у Railway → Account → Tokens і додайте змінну."
+    import httpx
+    url, hd = "https://backboard.railway.com/graphql/v2", {"Authorization": f"Bearer {tok}"}
+    base = "id creditBalance currentUsage billingPeriod { start end } state"
+    out, err = None, ""
+    async with httpx.AsyncClient(timeout=20) as c:
+        for q in (f"query {{ me {{ workspaces {{ name customer {{ {base} usageLimit {{ softLimit hardLimit }} }} }} }} }}",
+                  f"query {{ me {{ workspaces {{ name customer {{ {base} }} }} }} }}",
+                  "query { me { workspaces { name customer { creditBalance currentUsage billingPeriod { start end } } } } }"):
+            try:
+                j = (await c.post(url, headers=hd, json={"query": q})).json()
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+                continue
+            if j.get("data") and not j.get("errors"):
+                out = [w for w in (((j["data"].get("me") or {}).get("workspaces")) or []) if w.get("customer")]
+                break
+            err = "; ".join(e.get("message", "") for e in j.get("errors") or [])[:300]
+    if out is None:
+        log.info("railway billing: %s", err)
+        return None, "Railway не віддав баланс" + (f": {esc(err)}" if err else "") + "."
+    return out, ""
+
+
+def _rw_money(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "?"
+    return f"${v / 100:.2f}" if v > 1000 else f"${v:.2f}"  # Railway віддає суми в центах або доларах — показуємо долари
+
+
+async def scr_rwbal():
+    ws, why = await railway_billing()
+    L = ["💳 <b>Railway: баланс і ліміти</b>", ""]
+    if not ws:
+        L.append(why)
+    for w in ws or []:
+        cu = w["customer"]
+        bp = cu.get("billingPeriod") or {}
+        end = (bp.get("end") or "")[:10]
+        L.append(f"<b>{esc(w.get('name') or 'Робочий простір')}</b>")
+        L.append(f"💰 Кредитів на рахунку: <b>{_rw_money(cu.get('creditBalance'))}</b>")
+        L.append(f"📈 Витрачено за цей період: <b>{_rw_money(cu.get('currentUsage'))}</b>")
+        lim = cu.get("usageLimit") or {}
+        if lim.get("softLimit") or lim.get("hardLimit"):
+            L.append("🚧 Ліміти: " + " · ".join(x for x in (f"попередження {_rw_money(lim['softLimit'])}" if lim.get("softLimit") else "",
+                                                          f"зупинка {_rw_money(lim['hardLimit'])}" if lim.get("hardLimit") else "") if x))
+        else:
+            L.append("🚧 Ліміт витрат не встановлено.")
+        if end:
+            L.append(f"🔄 Новий період і списання оплати: <b>{end[8:10]}.{end[5:7]}.{end[:4]}</b>")
+        if cu.get("state") and str(cu["state"]).upper() not in ("ACTIVE",):
+            L.append(f"⚠️ Стан рахунку: {esc(str(cu['state']))}")
+        L.append("")
+    return "\n".join(L).strip(), [[("🔄 Оновити", "m:rwbal"), ("🔗 Відкрити в Railway", "url:https://railway.com/account/usage")], [("« Сервер", "m:hub:diag")]]
+
+
 PEOPLE_FIX = {  # 30.11: хто є хто (вказав власник): ім'я в планах і завданнях → акаунти
     "ЛЮДА": ["radchenko_liudmyla"], "ЛАРИСА": ["laranikos"], "ВАЛЕНТИН": ["valentynbespeka"],
     "ОЛЕКСАНДР": ["itescvh"],
@@ -10317,7 +10379,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal"}
 
 
 def is_view(data):
@@ -10410,6 +10472,7 @@ HUBS = {
         ("🐞 Помилки й ідеї", "m:imp", 3, "open"),
         ("🔌 Модулі (плагіни)", "m:pl", 3, "open"),
         ("⚡ Режим роботи", "m:rm", 2, "all"),
+        ("💳 Railway: баланс і ліміти", "m:rwbal", 0, "open"),
         ("📒 Журнал запитів", "m:jl", 1, "open"),
         ("🔗 Посилання", "m:lnk", 0, "all"),
     ]),
@@ -11885,7 +11948,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                       [[("🔗 Відкрити", "url:" + url)]] if url.startswith("http") else [])
         except ServiceError as e:
             screen = (f"⚠️ {SERVICES[sid]['title']}: {esc(str(e))}", [[("🧩 Інтеграції", "m:svc")]])
-    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh") and not is_admin_id(chat_id):
+    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal") and not is_admin_id(chat_id):
         screen = ("⚡ Режим роботи змінює лише власник бота.", [])
     elif a in ("ol", "oluse", "oldel", "oldely", "olpull", "olpullx", "olwarm", "olurl") and not is_admin_id(chat_id):
         screen = ("Лише для власника бота.", [])
@@ -12104,6 +12167,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             toast = "Спершу надішліть /utm з посиланням"
     elif a == "lnk":
         screen = links_screen(NODE, esc)
+    elif a == "rwbal":
+        screen = await scr_rwbal()
     elif a == "lnkgh":
         ask_input(chat_id, "lnkgh")
         screen = (GITHUB_PROMPT, [CANCEL_ROW])
