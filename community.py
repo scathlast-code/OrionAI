@@ -1508,7 +1508,9 @@ class Community:
         for r in rows_:
             by["group" if r["kind"] in ("group", "supergroup") else r["kind"]] += 1
         total_m = sum(r.get("members") or 0 for r in rows_)
-        head = (f"📋 <b>Де працює бот</b> · усього <b>{len(rows_)}</b>\n"
+        chk = self.gget("where_checked", 0)
+        head = (f"👁 <b>Де бот</b> · усього <b>{len(rows_)}</b>"
+                + (f" · <i>звірено {time.strftime('%d.%m %H:%M', time.localtime(chk))}</i>" if chk else "") + "\n"
                 f"👥 груп Telegram: {by['group']} · 📢 каналів: {by['channel']} · 🟢 груп WhatsApp: {by['wa_group']} · 📸 Instagram: {by['ig']}"
                 + (f"\n👤 учасників разом: {total_m}" if total_m else "") + (f"\n🚪 вийшов або прибрали: {left}" if left else ""))
         lines = [head, ""]
@@ -1527,12 +1529,14 @@ class Community:
         if not rows_:
             lines.append("Бота ще не додано в жодну групу чи канал.")
         if any(not r.get("link") for r in rows_):
-            lines.append("\n<i>Без посилання — приватний чат, де бот не адмін із правом запрошувати. Посилання з'явиться, коли дасте це право й натиснете «🔄 Оновити».</i>")
+            lines.append("\n<i>Без посилання — приватний чат, де бот не адмін із правом запрошувати. Посилання з'явиться, коли дасте це право й натиснете «🔄 Звірити з Telegram».</i>")
         arrows = [[(f"{i}. {short(r['title'], 20)}", f"m:cm:c:{r['id']}"), ("⬆️", f"m:cm:tbm:{r['id']}:up"), ("⬇️", f"m:cm:tbm:{r['id']}:down")]
                   for i, r in enumerate(rows_[:12], 1)]
+        if any(r["platform"] == "tg" and r["kind"] != "channel" and not json.loads(r["rights"] or "{}").get("admin") for r in rows_) and not self.gget("read_all", False):
+            lines.append("\n<i>⚠️ «не адмін» у групі — бот бачить лише команди й відповіді йому. Щоб бачив усе: зробіть адміністратором або вимкніть Group Privacy у @BotFather.</i>")
         if rows_:
             lines.append("\n🏆 Порядок = пріоритет: вище — важливіше (дописи й завдання для спільнот виконуються в цьому порядку). ⬆️⬇️ — змінити.")
-        return "\n".join(lines)[:4000], arrows + [[("🔄 Оновити дані", "m:cm:tbr"), ("📄 Файл (Excel/CSV)", "m:cm:tbf")], [("« Спільноти", "m:cm")]]
+        return "\n".join(lines)[:4000], arrows + [[("🔄 Звірити з Telegram", "m:cm:tbr"), ("📄 Файл (Excel/CSV)", "m:cm:tbf")], [("« Спільноти", "m:cm")]]
 
     def table_csv(self):
         import csv
@@ -1552,7 +1556,7 @@ class Community:
         return ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM — щоб Excel одразу показав українські літери
 
     # ------------------------------------------------------------ меню власника (дані «m:cm:…»)
-    VIEWS = {"", "c", "r", "a", "rq", "j", "p", "w", "lg", "pe", "pl", "grs", "gr", "tb"}
+    VIEWS = {"", "c", "r", "a", "rq", "j", "p", "w", "lg", "pe", "pl", "grs", "gr", "tb", "wh"}
 
     def is_view(self, parts):
         return (parts[2] if len(parts) > 2 else "") in self.VIEWS
@@ -1583,9 +1587,8 @@ class Community:
         if plat == "ig":
             extra.append(("📸 Коментарі Instagram", "m:cm:igon"))
         rows += [extra] if extra else []
-        rows.insert(0, [("👁 Де бот бере участь", "m:cm:wh")])
+        rows.insert(0, [(f"👁 Де бот · {len(cs)}" if cs else "👁 Де бот", "m:cm:tb")])
         if cs:
-            rows.insert(1, [(f"📋 Таблиця: де бот ({len(cs)})", "m:cm:tb")])
             rows.append([("👤 Хто що може (усюди)", "m:cm:pl:*"), ("🏷 Групи учасників", "m:cm:grs")])
         rows.append([("➕ Як додати бота", "m:cm:how"), (("🔒" if self.only_owner_add() else "🔓") + " Хто може додавати", "m:cm:own")])
         return "\n".join(lines), rows
@@ -1795,19 +1798,27 @@ class Community:
             return None, self.scr_list()
         if a == "how":
             return None, self.scr_how()
-        if a in ("wh", "whv"):  # 👁 де бот бере участь; звіряємо з Telegram, якщо просять або давно не звіряли
+        if a in ("wh", "whv", "tb"):  # 👁 де бот — один екран: таблиця, звірена з Telegram (якщо просять або давно не звіряли)
             if a == "whv" or time.time() - (self.gget("where_checked", 0) or 0) > 1800:
-                await self.verify_all()
-            return ("🔄 Звірено з Telegram" if a == "whv" else None), self.scr_where()
-        if a == "tb":
-            return None, self.scr_table()
+                try:
+                    await self.verify_all()
+                except Exception:  # noqa: BLE001 — Telegram не відповів: показуємо, що є
+                    pass
+            return ("🔄 Звірено з Telegram" if a == "whv" else None), self.scr_table()
         if a == "tbm":
             self.ranks.move("c", f"{P[3]}:{P[4]}", P[5])
             return None, self.scr_table()
         if a == "tbr":
+            try:
+                await self.verify_all()
+            except Exception:  # noqa: BLE001
+                pass
             for c in self.chats():
-                await self.refresh_info(c)
-            return "Дані оновлено", self.scr_table()
+                try:
+                    await self.refresh_info(c)
+                except Exception:  # noqa: BLE001
+                    pass
+            return "🔄 Звірено з Telegram", self.scr_table()
         if a == "tbf":
             import io
             from telegram import InputFile

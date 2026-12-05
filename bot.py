@@ -10638,8 +10638,7 @@ async def scr_hub(chat_id, key):
             secs.append({"head": head, "body": short, "rows": part})
             rows._open_tail = False
             if part:
-                rows.append([(f"— {head} —", "m:noop")])
-                rows += part
+                rows += part  # без кнопок-заголовків «— … —»: вони нічого не робили
     finally:
         HUB_BUILDING.reset(tok)
         SCREEN.set(f"m:hub:{key}")  # частини розділу не підміняють, що саме на екрані (інакше «Назад» плутався)
