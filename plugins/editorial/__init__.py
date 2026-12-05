@@ -772,10 +772,63 @@ class Plugin(GreetUI, Base):
         n_open = self.open_tasks_of(n)
         if n_open:
             lines.append(f"\n📌 Відкритих завдань: {n_open}")
-        rows += [[("✏️ Імена (кілька одразу)", self.cb("pnames", k)), ("🔗 Поєднати", self.cb("pmg", n[:24]))],
+        rows += [[("📋 Виконує", self.cb("pdo", k))],
+                 [("✏️ Імена (кілька одразу)", self.cb("pnames", k)), ("🔗 Поєднати", self.cb("pmg", n[:24]))],
                  [("🗄 Архівувати (вже не працює)", self.cb("parch", k))], [("🗑 Видалити (додано помилково)", self.cb("pdelq", k))],
                  [("« Люди", self.cb("pp"))]]
         return "\n".join(lines), rows
+
+    def does_of(self, name):
+        """📋 Що виконує людина: дні контент-плану, де вона автор, і завдання, призначені на неї. → (заплановане, відкриті, виконані)."""
+        from names import canon
+        c = canon(name)
+        t0 = dt.date.today()
+        lo = t0.replace(day=1).isoformat()
+        plan, seen = [], set()
+        news = self.host.extra.get("plugin", lambda pid: None)("news")
+        data = (news.store.get("cplan_data") or {}) if news else {}
+        for day in sorted(data):
+            if day < lo:
+                continue
+            for i in data[day]:
+                if i.get("author") and canon(i["author"]) == c:
+                    seen.add((day, i["title"]))
+                    plan.append({"day": day, "text": i["title"], "where_": i.get("where") or "", "chat": 0, "reason": ""})
+        opened, done = [], []
+        with closing(self.db()) as con:
+            for r in con.execute("SELECT * FROM items WHERE kind='task' AND hidden=0 AND who!='' ORDER BY day, at"):
+                if canon(r["who"]) != c:
+                    continue
+                r = dict(r)
+                if r["done"]:
+                    done.append(r)
+                elif not (r.get("chat") == 0 and (r.get("day"), r["text"]) in seen):
+                    opened.append(r)
+        return plan, opened, done[-5:]
+
+    def does_screen(self, chat, k):
+        ppl = self.people()
+        if not (k is not None and str(k).isdigit() and int(k) < len(ppl)):
+            return self.people_screen(chat)
+        n = ppl[int(k)]
+        plan, opened, done = self.does_of(n)
+        lines = [f"📋 <b>Виконує: <code>{esc(n.upper())}</code></b>"]
+        if plan:
+            lines += ["", f"🗓 <b>За контент-планом · {len(plan)}</b>"]
+            for r in plan[:25]:
+                lines.append(f"• {r['day'][8:]}.{r['day'][5:7]} — " + esc(self.task_line({**r, "day": ""})))
+            if len(plan) > 25:
+                lines.append(f"…і ще {len(plan) - 25}")
+        if opened:
+            lines += ["", f"📌 <b>Інші завдання · {len(opened)}</b>"]
+            lines += ["• " + esc(self.task_line(r)) for r in opened[:20]]
+            if len(opened) > 20:
+                lines.append(f"…і ще {len(opened) - 20}")
+        if done:
+            lines += ["", "✅ <b>Нещодавно виконано</b>"] + ["• " + esc(self.task_line(r)) for r in done]
+        if not (plan or opened or done):
+            lines += ["", "Поки ні на що не призначено: ні в контент-плані (з початку місяця), ні в завданнях редакції."]
+        return "\n".join(lines)[:4000], [[("« " + n[:20], self.cb("pc", k)), ("« Люди", self.cb("pp"))]]
 
     def add_account(self, name, uid=None, username=""):
         with closing(self.db()) as con, con:
@@ -1367,6 +1420,8 @@ class Plugin(GreetUI, Base):
                 return "Недоступно", self.person_screen(chat, x)
             res = await grant(str(r["uid"]) if r["uid"] else "@" + r["username"])
             return "🔓 " + res[:150], self.person_screen(chat, x)
+        if a == "pdo":
+            return None, self.does_screen(chat, x)
         if a == "pnames":
             ppl = self.people()
             if not (x and x.isdigit() and int(x) < len(ppl)):

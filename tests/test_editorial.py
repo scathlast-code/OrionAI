@@ -261,3 +261,25 @@ def test_task_needs_assignment_signal():
     assert Plugin.classify(post(reply_to_message=N(from_user=u2)), "Зроби, будь ласка, картку") == "task"
     assert Plugin.classify(post(), "Треба написати про ліси до п'ятниці") == "task"
     assert Plugin.classify(post(), "Нове завдання: огляд тижня") == "task"
+
+
+def test_person_does_shows_plan_and_tasks(tmp_path):
+    import datetime as dt
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    h = H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True)
+    day = dt.date.today().isoformat()
+    news = N(store=N(get=lambda k: {day: [{"title": "День лісу", "author": "Валентин", "where": ""},
+                                          {"title": "Чужа тема", "author": "Лариса", "where": ""}]} if k == "cplan_data" else None))
+    h.extra["plugin"] = lambda pid: news if pid == "news" else None
+    p = Plugin(h)
+    p.set_person("Валентин", "manual")
+    ppl = p.people()
+    assert "Валентин" in ppl, ppl
+    k = str(ppl.index("Валентин"))
+    t, rows = p.person_screen(1, k)
+    assert any(b[0] == "📋 Виконує" and b[1].endswith(":pdo:" + k) for r in rows for b in r)
+    t, rows = p.does_screen(1, k)
+    assert "День лісу" in t and "Чужа тема" not in t, t
+    _toast, (t2, _r) = asyncio.run(p.route(None, None, 1, ["pdo", k]))
+    assert "Виконує" in t2
