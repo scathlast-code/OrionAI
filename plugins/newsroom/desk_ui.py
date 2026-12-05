@@ -530,11 +530,11 @@ class DeskUI:
             lines.append(f"{n}. {prio_mark(f['priority'])} <b>{esc(short(f['title'], 110))}</b>\n"
                          f"   {esc(f['source'] or domain(f['url']))} · {age(f['published'])}" + (f" · {esc(sc.get('topic'))}" if sc.get("topic") else "")
                          + (f"\n   {esc(short(f['snippet'], 140))}" if f["snippet"] else "") + (f"\n   {esc(f['url'][:120])}" if f["url"] else ""))
-            nums.append((f"{n} ⋯", self.cb("Fi", f["id"])))
-            picks.append((("☑️ " if f["id"] in sel else "☐ ") + str(n), self.cb("Fp", f["id"], f"{origin or ''}|{ref if ref is not None else ''}|{sort}|{offset}")))
+            back_ = f"{origin or ('@' + folder if folder else '')}|{ref if ref is not None else ''}|{sort}|{offset}"
+            picks.append((("☑️ " if f["id"] in sel else "☐ ") + str(n), self.cb("Fp", f["id"], back_)))
+            picks.append(("⋯", self.cb("Fi", f["id"])))  # біля самої знахідки — картка (подробиці, видалити), а не окремим рядом номерів
         if not fs:
             lines.append("Порожньо.")
-        rows += [nums[i:i + 4] for i in range(0, len(nums), 4)]
         if fs:  # ☑️ обрати одну чи кілька знахідок → потім розмір
             rows += [picks[i:i + 4] for i in range(0, len(picks), 4)]
             if sel:
@@ -834,8 +834,11 @@ class DeskUI:
             sel = [i for i in sel if i != fid] if fid in sel else sel + [fid]
             self.store.set("find_pick", sel[-8:])
             origin, ref, sort, off = ((y or "") + "|||").split("|")[:4]
-            back = self.finds_screen(origin or None, (int(ref) if ref.isdigit() else ref) if ref else None, sort or "prio", int(off or 0)) \
-                if origin else self.F_card(fid)
+            if origin.startswith("@"):  # список теки — лишаємось у ній
+                back = self.finds_screen(None, None, sort or "time", int(off or 0), folder=origin[1:])
+            else:
+                back = self.finds_screen(origin or None, (int(ref) if ref.isdigit() else ref) if ref else None, sort or "prio", int(off or 0)) \
+                    if origin else self.F_card(fid)
             return None, back
         if a == "Fpc":
             self.store.set("find_pick", [])

@@ -679,8 +679,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             if await self._take_source([fresh], int(p["at"]), p["text"], photo, p["url"], title, platform, p.get("fwd", ""), key=key,
                                        metrics=p.get("metrics"), at=p["at"], platform=platform):
                 taken += 1
-        self.lists.update_entry(e["id"], last_id=max(int(e["last_id"] or 0), 1, *[int(p["at"]) for p in posts]),
-                                last_check=time.time(), via=platform, last_error="")
+        await asyncio.to_thread(self.lists.update_entry, e["id"], last_id=max(int(e["last_id"] or 0), 1, *[int(p["at"]) for p in posts]),
+                                last_check=time.time(), via=platform, last_error="")  # запис у базу — не в головному потоці (бот «зависав» на 3 с)
         return taken
 
     async def check_sources(self, list_id=None, entry_id=None, force=False):
