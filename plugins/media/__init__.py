@@ -1490,6 +1490,13 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "stulogot":  # ⏱ лого на відео: увесь час / лише перші 3 секунди
             self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", True))
             return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", True) else "увесь час")), None
+        if a == "stu" and y == "subs":  # 🔤 субтитри скачаного відео — той самий вибір, що й для власного: мова (і переклад), місце, шрифт
+            job = self.job_by(chat, x)
+            if not job:
+                return self.revive(chat, x)
+            tok = self.vid_new(chat, "", (job.items[0].title if job.items else "") or "video.mp4", 0, 0)
+            self._vids()[tok]["job"] = job.token
+            return None, self.vid_sub_screen(tok)
         if a == "stu" and y in ("safe", "subs", "clips", "logo", "photo", "plogo"):  # 🎬 студія для скачаного відео
             job = self.job_by(chat, x)
             if not job:

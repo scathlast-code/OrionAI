@@ -742,7 +742,7 @@ class TranscribeUI:
 DUB_LANGS = {"uk": ("🇺🇦 Українська", "uk-UA-PolinaNeural"), "en": ("🇬🇧 Англійська", "en-US-JennyNeural"),
              "pl": ("🇵🇱 Польська", "pl-PL-ZofiaNeural"), "de": ("🇩🇪 Німецька", "de-DE-KatjaNeural"),
              "fr": ("🇫🇷 Французька", "fr-FR-DeniseNeural"), "es": ("🇪🇸 Іспанська", "es-ES-ElviraNeural"),
-             "ru": ("Російська", "ru-RU-SvetlanaNeural")}
+             "ru": ("🟥 Російська", "ru-RU-SvetlanaNeural")}
 LANG_NAMES = {"uk": "українську", "en": "англійську", "pl": "польську", "de": "німецьку", "fr": "французьку", "es": "іспанську", "ru": "російську"}
 
 

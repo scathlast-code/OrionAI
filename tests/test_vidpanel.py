@@ -46,3 +46,14 @@ def test_translate_keeps_timing():
     p.host = type("H", (), {"ask_ai": staticmethod(ask_ai)})()
     out = asyncio.run(p.vid_translate([(0, 1, "Hello"), (1, 2, "World"), (2, 3, "!")], "uk"))
     assert out == [(0, 1, "Привіт"), (1, 2, "Світ"), (2, 3, "!")]
+
+
+def test_downloaded_video_subtitles_use_same_screen(tmp_path):
+    from plugins import Host
+    from plugins.media import Plugin
+    p = Plugin(Host(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True))
+    job = type("J", (), {"token": "jt1", "items": [type("I", (), {"title": "Кліп"})()]})()
+    p.job_by = lambda chat, t: job if t == "jt1" else None
+    _x, (t, rows) = asyncio.run(p.route(None, None, 1, ["stu", "jt1", "subs"]))
+    labels = [b[0] for r in rows for b in r]
+    assert "Субтитри" in t and any(l.endswith("Російською") for l in labels) and "▶️ Зробити субтитри" in labels
