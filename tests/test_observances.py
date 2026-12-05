@@ -325,3 +325,23 @@ def test_plan_second_half_with_date_cells_and_button_marks(tmp_path):
     labels = [t for r in rows for t, _d in r]
     assert any(l.startswith("ср 16") and "₍₁₎" in l for l in labels)
     assert any(l.startswith("пт 25") and "₍₁₎" in l for l in labels)
+
+
+def test_topics_of_day_keep_every_section_when_days_are_long(tmp_path):
+    """Багато днів із посиланнями не мають витісняти астрономію, астрологію, традиції й прикмети."""
+    from plugins.newsroom import daybook as DB
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 5)
+    p.cplan_bg = p.holidays_bg = p.extras_bg = p.verify_bg = lambda *a: None
+    for k in range(45):
+        p.obs_add(f"Всесвітній день номер {k} довгої назви для перевірки місця", "day", "12-05", "12-05", 1, "ваш запис",
+                  f"https://example.org/day/{k}")
+    u = "https://example.org/x"
+    p.store.set("dayx:2026-12-05", {"done": True, "trad_v": 2, "astrol_fc": [{"text": "Прогноз", "url": u, "host": "example.org"}],
+                                    "trad": [{"text": "Варять узвар на свято", "url": u, "host": "example.org"}],
+                                    "trad_day": "2026-12-05",
+                                    "astro": [{"text": "Метеорний потік Геміниди", "date": "2026-12-14", "url": u, "host": "example.org"}],
+                                    "astrol": [{"text": "Меркурій у Стрільці", "date": "2026-12-10", "url": u, "host": "example.org"}]})
+    t, _rows = p.obs_home()
+    for cat in ("astro", "astrol", "trad"):
+        assert DB.CATS[cat][0] in t, cat

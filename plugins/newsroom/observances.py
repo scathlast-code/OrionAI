@@ -1303,19 +1303,37 @@ class ObservancesUI:
         elim = 100 if limit < 10000 else 10 ** 6
         full = [(p + (5,) if len(p) == 2 else p) if isinstance(p, tuple) else (p, p, 5) for p in parts]  # (повна, коротка, пріоритет)
         order = sorted(range(len(full)), key=lambda i: (full[i][2], i))  # спершу важливіше; показуємо — у звичному порядку
-        pick = [None] * len(full)
+
+        def mini(x):  # найкоротший вигляд розділу: заголовок і 2 рядки без посилань — щоб жоден розділ не зник
+            x = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", x, flags=re.S)
+            if "<blockquote" in x and "</blockquote>" in x:
+                pre, rest = x.split("<blockquote", 1)
+                tag, rest = rest.split(">", 1)
+                body, post = rest.rsplit("</blockquote>", 1)
+                ls = body.split("\n")
+                x = pre + "<blockquote" + tag + ">" + "\n".join(ls[:2] + ([f"… ще {len(ls) - 2}"] if len(ls) > 2 else [])) + "</blockquote>" + post
+            return x
+
+        steps = [[mini(f), sh, f] for f, sh, _p in full]  # кожен розділ росте: мінімум → коротко → повністю
+        lvl = [-1] * len(full)
         used, ue = vis(head) + vis(tail), ent(head) + ent(tail)
-        for i in order:  # 1) кожен розділ — хоча б коротко
-            f, sh, _p = full[i]
-            if used + vis(sh) + 1 <= limit and ue + ent(sh) <= elim and len(sh) < 30000:
-                pick[i], used, ue = sh, used + vis(sh) + 1, ue + ent(sh)
-        for i in order:  # 2) розгортаємо за важливістю
-            f, sh, _p = full[i]
-            if pick[i] is not None and f != sh and used - vis(sh) + vis(f) <= limit and ue - ent(sh) + ent(f) <= elim:
-                used += vis(f) - vis(sh)
-                ue += ent(f) - ent(sh)
-                pick[i] = f
-        return head + "".join("\n" + p for p in pick if p is not None) + tail
+        for i in order:  # 1) кожен розділ — хоча б мінімально (раніше великий перший розділ «з'їдав» місце й решта зникала)
+            m_ = steps[i][0]
+            if used + vis(m_) + 1 <= limit and ue + ent(m_) <= elim and len(m_) < 30000:
+                lvl[i], used, ue = 0, used + vis(m_) + 1, ue + ent(m_)
+        for stage in (1, 2):  # 2) усі — до короткого, 3) потім розгортаємо повністю, за важливістю
+            for i in order:
+                if lvl[i] != stage - 1:
+                    continue
+                cur, nxt = steps[i][stage - 1], steps[i][stage]
+                if nxt == cur:
+                    lvl[i] = stage
+                    continue
+                if used - vis(cur) + vis(nxt) <= limit and ue - ent(cur) + ent(nxt) <= elim:
+                    used += vis(nxt) - vis(cur)
+                    ue += ent(nxt) - ent(cur)
+                    lvl[i] = stage
+        return head + "".join("\n" + steps[i][lvl[i]] for i in range(len(full)) if lvl[i] >= 0) + tail
 
     def obs_home(self, chat=None, open_="", weather="", only=None):
         """Зведення дня: дні й погода першими, далі згорнуті списки; ✍️ теми, 📝 списки й ⚙️ меню — «гармоніками».
