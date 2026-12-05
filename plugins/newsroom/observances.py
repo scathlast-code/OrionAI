@@ -363,9 +363,37 @@ class ObservancesUI:
         v = self.store.get("cplan_urls")
         return v if isinstance(v, list) else [self.CPLAN_DEFAULT]
 
+    FAKE_DAYS = ("день сайту", "день смм", "день блогу", "none")
+
+    def purge_fake_days(self):
+        """🧹 «день сайту / день СММ / день блогу» (і «None») я вигадав 05.12 з кольорових клітинок — таких днів не існує.
+        Прибираємо всюди: з календаря тем (observances) і зі збереженого плану. Раз за запуск."""
+        if getattr(self, "_fake_purged", False):
+            return
+        self._fake_purged = True
+        try:
+            self._oinit()
+            with closing(self.store.db()) as con, con:
+                ids = [r[0] for r in con.execute("SELECT rowid, title FROM observances")  # lower() у SQLite не знає кирилиці
+                       if str(r[1] or "").strip().lower() in self.FAKE_DAYS]
+                for i in ids:
+                    con.execute("DELETE FROM observances WHERE rowid=?", (i,))
+                n = len(ids)
+            data = self.store.get("cplan_data") or {}
+            clean = {k: [i for i in v if not i.get("mark") and str(i.get("title") or "").strip().lower() not in self.FAKE_DAYS]
+                     for k, v in data.items()}
+            clean = {k: v for k, v in clean.items() if v}
+            if clean != data:
+                self.store.set("cplan_data", clean)
+            if n:
+                log.info("прибрано вигаданих днів із календаря: %d", n)
+        except Exception:  # noqa: BLE001
+            log.warning("не вдалося прибрати вигадані дні", exc_info=True)
+
     async def ensure_cplan(self, force=False):
         """Завантажуємо .xlsx кожного плану (не частіше ніж раз на 3 год) і зберігаємо {дата: [теми]}."""
         from . import contentplan as CP
+        self.purge_fake_days()
         if any(i.get("mark") for v in (self.store.get("cplan_data") or {}).values() for i in v):
             force = True  # у збереженому плані — хибні «день сайту / день СММ» (05.12): перечитуємо одразу
         wait = 3 * 3600 if self.store.get("cplan_data") else 600  # не вдалося — пробуємо знову за 10 хв, а не за 3 год
@@ -568,15 +596,12 @@ class ObservancesUI:
             if obs:
                 head_ = "🔎 Теми дня, які знайшов бот" if items else "🔎 У файлі плану на цей день нічого — теми дня, які знайшов бот"
                 lines += ["", f"<b>{head_}</b>"]
-                for k, r in enumerate(obs[:15], len(items) + 1):
-                    u = str(r.get("url") or "")
-                    t_ = f'<a href="{esc(u)}">{esc(r["title"])}</a>' if u.startswith("http") else esc(r["title"])
-                    im = self.db_imp_title(r.get("title"))
-                    lines.append(("‼️ " if im == 2 else "❗ " if im else "") + f"{k}. {t_}")
+                for k, r in enumerate(obs[:15], len(items) + 1):  # оформлення як усюди: значок, важливість, джерела посиланнями
+                    lines.append(f"{k}. " + self.obs_line(r, link=True))
                 if len(obs) > 15:
                     lines.append(f"…і ще {len(obs) - 15}")
             if lasting:
-                lines += ["", "<i>Також триває: " + esc("; ".join(r["title"] for r in lasting[:6])) + "</i>"]
+                lines += ["", f"<b>⏳ Триває · {len(lasting)}</b>"] + [self.obs_line(r, link=True) for r in lasting[:8]]  # як і всюди: з посиланнями
             if day_mode:
                 rp = next((r for r in rows if r and r[0][0] == "🔁 Перепланувати"), None)
                 if rp is not None:  # в одному ряду, по дві: «🔁 Перепланувати» і «➕ Свій день»
@@ -769,6 +794,8 @@ class ObservancesUI:
             d = dt.date.fromisoformat(day)
             have = [self._tkey(r["title"]) for r in self.obs_on(d)]
             for it in items:
+                if it.get("mark") or str(it.get("title") or "").strip().lower() in self.FAKE_DAYS:
+                    continue  # позначка сайту/СММ — завдання за темою клітинки, а не «день»
                 if not self.DAYLIKE_RE.search(it["title"]):
                     continue  # статті для сайту/соцмереж без назви дня — це завдання, не дні
                 k = self._tkey(it["title"])
@@ -1140,8 +1167,12 @@ class ObservancesUI:
                 except ValueError:
                     src = " · " + self.cplan_ref(self.today())
             else:
-                host = str(r.get("url") or "").split("/")[2].removeprefix("www.") if "//" in str(r.get("url") or "") else ""
-                src = notes.mark(r.get("url"), _src_label(r.get("url"), host))  # джерело — сайт, звідки факт, а не наш календар
+                url_ = r.get("url") or ""
+                if not str(url_).startswith("http") and r.get("kind") in ("year", "week", "month", "decade"):
+                    from urllib.parse import quote
+                    url_ = "https://uk.wikipedia.org/w/index.php?search=" + quote(clean_title(r["title"]))  # 🔎 щоб і тут було джерело
+                host = str(url_).split("/")[2].removeprefix("www.") if "//" in str(url_) else ""
+                src = notes.mark(url_, _src_label(url_, host))  # джерело — сайт, звідки факт, а не наш календар
             src += "".join(notes.mark(u, host) for u, host in (v.get("urls") or [])[:2]) if v else ""
             return f"{KINDS.get(r['kind'], '•').split()[0]}{marks} {title}{span}{check}{src}"
         if link and str(r.get("url", "")).startswith("http"):
