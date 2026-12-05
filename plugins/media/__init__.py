@@ -3590,20 +3590,23 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
 
     async def inspect_paid(self, chat, url, work):
         """Пошук медіа; якщо знадобився Apify — окремим тихим повідомленням: ціна, залишок, на скільки ще вистачить."""
-        tok = M.APIFY_SPENT.set([])
+        tok, tok2 = M.APIFY_SPENT.set([]), M.PROBE_USED.set(None)
         try:
             items = await M.inspect_link(url, work)
             costs = list(M.APIFY_SPENT.get() or [])
+            used = M.PROBE_USED.get()
         finally:
             M.APIFY_SPENT.reset(tok)
-        if costs:
+            M.PROBE_USED.reset(tok2)
+        if costs or used:
             async def tell():  # після самого завантаження: чекаємо, поки файли дійдуть
                 for _ in range(240):
                     await asyncio.sleep(2.5)
                     if not self.busy(chat):
                         break
                 try:
-                    await self.host.notify(chat, await M.apify_summary(costs), None)
+                    await self.host.bot().send_message(chat, await (M.apify_summary(costs) if costs else M.free_summary(used)),
+                                                       parse_mode="HTML", disable_notification=True)
                 except Exception:  # noqa: BLE001
                     pass
             self._bg_soft(tell())
