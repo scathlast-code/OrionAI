@@ -288,28 +288,60 @@ def short_line(ws: list[dict], now: float | None = None) -> str:
     return " · ".join(parts)
 
 
-ICON_WORD = {"🌨️": "град", "🫯": "зсуви", "🌊": "хвилі", "💦": "відлига", "🌪️": "смерч", "🔥": "пожежі", "💨": "забруднення повітря", "🧊": "ожеледь",
+ICON_WORD = {"🌨️": "град", "🫯": "зсуви", "🌊": "хвилі", "💦": "відлига", "🌪️": "смерч", "🔥": "пожежі", "💨": "забруднене повітря", "🧊": "ожеледь",
              "❄️": "сніг", "⛈️": "гроза", "🌬️": "вітер", "☀️": "спека", "🌡️": "потепління", "🥶": "мороз", "☔️": "злива", "🌫️": "туман",
              "🏔️": "лавини"}
 
 
-def word_line(ws: list[dict], now: float | None = None, width: int = 42) -> str:
-    """Один рядок під «Погодою»: значок і коротке слово — «⚠️ 🌊 хвилі · 🌬️ вітер 15–20 м/с · 💨 повітря».
-    Лише те, що діє впродовж доби; не вміщається — коротше (без слів), щоб не переносилось."""
+def _phrase(w: dict) -> list[tuple[str, str]]:
+    """Що саме — двома-трьома словами, з силою явища: «🌊 штормові хвилі», «🌬️ шквальний вітер», «💨 забруднене повітря»."""
+    ev, lvl, out = (w.get("event") or "").lower() + " " + (w.get("desc") or "").lower(), w.get("level") or 1, []
+    for ic in w.get("icons") or []:
+        if ic == "🌊":
+            t = "паводок" if re.search(r"паводок|повін|підтоплен", ev) else ("штормові хвилі" if lvl >= 2 or "шторм" in ev else "високі хвилі")
+        elif ic == "🌬️":
+            t = "шквальний вітер" if "шквал" in ev else ("штормовий вітер" if lvl >= 2 or "шторм" in ev else "сильний вітер")
+        elif ic == "💨":
+            t = "сильно забруднене повітря" if lvl >= 2 else "забруднене повітря"
+        elif ic == "🌫️":
+            t = "сильний туман" if lvl >= 2 or "сильн" in ev else "туман"
+        elif ic == "❄️":
+            t = "хуртовина" if re.search(r"хуртовин|завірюх", ev) else ("сильний сніг" if lvl >= 2 or "сильн" in ev else "сніг")
+        elif ic == "🧊":
+            t = "ожеледиця"
+        elif ic == "⛈️":
+            t = "гроза"
+        elif ic == "🥶":
+            t = "сильний мороз" if lvl >= 2 or "сильн" in ev else "заморозки"
+        else:
+            t = ICON_WORD.get(ic, "")
+        out.append((ic, t))
+    return out
+
+
+def word_line(ws: list[dict], now: float | None = None, width: int = 40) -> str:
+    """Один рядок під «Погодою»: значок і що саме — «🌊 високі хвилі · 🌬️ сильний вітер · 💨 погана якість повітря».
+    Лише те, що діє впродовж доби; найсильніше першим; не вміщається в рядок — решта як «+N»."""
     now = now or time.time()
     ws = [w for w in ws if (w["onset"] or 0) <= now + 86400 and (not w["expires"] or w["expires"] >= now)]
     main = ([w for w in ws if w["src"] == "УкрГМЦ"] or [w for w in ws if w["src"] == "ДСНС"]) + [w for w in ws if w["src"] in ("CAMS", "ДЕІ")]
     if not main:
         return ""
-    top = max(w["level"] for w in main)
-    ics = list(dict.fromkeys(ic for lvl in (3, 2, 1) for w in main if w["level"] == lvl for ic in w["icons"]))
-    wind = next((w["wind"] for w in main if w["wind"]), "")
-    full = [ic + " " + ICON_WORD.get(ic, "") + (f" {wind}" if ic == "🌬️" and wind else "") for ic in ics]
-    for variant in (full, [x.replace(f" {wind}", "") for x in full], ics):
-        line = LEVEL_ICON[top] + " " + " · ".join(v.strip() for v in variant)
-        if len(line) <= width:
-            return line
-    return LEVEL_ICON[top] + " " + " ".join(ics)
+    seen, items = {}, []
+    for w in sorted(main, key=lambda w: -w["level"]):
+        for ic, t in _phrase(w):
+            if ic not in seen:
+                seen[ic] = len(items)
+                items.append(f"{ic} {t}".strip())
+    vis = lambda x: len(x) + sum(1 for ch in x if ord(ch) > 0x2000)  # noqa: E731 — значок займає ~2 літери
+    line = ""
+    for k, it in enumerate(items):
+        cand = (line + " · " if line else "") + it
+        rest = len(items) - k - 1
+        if vis(cand + (f" +{rest}" if rest else "")) > width and line:
+            return line + f" +{len(items) - k}"
+        line = cand
+    return line
 
 
 def _hm(ts):
