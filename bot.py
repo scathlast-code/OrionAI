@@ -1878,15 +1878,18 @@ def gem_why(status, body, model):
     """Справжня причина відмови Gemini за кодом і текстом відповіді Google — замість загального «перевантажена»."""
     low = (body or "").lower()
     if status == 503 or "high demand" in low or "overloaded" in low or "unavailable" in low:
-        why = "сервери Google зараз перевантажені запитами саме до цієї моделі (код 503 «high demand») — це на боці Google, не в боті"
+        why = ("сервер Google тимчасово не приймає запити до цієї моделі, бо нею одночасно користується забагато людей "
+               "(код 503 — «сервіс тимчасово недоступний», Google пише «high demand»; це на боці Google, не в боті й не у вашому запиті)")
     elif status == 429 and re.search(r"per ?day|perday|daily", low):
-        why = "денний ліміт безкоштовного ключа для цієї моделі вичерпано (код 429)"
+        why = "на сьогодні вичерпано денну кількість безкоштовних запитів до цієї моделі (код 429 — «забагато запитів»); оновиться о 10:00 за Києвом"
     elif status == 429:
-        why = "забагато запитів за хвилину на безкоштовному ключі (код 429) — за хвилину-дві мине"
+        why = "безкоштовний ключ дозволяє лише кілька запитів за хвилину, і їх уже вичерпано (код 429 — «забагато запитів»); за хвилину-дві мине"
     elif status == 500:
-        why = "внутрішня помилка на сервері Google (код 500)"
+        why = "на сервері Google стався внутрішній збій (код 500 — «внутрішня помилка сервера»: поламалося в Google, ваш запит правильний)"
     else:
-        why = f"Google відповів помилкою (код {status})"
+        why = f"Google відповів помилкою з кодом {status} (" + {400: "запит не зрозумів", 401: "ключ не прийнято", 403: "немає доступу",
+                                                                  404: "такої моделі немає", 502: "збій на проміжному сервері Google",
+                                                                  504: "сервер Google не встиг відповісти"}.get(status, "без пояснення") + ")"
     GEM_WHY[model] = (why, time.time())
     return why
 
@@ -2121,7 +2124,7 @@ def low_limit_warnings(pid):
 
 ERR_SHORT = {"auth": "ключ недійсний", "region": "недоступна в регіоні", "payment": "потрібна оплата", "forbidden": "доступ заборонено",
              "model": "модель не знайдено", "rate_minute": "ліміт за хвилину", "rate_day": "денний ліміт", "rate_month": "місячний ліміт", "rate": "ліміт",
-             "overloaded": "перевантажена", "timeout": "задовго думала", "network": "немає зв'язку", "bad_request": "не зрозуміла запит",
+             "overloaded": "сервер сервісу зараз перевантажений запитами інших людей (код 503)", "timeout": "задовго думала", "network": "немає зв'язку", "bad_request": "не зрозуміла запит",
              "bad_response": "дивна відповідь", "empty": "порожня відповідь"}
 
 
@@ -2995,6 +2998,17 @@ async def cm_ai(prompt):
 
 CM = Community(db, lambda: [owner_id()] if owner_id() else [], tz=TZ, ai=cm_ai, on_event=lambda t: hub.info("🏘 " + t))
 CM.mt_getter = lambda: getattr(PLUGINS.get("news"), "mt", None)  # 📜 службовий MTProto-акаунт читає історію нових чатів
+
+
+def _editorial_ids():
+    ed = PLUGINS.get("red")
+    if not ed:
+        return []
+    with closing(ed.db()) as con:
+        return [r[0] for r in con.execute("SELECT id FROM chats")]
+
+
+CM.extra_ids = _editorial_ids  # 👁 редакційні чати теж звіряємо з Telegram
 
 ITEMS = {
     "dl": ("💬 Розмови", "m:dl"),
