@@ -293,9 +293,25 @@ ICON_WORD = {"🌨️": "град", "🫯": "зсуви", "🌊": "хвилі", 
              "🏔️": "лавини"}
 
 
+def _num(rx, text):
+    m = re.search(rx, text or "", re.I)
+    return re.sub(r"\s*[-–]\s*", "–", m.group(1)).replace(",", ".").strip() if m else ""
+
+
+def amounts(w: dict) -> dict:
+    """Скільки саме: висота хвиль, швидкість вітру, опади, видимість, індекс повітря — з тексту попередження."""
+    t = f"{w.get('event') or ''} {w.get('desc') or ''}"
+    return {"wave": _num(r"хвил\w*[^.;]{0,40}?(\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?)\s*м(?![/а-яі])", t),
+            "wind": w.get("wind") or "", "rain": _num(r"(\d+(?:\s*[-–]\s*\d+)?)\s*мм", t),
+            "snow": _num(r"(\d+(?:\s*[-–]\s*\d+)?)\s*см", t),
+            "vis": _num(r"видим\w*[^.;\d]{0,20}(\d+(?:\s*[-–]\s*\d+)?\s*(?:м|км))", t),
+            "eaqi": _num(r"EAQI[^\d]{0,10}(\d+)", t)}
+
+
 def _phrase(w: dict) -> list[tuple[str, str]]:
     """Що саме — двома-трьома словами, з силою явища: «🌊 штормові хвилі», «🌬️ шквальний вітер», «💨 забруднене повітря»."""
     ev, lvl, out = (w.get("event") or "").lower() + " " + (w.get("desc") or "").lower(), w.get("level") or 1, []
+    a = amounts(w)
     for ic in w.get("icons") or []:
         if ic == "🌊":
             t = "паводок" if re.search(r"паводок|повін|підтоплен", ev) else ("штормові хвилі" if lvl >= 2 or "шторм" in ev else "високі хвилі")
@@ -315,11 +331,17 @@ def _phrase(w: dict) -> list[tuple[str, str]]:
             t = "сильний мороз" if lvl >= 2 or "сильн" in ev else "заморозки"
         else:
             t = ICON_WORD.get(ic, "")
+        extra = {"🌊": a["wave"] and f"{a['wave']} м", "🌬️": a["wind"], "⛈️": a["wind"], "☔️": a["rain"] and f"{a['rain']} мм",
+                 "❄️": (a["snow"] and f"{a['snow']} см") or (a["rain"] and f"{a['rain']} мм"), "🌫️": a["vis"] and f"видимість {a['vis']}",
+                 "💨": a["eaqi"] and f"індекс {a['eaqi']}"}.get(ic) or ""
+        if extra:  # є число — воно й показує силу: «хвилі 2–3 м», «вітер 15–20 м/с», «повітря · індекс 62»
+            noun = {"🌊": "хвилі", "🌬️": "шквальний вітер" if "шквал" in t else "вітер", "💨": "повітря", "🌫️": "туман", "☔️": "злива"}.get(ic, t)
+            t = f"{noun} {extra}" if ic != "💨" else f"{noun} · {extra} (погане)" if lvl < 2 else f"{noun} · {extra} (дуже погане)"
         out.append((ic, t))
     return out
 
 
-def word_line(ws: list[dict], now: float | None = None, width: int = 40) -> str:
+def word_line(ws: list[dict], now: float | None = None, width: int = 84) -> str:
     """Один рядок під «Погодою»: значок і що саме — «🌊 високі хвилі · 🌬️ сильний вітер · 💨 погана якість повітря».
     Лише те, що діє впродовж доби; найсильніше першим; не вміщається в рядок — решта як «+N»."""
     now = now or time.time()
