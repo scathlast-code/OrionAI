@@ -15,6 +15,7 @@ import httpx
 
 from plugins import Plugin, esc
 from . import metno
+from . import warnings as W
 from footnotes import Notes, html_cut  # 📎 джерела — зносками в кінці кожної частини
 
 log = logging.getLogger("orion.weather")
@@ -533,7 +534,9 @@ class WeatherPlugin(Plugin):
             co = await self.countries_text(chat, notes=notes)
         except Exception:  # noqa: BLE001
             pass
-        return html_cut("🌤 <b>Погода по всій Україні</b>\n\n" + body + (("\n\n" + co) if co else ""), 4000, verify_line(notes))
+        short_w, det_w = await self.warn_block()
+        return html_cut("🌤 <b>Погода по всій Україні</b>" + (f" · {short_w}" if short_w else "") + "\n\n" + (det_w + "\n\n" if det_w else "")
+                        + body + (("\n\n" + co) if co else ""), 4000, verify_line(notes))
 
     async def send_morning(self, only=None):
         """Ранковий звіт кожному, хто його хоче, — у його час (only — список, кому саме зараз)."""
@@ -580,6 +583,18 @@ class WeatherPlugin(Plugin):
             await asyncio.sleep(30)
 
     # ------------------------------------------------------------ екрани
+    async def warn_block(self):
+        """⚠️ Попередження на добу (від зараз + 24 год): (коротко значками, розписано де/коли/що). Немає — ("", "")."""
+        try:
+            pts = [(cities[0][0], cities[0][1], cities[0][2]) for cities in REGIONS.values() if cities]
+            ws = await W.fetch(points=pts)
+        except Exception:  # noqa: BLE001
+            log.info("попередження про погоду", exc_info=True)
+            return "", ""
+        if not ws:
+            return "", ""
+        return W.short_line(ws), "<b>⚠️ Попередження на добу</b>\n" + "\n".join(W.detail_lines(ws))
+
     async def home(self, chat):
         notes = Notes()
         try:
@@ -588,7 +603,8 @@ class WeatherPlugin(Plugin):
         except Exception as exc:  # noqa: BLE001
             return (f"🌤 <b>Погода</b>\n\n⚠️ Не вдалося отримати прогноз: {esc(type(exc).__name__)}. Спробуйте за хвилину.",
                     [[("🔄 Оновити прогноз", self.cb())]] + src_rows())
-        text = "🌤 <b>Погода по всій Україні · 3 дні</b>\n\n" + body
+        short_w, det_w = await self.warn_block()
+        text = "🌤 <b>Погода по всій Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n\n" + (det_w + "\n\n" if det_w else "") + body
         text += ("\n\n📍 <b>Ваші міста</b>\n" + mine) if mine else "\n\n📍 Додайте свої міста — «➕ Місто»."
         try:
             co = await self.countries_text(chat, days=3, notes=notes)
