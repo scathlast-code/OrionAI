@@ -139,7 +139,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
     VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "fs", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
              "L", "Lo", "Ls", "Lsort", "Lbulk", "Le", "Lacc", "Lhelp", "Elst", "Lmerge",
              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "D", "Dm", "Fl", "Fo", "Ff", "Fi", "Fmv", "Fbl", "Tg", "Tgi", "Tp", "Bk", "Bkl",
-             "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm", "obau"}
+             "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm", "obau", "slg"}
 
     def __init__(self, host):
         super().__init__(host)
@@ -1276,6 +1276,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         if a in ("act", "more", "tobot", "tofld", "fldnew", "delok", "acs", "ace", "act2", "actg", "actt", "acl", "acm", "acd", "acn", "acr",
                  "sch", "sadd", "sdel", "fld", "flds"):
             return await self.actions_route(chat, a, x, y)
+        if a == "slg":  # 💬 гасла до свят і сезонів (маршрут був відсутній — кнопка нічого не робила)
+            return await self.slg_route(chat, x, y)
         if a in ("rp", "rpsel", "rpt", "rpin", "rpshow", "rpau", "rpun", "rpa", "rgo"):
             return await self.report_route(chat, a, x, y)
         if a in ("tl", "tv", "tvc", "tva", "ti", "tp", "tm", "tmq", "tid"):
@@ -1340,7 +1342,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                 self._bg(ask(chat, it["raw_text"]))
                 return "💬 Відповідаю як ШІ", None
             return "Скасовано", None
-        if a[:1] in ("D", "F", "T", "B", "S", "O", "W"):
+        if a[:1] in ("D", "F", "T", "B", "S", "O", "W") or a in ("Pr", "Prr"):  # Pr/Prr — «📋 Промт для іншого ШІ», «🔁 Іншою моделлю»
             return await self.desk_route(chat, a, args[1:])
         if a == "":
             return None, self.home(chat)
@@ -1448,7 +1450,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             t, r = ts(f"{d['headline']}\n\n{d['body']}", f"🌐 <b>Переклад новини #{d['id']}</b> — оберіть мову:")
             return None, (t, r + [[("« Чернетка", self.cb("d", x))]])
         if a in ("obh", "obt", "obc", "obd", "ob", "obw", "obz", "obx", "obu", "obm", "oba", "obi", "obl", "obs", "obup", "obws", "obwt",
-                 "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obcnoai", "obsec", "obce", "obcd", "obca", "obcw", "obcx", "obcu", "obau"):
+                 "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obcnoai", "obsec", "obce", "obcd", "obca", "obcw", "obcx", "obcu", "obau", "obcm", "obdy"):
             return await self.obs_route(chat, a, x, y)
         if a in ("dg", "cgo", "cls", "cpop", "cclr", "cday", "cmk", "ctp", "cte", "ctd", "ctn", "ctx", "ctc", "ctl", "cti", "ctz",
                  "csg", "csa", "cly", "cln", "cll", "csp", "csl", "csd", "csn", "cse", "cdt"):
