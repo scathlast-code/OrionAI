@@ -51,7 +51,14 @@ def test_official_names_and_queue(tmp_path):
     p.present = present
     c = p.gcfg(); c["main_chat"] = -100; p.gsave(c)
     day = dt.date(2026, 11, 27)  # ДН Лариси
-    asyncio.run(p.greet_prepare(day))
+    import time as _t
+    from plugins.editorial import greet as G
+    now = dt.datetime(2026, 11, 26, 12).timestamp()  # «сьогодні» — напередодні, інакше черга старша за тиждень відсікається
+    G.time = type("T", (), {"time": staticmethod(lambda: now), "sleep": _t.sleep, "monotonic": _t.monotonic})
+    try:
+        asyncio.run(p.greet_prepare(day))
+    finally:
+        G.time = _t
     q = p.gcfg()["queue"]
     assert len(q) == 1 and q[0]["st"] == "wait" and "Лариса" in p.compose(q[0]) and "Затвердити" in str(sent[-1][1])
     t, _ = asyncio.run(p.greet_action(1, "ok", q[0]["id"]))
