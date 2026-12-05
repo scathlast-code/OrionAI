@@ -38,6 +38,7 @@ from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
 from .maker import DubUI, MakerUI, MontageUI, TranscribeUI
 from .captions_ui import CaptionUI
+from .vidpanel import VidPanelUI
 
 log = logging.getLogger("orion.plugins.media")
 PAGE = 12
@@ -131,7 +132,7 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
-class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
+class Plugin(VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1248,6 +1249,8 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
         if a in ("capf", "capj", "capt", "capu", "capo", "cpk", "cpf", "cap", "cpt", "cph", "cpx", "cpi", "cpr", "cpa", "cps", "cpz",
                  "tpl", "tpm", "tps", "tpr", "tpn", "tpe", "tpx", "tpg", "tpv", "tel", "tea", "teo", "ee"):  # ✍️ написи й 📐 шаблони
             return await self.cap_route(chat, a, x, y, ":".join([y] + list(args[3:])).strip(":"))
+        if a == "vp":  # 🎬 панель власного відео людини
+            return await self.vid_route(chat, x, y, ":".join(args[3:]))
         if a == "mkv":
             return await self.mkv_route(chat, x, y)
         if a == "mt":

@@ -802,8 +802,14 @@ class Plugin(GreetUI, Base):
                 r = dict(r)
                 if r["done"]:
                     done.append(r)
-                elif not (r.get("chat") == 0 and (r.get("day"), r["text"]) in seen):
-                    opened.append(r)
+                    continue
+                if r.get("chat") == 0:  # завдання з плану: «інше» лише якщо людину призначили в боті саме на нього й день ще не минув
+                    if (r.get("day"), r["text"]) in seen or not r.get("day") or r["day"] < t0.isoformat():
+                        continue
+                    plan_who = {canon(i.get("author") or "") for i in data.get(r["day"], []) if i.get("title") in (r["text"], r.get("reason"))}
+                    if c in plan_who or not plan_who and r.get("author") == "контент-план" and not r.get("where_"):
+                        continue  # ім'я стоїть у самому плані (тема дня) — це не окреме призначення
+                opened.append(r)
         return plan, opened, done[-5:]
 
     def does_screen(self, chat, k):

@@ -411,6 +411,10 @@ class ObservancesUI:
                         except Exception:  # noqa: BLE001
                             pass
                         status.append(f"{dl.split('/')[2]}: {type(exc).__name__}: {str(exc)[:80]}")
+        try:  # 👤 постійні призначення (СММ — Олександр тощо): позначені дні без імені отримують виконавця рядка
+            CP.fill_authors(merged)
+        except Exception:  # noqa: BLE001
+            log.info("контент-план: постійні призначення не застосовано", exc_info=True)
         log.info("контент-план: %d днів, %d тем", len(merged), sum(len(v) for v in merged.values()))
         prev = self.store.get("cplan_data") or {}
         if merged:
