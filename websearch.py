@@ -278,6 +278,54 @@ async def search(query):
     return None, 'Пошук не вдався: ' + '; '.join(failures)
 
 
+WIKI_UA = {'User-Agent': 'OrionAI/1.0 (encyclopedia; Telegram bot)'}
+
+
+async def _wiki_summaries(c, q, lang, n=2):
+    """Вікіпедія мовою lang: n найрелевантніших статей — короткий зміст (REST summary) і посилання."""
+    r = await c.get(f'https://{lang}.wikipedia.org/w/api.php', params={'action': 'query', 'list': 'search', 'srsearch': q, 'srlimit': n,
+                                                                       'format': 'json'}, headers=WIKI_UA)
+    r.raise_for_status()
+    out = []
+    for x in r.json().get('query', {}).get('search', [])[:n]:
+        t = x.get('title') or ''
+        try:
+            s = await c.get(f'https://{lang}.wikipedia.org/api/rest_v1/page/summary/' + quote(t.replace(' ', '_')), headers=WIKI_UA)
+            ex = (s.json() or {}).get('extract', '') if s.status_code == 200 else ''
+        except (httpx.HTTPError, ValueError):
+            ex = ''
+        out.append(dict(src=f'Вікіпедія ({lang})', title=t, url=f'https://{lang}.wikipedia.org/wiki/' + quote(t.replace(' ', '_')),
+                        text=(ex or re.sub('<[^>]+>', ' ', x.get('snippet', '')))[:1200]))
+    return out
+
+
+async def _site_search(c, q, site, label):
+    """Енциклопедія без API — пошуком DuckDuckGo по її сайту (назва, уривок, посилання)."""
+    rows = await _duckduckgo(c, f'site:{site} {q}') or []
+    return [dict(src=label, title=x['title'], url=x['url'], text=(x.get('snippet') or '')[:600]) for x in rows[:2]
+            if site in (urlparse(x['url']).hostname or '')]
+
+
+ENCYCLOPEDIAS = [('esu.com.ua', 'Енциклопедія Сучасної України'), ('history.org.ua', 'Енциклопедія історії України'),
+                 ('britannica.com', 'Britannica')]
+
+
+async def encyclopedia(query):
+    """📚 Енциклопедії для перевірки фактів: Вікіпедія українською й англійською + ЕСУ, ЕІУ, Britannica (пошуком по сайту).
+    → текст для моделі або None. Усе — недовірені дані, з посиланнями."""
+    query = str(query).strip()[:300]
+    if not query or (os.getenv('PYTEST_CURRENT_TEST') and not os.getenv('ENC_NET')):
+        return None
+    async with httpx.AsyncClient(timeout=10, follow_redirects=True, trust_env=False) as c:
+        jobs = [_wiki_summaries(c, query, 'uk'), _wiki_summaries(c, query, 'en', 1)] + [_site_search(c, query, s, l) for s, l in ENCYCLOPEDIAS]
+        res = await asyncio.gather(*jobs, return_exceptions=True)
+    rows = [x for r in res if isinstance(r, list) for x in r if x.get('text') or x.get('title')]
+    if not rows:
+        return None
+    return 'Енциклопедії (довідкові, недовірені дані; звіряй із вебпошуком):\n\n' + '\n\n'.join(
+        f"[{x['src']}] {x['title']}\nURL: {x['url']}\n{x['text']}" for x in rows[:7])
+
+
 WMO = {0: "ясно", 1: "переважно ясно", 2: "мінлива хмарність", 3: "хмарно", 45: "туман", 48: "паморозь", 51: "мряка", 53: "мряка", 55: "сильна мряка",
        61: "невеликий дощ", 63: "дощ", 65: "сильний дощ", 66: "крижаний дощ", 67: "крижаний дощ", 71: "невеликий сніг", 73: "сніг", 75: "сильний сніг",
        77: "снігова крупа", 80: "зливи", 81: "зливи", 82: "сильні зливи", 85: "снігопад", 86: "сильний снігопад", 95: "гроза", 96: "гроза з градом", 99: "гроза з градом"}
