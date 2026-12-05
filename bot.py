@@ -3478,6 +3478,8 @@ def fold_rows(chat, rows):
     Рядки навігації («« …», «🏠 Меню») і акордеон головного меню не згортаються."""
     if any(d.startswith(("m:grp:", "m:grpx:", "help:c:", "help:x:")) for row in rows for _, d in row):
         return rows
+    if sum(1 for row in rows for _, d in row if re.search(r"obcp\W?\d{8}$", d or "")) >= 10:
+        return rows  # 🗓 календар місяця не згортаємо: останній тиждень не має ховатися під «Показати ще»
     tail = []
     body = list(rows)
     while body and all(t.startswith("«") or d == "m:home" for t, d in body[-1]):

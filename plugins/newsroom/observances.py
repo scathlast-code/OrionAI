@@ -424,9 +424,17 @@ class ObservancesUI:
                     out.append(c[:1].upper())
             return out[:3]
 
+        def plan_days(x, its):  # дні з плану, що вже є в календарі тем (картка дня їх показує) — рахуємо і на кнопці
+            try:
+                have = {self._tkey(i.get("title")) for i in its}
+                return [r for r in self.obs_on(x) if r.get("source") == "Контент-план" and self._tkey(r.get("title")) not in have]
+            except Exception:  # noqa: BLE001
+                return []
+
         for day in range(1, calendar.monthrange(y, m)[1] + 1):
             x = dt.date(y, m, day)
             its = data.get(x.isoformat(), [])
+            its = its + [{"title": r["title"], "author": "", "where": ""} for r in plan_days(x, its)]
             # Telegram не дає зменшити шрифт кнопок — тому в клітинці лише вузькі знаки: С/Б/М замість емодзі (не обрізається)
             kinds = [CP_LETTER[w] for w in ("Сайт", "Блог", "Соцмережі") if any(i.get("where") == w for i in its)]
             mark = "ˣ" if len(kinds) == 3 else "".join(kinds)
