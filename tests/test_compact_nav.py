@@ -49,3 +49,14 @@ def test_compact_messages_small_models():
     finally:
         os.environ.clear()
         os.environ.update(env)
+
+
+def test_post_chat_names_defined():
+    """Усі імена, що їх кличе запит до моделі, існують (раніше випало auth_headers — і бот не відповідав)."""
+    import os, subprocess, sys
+    r = subprocess.run([sys.executable, "-m", "pyflakes", "bot.py"], capture_output=True, text=True)
+    if "No module named pyflakes" in r.stderr:
+        import bot as B
+        assert callable(B.auth_headers)
+        return
+    assert "undefined name" not in r.stdout, r.stdout

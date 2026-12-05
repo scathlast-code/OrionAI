@@ -63,10 +63,10 @@ nav button{max-width:20%;overflow:hidden;text-overflow:ellipsis;white-space:nowr
 nav button span{font-size:21px;filter:grayscale(.6);opacity:.8}nav button.on{color:var(--acc)}nav button.on span{filter:none;opacity:1}
 .sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:18px 18px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px #0007;transform:translateY(110%);transition:.25s;z-index:5}
 #bugfab{position:fixed;right:0;top:42%;width:34px;height:40px;border-radius:12px 0 0 12px;border:0;background:var(--card);box-shadow:0 2px 10px #0004;font-size:17px;z-index:4;opacity:.75;touch-action:none;padding:0}
-.sheet.on{transform:none}.sheet textarea{width:100%;min-height:96px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);color:var(--txt);padding:10px;font:inherit}
+.sheet.on{transform:none}.sheet::before{content:"";display:block;width:38px;height:4px;border-radius:2px;background:var(--sep);margin:-6px auto 10px}.acts.sheet{max-height:82vh;overflow-y:auto}.sheet textarea{width:100%;min-height:96px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);color:var(--txt);padding:10px;font:inherit}
 .sheet .row{display:flex;gap:8px;margin-top:10px}.sheet .row button{flex:1;border:0;border-radius:12px;padding:12px;font:inherit;cursor:pointer;background:var(--bg);color:var(--txt)}
 .sheet .row .pri{background:var(--acc);color:var(--acct);font-weight:650}
-.toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-30px);opacity:0;background:var(--card);border-radius:12px;padding:10px 14px;box-shadow:0 6px 20px #0006;transition:.25s;z-index:9;max-width:92vw;font-size:14px}
+.toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-30px);opacity:0;background:var(--card);border-radius:12px;padding:8px 12px;box-shadow:0 6px 20px #0006;transition:.25s;z-index:9;width:max-content;max-width:92vw;font-size:14px;line-height:1.35}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .skel{height:52px;border-radius:14px;background:linear-gradient(90deg,var(--card),color-mix(in srgb,var(--card) 70%,var(--hint)),var(--card));background-size:200% 100%;animation:sk 1.2s infinite;margin:8px 0}
 @keyframes sk{to{background-position:-200% 0}}
@@ -74,7 +74,7 @@ body.marking .cell,body.marking .seg button,body.marking .card{outline:1.5px das
 .bub{max-width:86%;padding:9px 12px;border-radius:16px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
 .arow{display:flex;gap:8px;align-items:flex-end;margin:6px 0}.arow .bub{margin:0}
 .ava{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:700}
-.mbar{position:fixed;left:0;right:0;bottom:calc(116px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px 8px;background:var(--bg);z-index:5}.mbar button{flex:none;border:0;border-radius:12px;padding:3px 8px;background:var(--card);color:var(--txt);font:inherit;font-size:12px;line-height:1.3;white-space:nowrap}.mbar .mava{width:14px;height:14px;margin-right:3px;vertical-align:-2px}.mbar .mava img{width:10px;height:10px}.mbar button.on{background:var(--acc);color:var(--acct);font-weight:600}
+.mbar{position:fixed;left:0;right:0;bottom:calc(116px + env(safe-area-inset-bottom));display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:max-content;gap:5px 6px;overflow-x:auto;padding:4px 12px;background:var(--bg);z-index:5;scrollbar-width:none}.mbar::-webkit-scrollbar{display:none}.mbar button{border:0;border-radius:14px;padding:4px 11px;background:var(--card);color:var(--txt);font:inherit;font-size:14px;line-height:1.3;white-space:nowrap}.mbar .mava{width:17px;height:17px;margin-right:5px;vertical-align:-3px}.mbar .mava img{width:12px;height:12px}.mbar button.on{background:var(--acc);color:var(--acct);font-weight:600}
 .switch{text-align:center;margin:10px 0}.switch span{display:inline-block;font-size:12px;color:var(--hint);background:var(--card);border-radius:12px;padding:4px 10px}
 .bub.user{margin-left:auto;background:var(--acc);color:var(--acct);border-bottom-right-radius:5px}
 .bub.assistant{background:var(--card);border-bottom-left-radius:5px}.bub b{font-weight:650}.bub a{color:var(--acc)}.bub pre{white-space:pre-wrap;background:color-mix(in srgb,var(--hint) 14%,transparent);padding:8px;border-radius:8px;font-size:13px}.bub small{display:block;opacity:.65;font-size:11.5px;margin-top:3px}
@@ -148,7 +148,14 @@ const HASH = {chat:'chat', menu:'menu', news:'m:pl:news', inbox:'m:pl:inb', stk:
 let hist = [], cur = null, curView = true, curTitle = '', marking = false, busy = false, seq = 0, menuCache = null;
 const titleOf = t => ((t||'').split('\n').find(l=>/<b>/.test(l))||(t||'').split('\n')[0]||'').replace(/<[^>]+>/g,'').trim();
 
-function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)}
+function httpWhy(c){ // ⚠️ помилка: номер, що означає і що робити
+  const m={400:['запит не зрозумілий серверу','оновіть застосунок (закрийте й відкрийте) і спробуйте ще раз'],401:['застосунок не впізнав вас','закрийте застосунок і відкрийте його знову з бота'],
+    403:['немає доступу до цієї дії','це дозволено лише власнику; якщо ви власник — відкрийте застосунок з бота ще раз'],404:['такого розділу вже немає','поверніться назад і відкрийте розділ знову'],
+    413:['файл чи текст завеликий','надішліть менший файл або коротший текст'],429:['забагато запитів підряд','зачекайте хвилину й спробуйте ще раз'],
+    500:['збій у самому боті','це помилка програми, не ваша — натисніть 🐞, щоб я побачив і виправив'],502:['бот перезапускається','зачекайте пів хвилини й спробуйте ще раз'],
+    503:['бот перезапускається або перевантажений','зачекайте пів хвилини й спробуйте ще раз'],504:['бот не встиг відповісти','спробуйте ще раз; якщо повторюється — натисніть 🐞']}[c]||['сервер відповів помилкою','спробуйте ще раз; якщо повторюється — натисніть 🐞'];
+  return '⚠️ Помилка '+c+': '+m[0]+'. Що робити: '+m[1]+'.'}
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),Math.max(2600,String(t).length*55))}
 function haptic(k){try{TG.HapticFeedback.impactOccurred(k||'light')}catch(_){}}
 function sanitize(html){
   const d=document.createElement('div');d.innerHTML=html.replace(/\n/g,'<br>');
@@ -209,7 +216,7 @@ async function call(op, data, extra, quiet){
       else if(st==='blocked')render({text:'<b>Доступ закрито</b>',rows:[]},true);
       else render({text:'<b>Немає доступу</b>\nЦей застосунок — для учасників бота. Натисніть «🙋 Попросити доступ»: редакція отримає заявку, а після схвалення застосунок і бот запрацюють для вас.',rows:[[['🙋 Попросити доступ','app:askaccess']]]},true);
       return null}
-    if(!r.ok){if(!quiet)toast('Помилка сервера (HTTP '+r.status+') — спробуйте ще раз; якщо повторюється, натисніть 🐞');return null}
+    if(!r.ok){if(!quiet)toast(httpWhy(r.status));return null}
     return await r.json()}catch(e){if(!quiet)toast(e instanceof SyntaxError?'Сервер відповів незрозуміло — спробуйте ще раз':'Сервер бота не відповідає — спробуйте ще раз за хвилину');return null}finally{busy=false}}}
 let LDT=null;
 function loading(){const m=document.getElementById('main');m.innerHTML='<div class="ldr"><div class="spin"></div><b>⏳ Завантажую…</b><small id="ldrs"></small></div><div class="skel"></div><div class="skel"></div><div class="skel"></div>';
@@ -271,6 +278,12 @@ function renderChat(res, typing){if(res&&res.avatars)AV=res.avatars;
   c.style.display='flex';tabs();window.scrollTo(0,document.body.scrollHeight);
 }
 let lastChat=null, inputCb=null;
+// ⬇️ будь-яке нижнє меню закривається свайпом униз (коли воно прокручене до верху)
+(function(){let sh=null,y0=0,dy=0;
+  document.addEventListener('touchstart',e=>{const t=e.target.closest&&e.target.closest('.sheet.on');if(!t||t.scrollTop>0||e.target.closest('textarea'))return;sh=t;y0=e.touches[0].clientY;dy=0;sh.style.transition='none'},{passive:true});
+  document.addEventListener('touchmove',e=>{if(!sh)return;dy=e.touches[0].clientY-y0;if(dy>0)sh.style.transform='translateY('+dy+'px)'},{passive:true});
+  document.addEventListener('touchend',()=>{if(!sh)return;const t=sh;sh=null;t.style.transition='';t.style.transform='';
+    if(dy>70){if(t.id==='sheet'&&typeof cancelInput==='function')cancelInput();else t.classList.remove('on')}},{passive:true})})();
 function acts(title, items){ // меню дій знизу екрана
   let s=document.getElementById('acts');if(!s){s=document.createElement('div');s.id='acts';s.className='sheet acts';document.body.appendChild(s)}
   s.innerHTML='<div class="sub" style="margin:0 0 8px"></div>';s.firstChild.textContent=title;
