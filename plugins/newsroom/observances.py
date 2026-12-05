@@ -517,9 +517,9 @@ class ObservancesUI:
 
         def found_days(x, its):  # теми дня, які бот знайшов сам (Вікіпедія, канали, ваші записи), без тих, що вже є в плані
             try:
-                have = {self._tkey(i.get("title")) for i in its}
+                have = [i.get("title") for i in its]
                 return [r for r in self.obs_on(x) if r["kind"] == "day" and r.get("source") != "Контент-план"
-                        and r.get("title") and self._tkey(r["title"]) not in have]
+                        and r.get("title") and not self.in_titles(r["title"], have)]
             except Exception:  # noqa: BLE001
                 return []
 
@@ -555,7 +555,7 @@ class ObservancesUI:
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n + found_n}"
                  + (f" (у файлі плану {month_n}, знайшов бот {found_n})" if found_n else ""),
                  "Біля числа — крихітні позначки: ˢ — на сайт · ᵇ — у блог · ᵐ — у соцмережі · ˣ — усе разом · ꜝ — важлива тема "
-                 "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань у плані · ⁽⁵⁾ — скільки тем дня знайшов бот сам "
+                 "(екологія, здоров'я, агро, енергетика, свята) · ₍₃₎ — скільки тем-завдань у плані · ⁽⁵⁾ — скільки тем дня знайшов бот сам (🤖) "
                  "(у режимі «без ШІ» не показується) · ❓ — на день ще нічого немає · ▹ — сьогодні · › — обраний день. Минулі дні — без позначок. Торкніться дня, щоб побачити план.", ""]
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
@@ -571,12 +571,12 @@ class ObservancesUI:
                 obs = []
             if self.store.get("cplan_noai"):  # «без ШІ»: лише позначки з файлу контент-плану, нічого знайденого в інтернеті
                 obs = [r for r in obs if r.get("source") == "Контент-план"]
-            have_ = {self._tkey(i.get("title")) for i in items}
-            obs = [r for r in obs if self._tkey(r["title"]) not in have_]
+            have_ = [i.get("title") for i in items]
+            obs = [r for r in obs if not self.in_titles(r["title"], have_)]  # уже є в плані (хай і іншими словами) — не дублюємо
             lasting = [r for r in obs if r.get("kind") in ("week", "month", "year")]  # тижні/місяці/роки — не теми саме цього дня
             obs = [r for r in obs if r not in lasting]  # лічимо так само, як ⁽N⁾ на кнопці дня
             lines.append(f"<b>{'Сьогодні' if sel == today else f'{sel.day} {MONTHS_GEN[sel.month - 1]}'}, {WD[sel.weekday()]} · "
-                         f"{len(items) + len(obs)}</b>" + (f" (у файлі плану {len(items)}, знайшов бот {len(obs)})" if obs and items else ""))
+                         f"{len(items) + len(obs)}</b>")
             notes = Notes()
             try:
                 known = [] if self.store.get("cplan_noai") else [r for r in self.obs_on(sel) if r.get("source") != "Контент-план" and str(r.get("url") or "").startswith("http")]
@@ -593,11 +593,9 @@ class ObservancesUI:
                              + (f" · {CP_ICON.get(it['where'], '📍')} {it['where']}" if it.get("where") else "") + self.cplan_sources(it, known, notes))
             if not items and not obs:
                 lines.append("На цей день поки нічого: ні в файлі плану, ні серед знайдених тем дня.")
-            if obs:
-                head_ = "🔎 Теми дня, які знайшов бот" if items else "🔎 У файлі плану на цей день нічого — теми дня, які знайшов бот"
-                lines += ["", f"<b>{head_}</b>"]
-                for k, r in enumerate(obs[:15], len(items) + 1):  # оформлення як усюди: значок, важливість, джерела посиланнями
-                    lines.append(f"{k}. " + self.obs_line(r, link=True))
+            if obs:  # одним списком із планом; 🤖 — знайшов бот (у плані такої теми немає)
+                for k, r in enumerate(obs[:15], len(items) + 1):
+                    lines.append(f"{k}. 🤖 " + self.obs_line(r, link=True))
                 if len(obs) > 15:
                     lines.append(f"…і ще {len(obs) - 15}")
             if lasting:
@@ -611,9 +609,10 @@ class ObservancesUI:
         noai = bool(self.store.get("cplan_noai"))
         rows.append([(("✅ " if noai else "▫️ ") + "Без ШІ: лише з файлу плану", self.cb("obcnoai"))])
         t = self.store.get("cplan_t")
-        lines += ["", f"<i>Таблиця: оновлено {dt.datetime.fromtimestamp(t, self.host.tz).strftime('%d.%m %H:%M') if t else '—'}, "
-                      "перевіряю щопівгодини.</i>"]
-        return html_cut("\n".join(lines), 4000), [r for r in rows if r]
+        foot = (f"\n\n<i>Таблиця: оновлено {dt.datetime.fromtimestamp(t, self.host.tz).strftime('%d.%m %H:%M') if t else '—'}, "
+                "перевіряю щопівгодини.</i>")
+        # довгий день обрізаємо ДО підпису — інакше підпис «зникав» на днях з багатьма темами
+        return html_cut("\n".join(lines), 4000 - len(foot)) + foot, [r for r in rows if r]
 
     def cplan_months(self, chat, year):
         """📆 Будь-який місяць контент-плану: 12 місяців року (✍️ N — скільки тем), рік — стрілками."""
@@ -882,6 +881,27 @@ class ObservancesUI:
         for a, b in SAME_DAY:  # одне свято різними назвами — один ключ
             k = re.sub(a, b, k)
         return k
+
+    TOPIC_FILLER = {"всесвітній", "міжнародний", "всеукраїнський", "національний", "європейський", "день", "дня", "свято",
+                    "україні", "україна", "в", "у", "та", "і", "й", "до", "з", "для", "або", "на", "оон"}
+
+    @classmethod
+    def _tstems(cls, t):
+        return {w[:6] for w in re.findall(r"[a-zа-яіїєґ0-9']+", (cls._tkey(t) or "").lower()) if w not in cls.TOPIC_FILLER and len(w) > 1}
+
+    @classmethod
+    def same_topic(cls, a, b):
+        """Одна й та сама тема різними словами: «Всесвітній день української хустки» = «День української хустки»."""
+        if cls._tkey(a) == cls._tkey(b):
+            return True
+        x, y = cls._tstems(a), cls._tstems(b)
+        if not x or not y:
+            return False
+        small, big = (x, y) if len(x) <= len(y) else (y, x)
+        return len(small & big) >= max(1, len(small)) and len(small) >= min(2, len(big))  # одна назва цілком у другій
+
+    def in_titles(self, title, titles):
+        return any(self.same_topic(title, t) for t in titles)
 
     def holidays_bg(self):
         """Звірка рухомих свят — у фоні (пошук займає час), не частіше ніж раз на 6 год."""
@@ -1231,7 +1251,9 @@ class ObservancesUI:
     def today_count(self, chat=None):
         """🌅 Скільки днів відзначається сьогодні — те саме число, що в «📌 Сьогодні відзначається · N» (лише з джерелами)."""
         try:
-            return sum(1 for r in self.obs_on(self.today(), chat) if r["kind"] == "day" and self.sourced(r))
+            rs = [r for r in self.obs_on(self.today(), chat) if r["kind"] == "day" and self.sourced(r)]
+            plan_t = [r["title"] for r in rs if r.get("source") == "Контент-план"]
+            return sum(1 for r in rs if r.get("source") == "Контент-план" or not self.in_titles(r.get("title") or "", plan_t))
         except Exception:  # noqa: BLE001
             log.info("лічильник сьогодні", exc_info=True)
             return 0
@@ -1248,6 +1270,8 @@ class ObservancesUI:
             if unsrc:
                 self.verify_bg(d)
         days = [r for r in rs if r["kind"] == "day"]
+        plan_t = [r["title"] for r in days if r.get("source") == "Контент-план"]  # тема є в плані — знайдену ботом таку саму не дублюємо
+        days = [r for r in days if r.get("source") == "Контент-план" or not self.in_titles(r.get("title") or "", plan_t)]
         ongoing = [r for r in rs if r["kind"] != "day"]
         plan = self.cplan_on(d) if notes is not None else []
         who = self.plan_who(d) if plan else (lambda r: "")
