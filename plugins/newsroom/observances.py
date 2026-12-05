@@ -1575,7 +1575,7 @@ class ObservancesUI:
                 if x[0] in ("days", "lore", "garden", "astro", "astrol", "trad")]  # іменини, народились, історія, відкриття… — лише в «📝 Списки дня»
         if callable(weather):  # погода сама додає свою зноску (Open-Meteo) у спільний список
             weather = weather(notes)
-        order = ["days", "wx", "alerts", "official", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → попередження → …
+        order = ["days", "wx", "alerts", "official", "world", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → попередження → …
         secs = sorted(secs + ([("wx", "", [weather])] if weather else []) + list(extra or []),
                       key=lambda s_: order.index(s_[0]) if s_[0] in order else len(order))
         if only:  # коротке зведення (напр. для /start): лише дні й погода
@@ -1739,8 +1739,8 @@ class ObservancesUI:
             from plugins.weather import official as OF
             OF.refresh_bg()
             self.official_to_newsroom(OF)
-            warn, off = OF.split(OF.cached())
-            for key, title, items in (("alerts", "⚠️ Попередження", warn), ("official", "🏛 Офіційно", off)):
+            warn, off, world = OF.split(OF.cached(), with_world=True)
+            for key, title, items in (("alerts", "⚠️ Попередження", warn), ("official", "🏛 Офіційно", off), ("world", "🌍 Світ", world)):
                 if items:
                     ls = OF.lines(items, esc, cap=12)
                     if len(items) > 12:

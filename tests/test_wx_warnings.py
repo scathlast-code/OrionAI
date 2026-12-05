@@ -101,3 +101,45 @@ def test_official_line_format():
 def test_count_lines():
     from plugins.newsroom.observances import ObservancesUI as O
     assert O._count_lines(["<b>Прогноз</b>", "📅 10.12 · раз", "📅 11.12 · два", "… ще 1 · відкрити Астрологію"]) == 3
+
+
+def test_parse_web_formats():
+    from plugins.weather import official as OF
+    import datetime as dt
+    now = dt.datetime(2026, 12, 5, 17, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    page = ('<a href="/news/ukrayina-ne-zalishilasya-107657">Україна не залишилася наодинці з російським злом – Президент</a>'
+            '<p>5 грудня 2026 року - 15:48</p>'
+            '<a href="/news/news_kom/277259.html">Комітет з питань енергетики підтримав законопроєкт про ринок газу</a><p>05 грудня 2026, 09:33</p>'
+            '<a href="/news/news_kom/277252.html">Комітет з питань фінансів підтримав зміни до Митного кодексу</a><p>05 грудня 2026, 13:17</p>')
+    got = OF.parse_web(page, "https://www.president.gov.ua/news", now)
+    assert len(got) == 3
+    kom = OF.parse_web(page, "https://www.rada.gov.ua/news/news_kom", now, OF.WEB[-1 - 3][3] if False else dict((k, r) for k, _n, _u, r in OF.WEB)["rada_kom"])
+    assert [k["text"][:30] for k in kom] == ["Комітет з питань енергетики пі"]
+    assert OF._kmu_date("04/12/2026 : 9:00", now)
+
+
+def test_youtube_atom():
+    from plugins.weather import official as OF
+    now = time.time()
+    iso = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 900))
+    atom = (f'<feed><entry><title>Брифінг міністра</title><link rel="alternate" href="https://www.youtube.com/watch?v=x"/>'
+            f"<published>{iso}</published></entry></feed>")
+    got = OF.parse_rss(atom, now)
+    assert got and got[0]["url"].endswith("v=x")
+    assert "▶️" in OF.source_link({"src": "МОЗ", "url": got[0]["url"]})
+
+
+def test_apify_and_committee_dates():
+    from plugins.weather import official as OF
+    now = time.time()
+    items = [{"text": "Засідання комітету щодо ринку газу", "url": "https://www.facebook.com/EnergyCommitteeUA/posts/1",
+              "time": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 600))},
+             {"fullText": "Air pollution alert in Europe", "twitterUrl": "https://x.com/WMO/status/5", "createdAt": time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(now - 300)),
+              "author": {"userName": "WMO"}}]
+    got = OF.parse_apify(items[:1], "fb", {"EnergyCommitteeUA": "Комітет з енергетики"}, now)
+    assert got and got[0]["src"] == "Комітет з енергетики"
+    got = OF.parse_apify(items[1:], "x", {"WMO": "ВМО"}, now)
+    assert got and got[0]["src"] == "ВМО" and "𝕏" in OF.source_link(got[0])
+    import datetime as dt
+    n2 = dt.datetime(2026, 12, 2, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    assert OF._kmu_date("02 грудня,16:46", n2) == dt.datetime(2026, 12, 2, 16, 46, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()

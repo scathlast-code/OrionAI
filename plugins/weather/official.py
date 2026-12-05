@@ -30,24 +30,27 @@ SOURCES = [
     ("mindov", "Міндовкілля", ["mindovkillia"], "довкіл"),
     ("minagro", "Мінагро", ["mapfu2022", "minagro_ua"], "аграр"),
     ("minenergo", "Міненерго", ["energyofukraine"], "енерг"),
-    ("minrozv", "Мінрозвитку", ["minregionua", "minrozvytku", "mindev_ua", "minregion"], "громад"),
+    ("minrozv", "Мінрозвитку", ["MinInfraUA", "minregionua"], "Мін"),
     ("ukrenergo", "Укренерго", ["Ukrenergo"], "Укренерго"),
     ("naftogaz", "Нафтогаз", ["naftogaz", "NaftogazUA", "naftogazofficial"], "Нафтогаз"),
     ("nerc", "НКРЕКП", ["nerc_ua", "nkrekp", "NKREKP_gov"], "НКРЕКП"),
     ("nazk", "НАЗК", ["NAZK_gov", "nazk_gov_ua", "nazkgov"], "НАЗК"),
-    ("nanc", "НАНЦ", ["antarcticcenterua", "uac_gov_ua"], "антаркт"),
+    ("nanc", "НАНЦ", ["vernadsky_antarctica", "antarcticcenterua"], "ernad"),
     ("geo", "Держгеонадра", ["geo_gov_ua", "derzhgeonadra", "Derzhgeonadra", "geonadra"], "надр"),
     ("kmu", "Уряд", ["KabminUA_official", "kabmin_ua_official", "KabminUA"], "Кабінет"),
     ("op", "Офіс Президента", ["OP_UA"], "Офіс Президента"),
     ("vru", "Верховна Рада", ["verkhovnaradaukrainy"], "Рада"),
     ("greenpost", "GreenPost", ["greenpostua"], "Green"),
+    ("kom_energy", "Комітет з енергетики", ["EnergyCommittee"], "нерг"),
+    ("kom_health", "Комітет зі здоров'я", ["komzn"], "здоров"),
 ]
 # Профільні комітети Ради (довкілля, енергетика, агро, здоров'я): окремих публічних каналів не знайдено —
 # їхні рішення публікує канал Верховної Ради; свій канал комітету можна додати в «🏛 Офіційні джерела».
 # сайти на WordPress мають RSS — читаємо його, якщо каналу немає (або додатково)
 RSS = {"geo": "https://www.geo.gov.ua/feed/", "nanc": "https://uac.gov.ua/feed/"}
 WARN_RX = (r"попереджа|попереджен|увага|небезпе|обмежен|відключен|графік\w* (?:відключ|подач)|заборон|евакуац|епідем|спалах|"
-           r"отруєн|забрудн|тривог|надзвичайн|аварі|кип'ят|карантин|пожеж|викид|розлив|ботулізм|кір\b|грип|холер|радіац")
+           r"отруєн|забрудн|тривог|надзвичайн|аварі|кип'ят|карантин|пожеж|викид|розлив|ботулізм|кір\b|грип|холер|радіац|"
+           r"\bwarning|\balert|emergency|outbreak|radiation|nuclear safety|heatwave|wildfire|flood")
 
 _STATE: dict = {"t": 0.0, "posts": [], "handles": {}, "task": None}
 
@@ -103,6 +106,30 @@ async def refresh(now: float | None = None) -> list[dict]:
                 handles[key] = url.split("/")[2]
             for it in items:
                 posts.append({"src": names[key], "key": key, **it})
+        async def web(key, name, url, rx):  # 🌐 сайти органів влади
+            async with sem:
+                try:
+                    r = await c.get(url)
+                    if r.status_code != 200:
+                        return
+                    got = parse_web(r.text, url, now, rx)
+                    handles[key] = url.split("/")[2]
+                    posts.extend({"src": name, "key": key, **it} for it in got)
+                except Exception as exc:  # noqa: BLE001
+                    log.info("офіційні: %s: %s", url, exc)
+        await asyncio.gather(*(web(*w) for w in WEB))
+        for key, (name, url) in list(RSS_EXTRA.items()) + list(WORLD_RSS.items()):
+            try:
+                r = await c.get(url)
+                if r.status_code == 200 and ("<rss" in r.text[:1000] or "<feed" in r.text[:1000]):
+                    handles[key] = url.split("/")[2]
+                    posts.extend({"src": name, "key": key, **it} for it in parse_rss(r.text, now))
+            except Exception as exc:  # noqa: BLE001
+                log.info("офіційні: RSS %s: %s", url, exc)
+        try:  # 📘📸𝕏 соцмережі (Apify, раз на 6 год)
+            posts.extend(await refresh_social(c, now))
+        except Exception as exc:  # noqa: BLE001
+            log.info("офіційні: соцмережі: %s", exc)
         try:  # 🏛 Урядовий портал — новини всіх органів виконавчої влади
             r = await c.get(KMU_NEWS)
             if r.status_code == 200:
@@ -135,13 +162,17 @@ MONTHS_UA = ["січня", "лютого", "березня", "квітня", "т
 _MON = "|".join(MONTHS_UA)
 _D1 = re.compile(r"(\d{1,2})\s+(" + _MON + r")(?:\s+(\d{4}))?(?:\s+року)?\s+о\s+(\d{1,2}):(\d{2})")   # 5 грудня 2026 року о 14:10
 _D2 = re.compile(r"(\d{1,2}):(\d{2}),?\s+(\d{1,2})\s+(" + _MON + r")(?:\s+(\d{4}))?")                  # 16:28, 05 грудня 2026
+_D4 = re.compile(r"(\d{1,2})\s+(" + _MON + r")\s+(\d{4})(?:\s+року)?\s*[,|·-]?\s*(?:о\s+)?(\d{1,2}):(\d{2})")  # 04 грудня 2026, 15:33 · 4 грудня 2026 | 16:00
+_D6 = re.compile(r"(\d{1,2})\s+(" + _MON + r")\s*,\s*(\d{1,2}):(\d{2})")                                        # 02 грудня,16:46
+_D5 = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*:?\s*(\d{1,2}):(\d{2})")                                          # 04/08/2025 : 9:00
 _D3 = re.compile(r"(\d{1,2})\s+(" + _MON + r")\s+(\d{4})")                                                # 05 грудня 2026
 
 
 def _kmu_date(text: str, now: float, last: bool = False) -> float:
     tz = dt.timezone(dt.timedelta(hours=2))
     found = []
-    for rx, conv in ((_D1, lambda g: (g[0], g[1], g[2], g[3], g[4])), (_D2, lambda g: (g[2], g[3], g[4], g[0], g[1])),
+    for rx, conv in ((_D4, lambda g: (g[0], g[1], g[2], g[3], g[4])), (_D6, lambda g: (g[0], g[1], "", g[2], g[3])), (_D5, lambda g: (g[0], MONTHS_UA[int(g[1]) - 1] if 1 <= int(g[1]) <= 12 else "", g[2], g[3], g[4])),
+                     (_D1, lambda g: (g[0], g[1], g[2], g[3], g[4])), (_D2, lambda g: (g[2], g[3], g[4], g[0], g[1])),
                      (_D3, lambda g: (g[0], g[1], g[2], "12", "0"))):
         for m in rx.finditer(text or ""):
             found.append((m.start(), conv(m.groups())))
@@ -151,6 +182,8 @@ def _kmu_date(text: str, now: float, last: bool = False) -> float:
         return 0.0
     day, mon, year, hh, mm = (max if last else min)(found)[1]
     y = int(year) if year else dt.datetime.fromtimestamp(now, tz).year
+    if mon not in MONTHS_UA:
+        return 0.0
     try:
         at = dt.datetime(y, MONTHS_UA.index(mon) + 1, int(day), int(hh), int(mm), tzinfo=tz).timestamp()
     except ValueError:
@@ -184,18 +217,182 @@ def parse_kmu(page: str, now: float | None = None) -> list[dict]:
     return out
 
 
+# сайти органів влади: (ключ, назва, сторінка новин, фільтр тем або None)
+WEB = [
+    ("moz_web", "МОЗ", "https://moz.gov.ua/uk/ostanni-novini", None),
+    ("me_web", "Мінекономіки", "https://me.gov.ua/News/List?lang=uk-UA&tag=News", None),
+    ("mepr_web", "Міндовкілля", "https://mepr.gov.ua/topics/novyny/", None),
+    ("mev_web", "Міненерго", "https://mev.gov.ua/", None),
+    ("op_web", "Офіс Президента", "https://www.president.gov.ua/news", None),
+    ("mininfra_web", "Мінрозвитку", "https://mininfra.gov.ua/timeline?&type=posts&type=posts&category_id=2", None),
+    # ці сайти не відкриваються з-за кордону (мені звідси — помилка); сервер бота пробує теж, не вийде — лишиться ❔
+    ("nszu_web", "НСЗУ", "https://nszu.gov.ua/novini", None),
+    ("minagro_web", "Мінагро", "https://minagro.gov.ua/news", None),
+    ("dsns_web", "ДСНС", "https://dsns.gov.ua/news", None),
+    ("rada_web", "Верховна Рада", "https://www.rada.gov.ua/newscenter", None),
+    # профільні комітети Ради — лише довкілля, енергетика, агро, здоров'я
+    ("kom_eco_web", "Комітет з екополітики", "https://komekolog.rada.gov.ua/news/main_news/", None),
+    ("kom_energy_web", "Комітет з енергетики", "https://kompek.rada.gov.ua/news/main_news/", None),
+    ("kom_agro_web", "Аграрний комітет", "https://komagropolit.rada.gov.ua/news/main_news/", None),
+    ("kom_health_web", "Комітет зі здоров'я", "https://komzdrav.rada.gov.ua/news/main_news/", None),
+    ("rada_kom", "Комітети Ради", "https://www.rada.gov.ua/news/news_kom",
+     r"еколог|довкілл|природ|енергетик|житлово-комунал|аграрн|земельн|сільськ|здоров|медичн|охорон\w* здоров"),
+]
+RSS_EXTRA = {
+    "gp_rss": ("GreenPost", "https://greenpost.ua/rssfeed/rss.xml"),
+    # ▶️ YouTube — публічні RSS каналів (без ключів)
+    "yt_mepr": ("Міндовкілля", "https://www.youtube.com/feeds/videos.xml?channel_id=UCo7vyKSW7hGIgBUXWs_wiQQ"),
+    "yt_nanc": ("НАНЦ", "https://www.youtube.com/feeds/videos.xml?channel_id=UC9gaUkmCs675ie5gij8tewg"),
+    "yt_op": ("Офіс Президента", "https://www.youtube.com/feeds/videos.xml?user=PresidentGovUa"),
+    "yt_rada": ("Верховна Рада", "https://www.youtube.com/feeds/videos.xml?user=RadaTVchannel"),
+    "yt_kom_eco": ("Комітет з екополітики", "https://www.youtube.com/feeds/videos.xml?channel_id=UC7ma1obUfMjHuQak4KSMpVQ"),
+    "yt_kom_energy": ("Комітет з енергетики", "https://www.youtube.com/feeds/videos.xml?channel_id=UCW3w2G8OdKFheABYB9FenOA"),
+    "yt_kom_agro": ("Аграрний комітет", "https://www.youtube.com/feeds/videos.xml?channel_id=UCyZcyRKtyM1z46c8C44537w"),
+}
+# 🌍 міжнародні організації (клімат, довкілля, ядерна безпека, здоров'я, права тварин) — RSS; які не відкриються, лишаться ❔
+WORLD_RSS = {
+    "iaea": ("МАГАТЕ", "https://www.iaea.org/feeds/topnews"),
+    "who": ("ВООЗ", "https://www.who.int/rss-feeds/news-english.xml"),
+    "un_climate": ("ООН · клімат", "https://news.un.org/feed/subscribe/en/news/topic/climate-change/feed/rss.xml"),
+    "unep": ("ЮНЕП", "https://www.unep.org/rss.xml"),
+    "wmo": ("ВМО", "https://wmo.int/rss.xml"),
+    "ipcc": ("МГЕЗК", "https://www.ipcc.ch/feed/"),
+    "c3s": ("Copernicus", "https://climate.copernicus.eu/rss.xml"),
+    "greenpeace": ("Greenpeace", "https://www.greenpeace.org/international/feed/"),
+    "peta": ("PETA", "https://www.peta.org/feed/"),
+    "ifaw": ("IFAW", "https://www.ifaw.org/rss"),
+}
+WORLD_KEYS = set(WORLD_RSS)
+# Соцмережі відомств (зі сторінок їхніх сайтів). Facebook, Instagram, X, Threads, WhatsApp не дають читати без входу —
+# потрібен Apify (APIFY_TOKEN) або RSSHub; поки що лише перелік для стану.
+SOCIAL_ACCOUNTS = {
+    "МОЗ": ["x:MoH_Ukraine"], "Мінекономіки": ["fb:mineconomdev", "x:MINECONOMDEV"],
+    "Міндовкілля": ["fb:EnvironmentalofUkraine", "x:mindovkillya"],
+    "Офіс Президента": ["fb:president.gov.ua", "x:APUkraine", "ig:op_ukraine"],
+    "Верховна Рада": ["fb:verkhovna.rada.ukraine", "x:verkhovna_rada", "ig:verkhovna_rada_of_ukraine", "wa:0029VbBv9UU2Jl8GSdkZku0E"],
+    "Мінрозвитку": ["fb:Ministry.for.infrastructure", "x:MinForUAInfra", "ig:mininfra.ua", "wa:0029VapjxCf4NViry5Apvy3v"],
+    "НАНЦ": ["fb:AntarcticCenter", "ig:antarcticcenterua", "x:nasc_ua"],
+    "Держгеонадра": ["fb:geonadra"], "Держекоінспекція": ["fb:deiukr"],
+    "Комітет з енергетики": ["fb:EnergyCommitteeUA"], "Аграрний комітет": ["fb:agro.vru"], "Комітет зі здоров'я": ["fb:committeehealth"],
+    # міжнародні, чиї сайти не відкриваються з сервера
+    "ЮНЕП": ["x:UNEP"], "ВМО": ["x:WMO"], "МГЕЗК": ["x:IPCC_CH"], "ООН · клімат": ["x:UNClimateChange"], "PETA": ["x:peta"],
+    "IFAW": ["x:action4ifaw"], "ВООЗ": ["x:WHO"], "НСЗУ": ["fb:nszu.gov.ua"], "Мінагро": ["fb:minagro.gov.ua"],
+}
+
+# 📘📸𝕏 Соцмережі читає Apify (APIFY_TOKEN уже є в Railway): раз на 6 год, по кілька останніх дописів з акаунта.
+APIFY_ACTORS = {
+    "fb": ("apify~facebook-posts-scraper", lambda xs: {"startUrls": [{"url": f"https://www.facebook.com/{x}"} for x in xs], "resultsLimit": 3 * len(xs)}),
+    "ig": ("apify~instagram-post-scraper", lambda xs: {"username": xs, "resultsLimit": 3}),
+    "x": ("apidojo~tweet-scraper", lambda xs: {"twitterHandles": xs, "maxItems": 5 * len(xs), "sort": "Latest"}),
+}
+SOCIAL_EVERY = 6 * 3600
+
+
+def _owner_of(item: dict, net: str, handles: dict) -> str:
+    blob = " ".join(str(item.get(k) or "") for k in ("url", "postUrl", "pageUrl", "facebookUrl", "inputUrl", "ownerUsername", "username",
+                                                      "twitterUrl")).lower()
+    a = item.get("author") or {}
+    if isinstance(a, dict):
+        blob += " " + str(a.get("userName") or a.get("username") or "").lower()
+    for h, name in handles.items():
+        if h.lower() in blob:
+            return name
+    return ""
+
+
+def parse_apify(items: list, net: str, handles: dict, now: float | None = None) -> list[dict]:
+    """Результати Apify (будь-якого з акторів) → дописи за 24 год: {src, text, at, url}."""
+    now = now or time.time()
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        text = str(it.get("text") or it.get("caption") or it.get("postText") or it.get("fullText") or it.get("full_text") or "").strip()
+        url = str(it.get("url") or it.get("postUrl") or it.get("permalink") or it.get("twitterUrl") or "")
+        when = it.get("time") or it.get("timestamp") or it.get("createdAt") or it.get("date") or it.get("publishedAt")
+        at = float(when) / (1000 if isinstance(when, (int, float)) and when > 1e12 else 1) if isinstance(when, (int, float)) else W._ts(when)
+        if not at and isinstance(when, str):
+            try:
+                import email.utils
+                at = email.utils.parsedate_to_datetime(when).timestamp()
+            except Exception:  # noqa: BLE001
+                at = 0
+        name = _owner_of(it, net, handles)
+        if text and url and name and at and now - at <= 24 * 3600:
+            out.append({"src": name, "key": f"soc_{net}", "text": text, "at": at, "url": url})
+    return out
+
+
+async def refresh_social(c, now: float | None = None) -> list[dict]:
+    """Facebook, Instagram, X відомств і організацій — через Apify, не частіше ніж раз на 6 год (інакше кешоване)."""
+    import os
+    tok = os.environ.get("APIFY_TOKEN", "")
+    if not tok:
+        return []
+    if time.time() - _STATE.get("social_t", 0) < SOCIAL_EVERY:
+        return list(_STATE.get("social") or [])
+    now = now or time.time()
+    by: dict = {}
+    for name, accs in SOCIAL_ACCOUNTS.items():
+        for a in accs:
+            net, _c, h = a.partition(":")
+            if net in APIFY_ACTORS:
+                by.setdefault(net, {})[h] = name
+    got = []
+    for net, handles in by.items():
+        actor, mk = APIFY_ACTORS[net]
+        try:
+            r = await c.post(f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items", params={"token": tok, "timeout": 240},
+                             json=mk(list(handles)), timeout=httpx.Timeout(300, connect=10))
+            if r.status_code in (200, 201):
+                got += parse_apify(r.json(), net, handles, now)
+                _STATE.setdefault("soc_ok", {})[net] = len(handles)
+            else:
+                log.info("офіційні: Apify %s: %s %s", net, r.status_code, r.text[:200])
+        except Exception as exc:  # noqa: BLE001
+            log.info("офіційні: Apify %s: %s", net, exc)
+    _STATE.update(social_t=time.time(), social=got)
+    return got
+
+
+def parse_web(page: str, base: str, now: float | None = None, topic_rx: str | None = None) -> list[dict]:
+    """Будь-яка сторінка новин: посилання з заголовком (25+ знаків) і датою поруч → дописи за 24 год."""
+    now = now or time.time()
+    host = re.match(r"https?://[^/]+", base).group(0)
+    out, seen = [], set()
+    for m in re.finditer(r'<a[^>]+href="([^"#]+)"[^>]*>(.*?)</a>', page or "", re.S):
+        href = html.unescape(m.group(1))
+        url = href if href.startswith("http") else host + (href if href.startswith("/") else "/" + href)
+        if not url.startswith(host) or url in seen or url.rstrip("/") == base.rstrip("/"):
+            continue
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))).strip()
+        if len(title) < 25 or len(title) > 400:
+            continue
+        after = re.sub(r"<[^>]+>", " ", page[m.end(): m.end() + 700])
+        before = re.sub(r"<[^>]+>", " ", page[max(0, m.start() - 500): m.start()])
+        at = _kmu_date(after, now) or _kmu_date(before, now, last=True)
+        if not at or now - at > 24 * 3600 or at > now + 3600:
+            continue
+        if topic_rx and not re.search(topic_rx, title.lower()):
+            continue
+        seen.add(url)
+        out.append({"text": title, "at": at, "url": url})
+    return out
+
+
 def parse_rss(xml: str, now: float | None = None) -> list[dict]:
     """RSS → дописи за 24 год: {text, at, url}."""
     import email.utils
     now = now or time.time()
     out = []
-    for m in re.finditer(r"<item>(.*?)</item>", xml or "", re.S):
-        body = m.group(1)
-        t = re.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", body, re.S)
-        ln = re.search(r"<link>(.*?)</link>", body, re.S)
+    for m in re.finditer(r"<(item|entry)>(.*?)</\1>", xml or "", re.S):
+        body = m.group(2)
+        t = re.search(r"<title[^>]*>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", body, re.S)
+        ln = re.search(r"<link>(.*?)</link>", body, re.S) or re.search(r'<link[^>]+href="([^"]+)"', body)
         pd = re.search(r"<pubDate>(.*?)</pubDate>", body, re.S)
+        pub = re.search(r"<published>(.*?)</published>", body, re.S)
         try:
-            at = email.utils.parsedate_to_datetime(pd.group(1).strip()).timestamp() if pd else 0
+            at = email.utils.parsedate_to_datetime(pd.group(1).strip()).timestamp() if pd else (W._ts(pub.group(1).strip()) if pub else 0)
         except Exception:  # noqa: BLE001
             at = 0
         if t and at and now - at <= 24 * 3600:
@@ -237,18 +434,25 @@ def first_line(text: str, n=160) -> str:
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
 
 
-def split(posts: list[dict]):
-    """→ (попередження, офіційне), без повторів одного й того самого тексту з різних каналів."""
-    seen, warn, off = set(), [], []
+def split(posts: list[dict], with_world: bool = False):
+    """→ (попередження, офіційне[, світ]), без повторів одного й того самого тексту з різних каналів."""
+    seen, warn, off, world, stems_seen = set(), [], [], [], []
     for p in posts:
         k = re.sub(r"\W+", " ", first_line(p["text"], 80).lower())[:60]
-        if k in seen:
-            continue
+        st = {w[:6] for w in re.findall(r"\w{4,}", first_line(p["text"], 200).lower())}
+        if k in seen or any(st and len(st & o) >= max(3, 0.6 * min(len(st), len(o))) for o in stems_seen):
+            continue  # той самий допис із каналу й сайту — один раз
         seen.add(k)
+        stems_seen.append(st)
         if is_weather(p["text"], p["key"]):
             continue  # погодні попередження — лише в прогнозі погоди
-        (warn if is_warning(p["text"], p["key"]) else off).append(p)
-    return warn, off
+        if is_warning(p["text"], p["key"]):
+            warn.append(p)
+        elif p["key"] in WORLD_KEYS:
+            world.append(p)
+        else:
+            off.append(p)
+    return (warn, off, world) if with_world else (warn, off + world)
 
 
 SOCIAL = [("t.me/", "✈️"), ("telegram.", "✈️"), ("facebook.com", "📘"), ("fb.com", "📘"), ("instagram.com", "📸"),
@@ -286,7 +490,14 @@ def status_text(esc=html.escape) -> str:
         rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)}" + (f" · @{esc(h[key])}" if h.get(key) else " · канал не знайдено"))
     rows.append(f"{'✅' if h.get('dei') else '❔'} Держекоінспекція · dei.gov.ua")
     rows.append(f"{'✅' if h.get('kmu_web') else '❔'} Урядовий портал · kmu.gov.ua")
-    rows.append("❔ Комітети Ради (довкілля, енергетика, агро, здоров'я) · окремих каналів не знайдено, їхні рішення — у каналі Ради")
+    for key, (name, url) in WORLD_RSS.items():
+        rows.append(f"{'✅' if h.get(key) else '❔'} 🌍 {esc(name)} · {esc(url.split('/')[2])}")
+    for key, name, url, _rx in WEB:
+        rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)} · {esc(url.split('/')[2])}")
+    ok = _STATE.get("soc_ok") or {}
+    for net, icon in (("fb", "📘 Facebook"), ("ig", "📸 Instagram"), ("x", "𝕏 X")):
+        rows.append(f"{'✅' if ok.get(net) else '❔'} {icon} відомств і організацій · через Apify, раз на 6 год")
+    rows.append("❔ WhatsApp-канали й Threads · без входу їх прочитати не можна")
     return "\n".join(rows)
 
 
