@@ -143,3 +143,54 @@ def test_apify_and_committee_dates():
     import datetime as dt
     n2 = dt.datetime(2026, 12, 2, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
     assert OF._kmu_date("02 грудня,16:46", n2) == dt.datetime(2026, 12, 2, 16, 46, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+
+
+def test_enrich_links():
+    import asyncio
+    from plugins.weather import official as OF
+    now = time.time()
+    posts = [{"src": "МАГАТЕ", "key": "iaea", "text": "Update 378 – IAEA statement on situation in Ukraine", "at": now, "url": "https://iaea.org/1"},
+             {"src": "Міненерго", "key": "minenergo", "text": "ЗАЕС: ситуація під контролем", "at": now, "url": "https://t.me/x/1"},
+             {"src": "МОЗ", "key": "moz", "text": "Польща посилює контроль за грипом", "at": now, "url": "https://t.me/x/2"}]
+
+    async def ask(prompt, label=""):
+        return "W1 | Оновлення 378: заява МАГАТЕ щодо ситуації в Україні | UA | 1\nU2 | Польща | -", None
+    asyncio.run(OF.enrich(ask, posts))
+    warn, off, world = OF.split(posts, with_world=True)
+    wl = OF.lines(world)[0]
+    assert "Оновлення 378" in wl and "🇺🇦" in wl and "🔗 Міненерго" in wl
+    ol = "\n".join(OF.lines(off + warn))
+    assert "🔗 МАГАТЕ" in ol and "🌍 Польща" in ol
+
+
+def test_nature_and_science_groups():
+    from plugins.weather import official as OF
+    now = time.time()
+    p = {"src": "Нацпарки", "key": "nat_npp", "text": "У НПП «Синевир» відновили екостежку - Суспільне", "at": now, "url": "https://news.google.com/x"}
+    OF.nature_label(p)
+    assert p["src"] == "Синевир · Суспільне" and not p["text"].endswith("Суспільне")
+    g = OF.split([p, {"src": "Nature", "key": "nature", "text": "New climate model", "at": now, "url": "n"},
+                  {"src": "Куншт", "key": "kunsht", "text": "Українські фізики відкрили", "at": now, "url": "k"}], with_world="all")
+    assert [len(g[k]) for k in ("nature", "sci_world", "sci_ua")] == [1, 1, 1]
+
+
+def test_search_fallback_url():
+    from plugins.weather import official as OF
+    u = OF.gnews_site("nszu.gov.ua")
+    assert "site%3Anszu.gov.ua" in u and "hl=uk" in u
+    import re
+    page = '<a href="https://web.archive.org/web/20261205000000/https://nszu.gov.ua/news/x">t</a>'
+    assert "https://nszu.gov.ua/news/x" in re.sub(r"(?:https?://web\.archive\.org)?/web/\d+(?:[a-z_]+)?/", "", page)
+
+
+def test_usgs_swpc():
+    from plugins.weather import official as OF
+    now = time.time()
+    q = {"features": [{"properties": {"mag": 3.1, "time": (now - 600) * 1000, "place": "Vrancea, Romania", "url": "u"}, "geometry": {"coordinates": [26.6, 45.7]}},
+                      {"properties": {"mag": 4.0, "time": (now - 600) * 1000, "place": "Chile", "url": "c"}, "geometry": {"coordinates": [-70, -30]}}]}
+    got = OF.parse_quakes(q, now)
+    assert [g["key"] for g in got] == ["usgs_ua"]
+    sw = OF.parse_swpc([{"message": "WARNING: Geomagnetic K-index of 5 expected", "issue_datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - 60))}], now)
+    assert sw and "K5" in sw[0]["uk"]
+    warn, _o = OF.split(got + sw)
+    assert len(warn) == 2

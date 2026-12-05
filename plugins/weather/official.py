@@ -67,7 +67,7 @@ async def _read(c, handle):
     return parse_preview(r.text)
 
 
-async def refresh(now: float | None = None) -> list[dict]:
+async def refresh(now: float | None = None, ask=None) -> list[dict]:
     """Перечитати всі джерела (не частіше ніж раз на 30 хв). → дописи за 24 год."""
     now = now or time.time()
     posts, handles = [], dict(_STATE.get("handles") or {})
@@ -108,17 +108,23 @@ async def refresh(now: float | None = None) -> list[dict]:
                 posts.append({"src": names[key], "key": key, **it})
         async def web(key, name, url, rx):  # 🌐 сайти органів влади
             async with sem:
+                page = ""
                 try:
                     r = await c.get(url)
-                    if r.status_code != 200:
-                        return
-                    got = parse_web(r.text, url, now, rx)
-                    handles[key] = url.split("/")[2]
-                    posts.extend({"src": name, "key": key, **it} for it in got)
+                    if r.status_code == 200:
+                        page = r.text
                 except Exception as exc:  # noqa: BLE001
                     log.info("офіційні: %s: %s", url, exc)
+                if not page:  # 🗄 сайт закритий для сервера — свіжий знімок зі світового архіву (Wayback Machine)
+                    page = await wayback(c, url)
+                    if page:
+                        handles[key + "_arch"] = "web.archive.org"
+                if page:
+                    got = parse_web(page, url, now, rx)
+                    handles[key] = url.split("/")[2]
+                    posts.extend({"src": name, "key": key, **it} for it in got)
         await asyncio.gather(*(web(*w) for w in WEB))
-        for key, (name, url) in list(RSS_EXTRA.items()) + list(WORLD_RSS.items()):
+        for key, (name, url) in list(RSS_EXTRA.items()) + list(WORLD_RSS.items()) + list(UA_SCI_RSS.items()) + list(NATURE_RSS.items()) + list(SPACE_UA.items()):
             try:
                 r = await c.get(url)
                 if r.status_code == 200 and ("<rss" in r.text[:1000] or "<feed" in r.text[:1000]):
@@ -126,6 +132,32 @@ async def refresh(now: float | None = None) -> list[dict]:
                     posts.extend({"src": name, "key": key, **it} for it in parse_rss(r.text, now))
             except Exception as exc:  # noqa: BLE001
                 log.info("офіційні: RSS %s: %s", url, exc)
+        for key, (name, domain) in SEARCH_SITES.items():  # 🔎 через пошук новин
+            try:
+                r = await c.get(gnews_site(domain, "en" if key in WORLD_SEARCH else "uk"))
+                if r.status_code == 200 and "<rss" in r.text[:1000]:
+                    items = parse_rss(r.text, now)
+                    for it in items:
+                        it["text"] = re.sub(r"\s+[-–]\s+[^-–]{2,60}$", "", it["text"])  # «Заголовок - Видання»
+                    handles[key] = "news.google.com"
+                    posts.extend({"src": name, "key": key, **it} for it in items)
+            except Exception as exc:  # noqa: BLE001
+                log.info("офіційні: пошук %s: %s", domain, exc)
+        try:  # 🌋 USGS — землетруси; 🧲 NOAA — магнітні бурі; 📰 NOAA — новини
+            r = await c.get(USGS_QUAKES)
+            if r.status_code == 200:
+                posts.extend(parse_quakes(r.json(), now))
+                handles["usgs"] = "earthquake.usgs.gov"
+            r = await c.get(SWPC_ALERTS)
+            if r.status_code == 200:
+                posts.extend(parse_swpc(r.json(), now))
+                handles["swpc"] = "swpc.noaa.gov"
+            r = await c.get(NOAA_NEWS)
+            if r.status_code == 200 and "<rss" in r.text[:1000]:
+                posts.extend({"src": "NOAA", "key": "noaa", **it} for it in parse_rss(r.text, now))
+                handles["noaa"] = "noaa.gov"
+        except Exception as exc:  # noqa: BLE001
+            log.info("офіційні: USGS/NOAA: %s", exc)
         try:  # 📘📸𝕏 соцмережі (Apify, раз на 6 год)
             posts.extend(await refresh_social(c, now))
         except Exception as exc:  # noqa: BLE001
@@ -148,7 +180,17 @@ async def refresh(now: float | None = None) -> list[dict]:
                 handles["dei"] = "dei.gov.ua"
         except Exception as exc:  # noqa: BLE001
             log.info("офіційні: ДЕІ: %s", exc)
+    posts = [p for p in posts if p["key"] not in MEDIA_RSS or re.search(MEDIA_TOPICS, (p["text"] or "").lower())]
+    for p in posts:
+        if p["key"] in NATURE_RSS or p["key"] == "space_ua_news":
+            nature_label(p)
+        if p["key"] in ("reuters", "ap"):
+            p["text"] = re.sub(r"\s+[-–]\s+[^-–]{2,60}$", "", p["text"])
     posts.sort(key=lambda p: -p["at"])
+    try:
+        await enrich(ask, posts)
+    except Exception:  # noqa: BLE001
+        log.info("офіційні: позначки", exc_info=True)
     _STATE.update(t=time.time(), posts=posts, handles=handles)
     log.info("офіційні джерела: читаються %s; не знайдено: %s; дописів за добу: %d", ", ".join(f"{k}={v}" for k, v in handles.items()),
              ", ".join(k for k, *_r in SOURCES if k not in handles) or "—", len(posts))
@@ -261,8 +303,89 @@ WORLD_RSS = {
     "greenpeace": ("Greenpeace", "https://www.greenpeace.org/international/feed/"),
     "peta": ("PETA", "https://www.peta.org/feed/"),
     "ifaw": ("IFAW", "https://www.ifaw.org/rss"),
+    # агро, енергетика, здоров'я, довкілля
+    "fao": ("ФАО", "https://www.fao.org/feeds/fao-newsroom-rss"),
+    "iea": ("МЕА", "https://www.iea.org/rss/news"),
+    "irena": ("IRENA", "https://www.irena.org/rss"),
+    "ecdc": ("ECDC", "https://www.ecdc.europa.eu/en/taxonomy/term/1307/feed"),
+    "efsa": ("EFSA", "https://www.efsa.europa.eu/en/all/rss"),
+    "eea": ("Європейське агентство довкілля", "https://www.eea.europa.eu/en/newsroom/news/RSS"),
+    "iucn": ("МСОП", "https://iucn.org/rss.xml"),
+    "euronews_green": ("Euronews Green", "https://www.euronews.com/rss?level=vertical&name=green"),
+    "mongabay": ("Mongabay", "https://news.mongabay.com/feed/"),
+    "carbonbrief": ("Carbon Brief", "https://www.carbonbrief.org/feed/"),
+    # великі наукові видання й журнали
+    "nature": ("Nature", "https://www.nature.com/nature.rss"),
+    "nclimate": ("Nature Climate Change", "https://www.nature.com/nclimate.rss"),
+    "science": ("Science", "https://www.science.org/rss/news_current.xml"),
+    "lancet": ("The Lancet", "https://www.thelancet.com/rssfeed/lancet_current.xml"),
+    "newscientist": ("New Scientist", "https://www.newscientist.com/feed/home/"),
+    "sciam": ("Scientific American", "http://rss.sciam.com/ScientificAmerican-Global"),
 }
-WORLD_KEYS = set(WORLD_RSS)
+# 🔬 українська наука — окремо від іноземної
+UA_SCI_RSS = {
+    "kunsht": ("Куншт", "https://kunsht.com.ua/feed/"),
+    "naukaua": ("Наука.ua", "https://nauka.ua/feed"),
+    "nas": ("НАН України", "https://www.nas.gov.ua/UA/rss/news.xml"),
+}
+WORLD_RSS.update({})
+# 🌲 заповідники й нацпарки: новини про них (Google News — пошук по всіх виданнях) + Держлісагентство, у віданні якого більшість НПП
+NATURE_RSS = {
+    "nat_npp": ("Нацпарки", "https://news.google.com/rss/search?q=%22%D0%BD%D0%B0%D1%86%D1%96%D0%BE%D0%BD%D0%B0%D0%BB%D1%8C%D0%BD%D0%B8%D0%B9+%D0%BF%D1%80%D0%B8%D1%80%D0%BE%D0%B4%D0%BD%D0%B8%D0%B9+%D0%BF%D0%B0%D1%80%D0%BA%22+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
+    "nat_zap": ("Заповідники", "https://news.google.com/rss/search?q=%D0%B7%D0%B0%D0%BF%D0%BE%D0%B2%D1%96%D0%B4%D0%BD%D0%B8%D0%BA+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
+    "nat_bio": ("Біосферні заповідники", "https://news.google.com/rss/search?q=%22%D0%B1%D1%96%D0%BE%D1%81%D1%84%D0%B5%D1%80%D0%BD%D0%B8%D0%B9+%D0%B7%D0%B0%D0%BF%D0%BE%D0%B2%D1%96%D0%B4%D0%BD%D0%B8%D0%BA%22+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
+    "nat_nnp": ("Нацпарки", "https://news.google.com/rss/search?q=%D0%9D%D0%9F%D0%9F+%D0%BF%D0%B0%D1%80%D0%BA+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
+}
+# назви НПП і заповідників (основи слів) — щоб підписати, про який саме
+NATURE_NAMES = ["Азово-Сиваськ", "Біле озеро", "Бойківщин", "Бузький Гард", "Карпатськ", "Чарівна гавань", "Черемоськ", "Чорний Ліс",
+                "Дермансько-Острозьк", "Деснянсько-Старогутськ", "Дністровський каньйон", "Дворічанськ", "Джарилгацьк", "Великий Луг",
+                "Галицьк", "Гетьманськ", "Голосіївськ", "Святі Гори", "Гомільшанські ліси", "Гуцульщин", "Ічнянськ", "Ківерецьк",
+                "Білобережжя Святослава", "Кам'янська Січ", "Кармелюкове Поділля", "Холодний Яр", "Хотинськ", "Кременецькі гори",
+                "Кремінські ліси", "Куяльницьк", "Нижньодніпровськ", "Нижньодністровськ", "Нобельськ", "Північне Поділля",
+                "Олешківські піски", "Подільські Товтри", "Приазовськ", "Прип'ять-Стохід", "Пуща Радзивила", "Пирятинськ",
+                "Королівські Бескиди", "Шацьк", "Сколівські Бескиди", "Слобожанськ", "Синевир", "Синьогора", "Цуманська пуща",
+                "Тузлівські лимани", "Ужанськ", "Верховинськ", "Вижницьк", "Яворівськ", "Зачарований край", "Залісся", "Меотид",
+                "Мезинськ", "Нижньосульськ", "Аскані", "Чорноморськ", "Дунайськ", "Карадаг", "Канівськ", "Поліськ", "Рівненськ",
+                "Древлянськ", "Черемськ", "Медобори", "Розточчя", "Горгани", "Єланецьк", "Михайлівська цілина", "Луганськ",
+                "Український степов", "Дніпровсько-Орільськ", "Кримськ", "Мис Мартьян", "Чорнобильськ", "Казантипськ", "Опуцьк"]
+SCI_WORLD = {"nature", "nclimate", "science", "lancet", "newscientist", "sciam"}
+SCI_UA = set(UA_SCI_RSS) | {"nanc", "yt_nanc", "geo"}
+# 📰 великі світові видання — лише за нашими темами (довкілля, клімат, енергетика, агро, здоров'я, тварини, космос, Україна)
+MEDIA_RSS = {
+    "bbc_env": ("BBC", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"),
+    "bbc_world": ("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    "guardian_env": ("The Guardian", "https://www.theguardian.com/environment/rss"),
+    "nyt_climate": ("The New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/Climate.xml"),
+    "dw": ("DW", "https://rss.dw.com/xml/rss-en-all"),
+    "aljazeera": ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
+    "france24": ("France 24", "https://www.france24.com/en/rss"),
+    "cnn": ("CNN", "http://rss.cnn.com/rss/edition_world.rss"),
+    "reuters": ("Reuters", "https://news.google.com/rss/search?q=site%3Areuters.com+when%3A1d&hl=en&gl=US&ceid=US:en"),
+    "ap": ("AP", "https://news.google.com/rss/search?q=site%3Aapnews.com+when%3A1d&hl=en&gl=US&ceid=US:en"),
+    "politico_eu": ("Politico Europe", "https://www.politico.eu/feed/"),
+    "scmp": ("South China Morning Post", "https://www.scmp.com/rss/91/feed"),
+    # російських, іранських і китайських державних медіа не беремо (з китайських — лише SCMP)
+}
+MEDIA_TOPICS = (r"climat|environment|pollut|emission|carbon|energy|nuclear|power grid|oil|gas\b|renewable|solar|wind farm|"
+                r"agricultur|farm|crop|grain|food|drought|flood|wildfire|heatwave|storm|earthquake|health|disease|outbreak|vaccine|"
+                r"virus|animal|wildlife|species|forest|ocean|water|space|nasa|ukrain|kyiv|zaporizh|chornobyl")
+# 🚀 космос: світові агентства й українська космічна програма
+SPACE_WORLD = {
+    "nasa": ("NASA", "https://www.nasa.gov/feed/"),
+    "esa": ("ЄКА", "https://www.esa.int/rssfeed/Our_Activities/Space_News"),
+    "jaxa": ("JAXA", "https://global.jaxa.jp/rss/press.rdf"),
+    "isro": ("ISRO", "https://www.isro.gov.in/rss.xml"),
+    "cnes": ("CNES", "https://cnes.fr/en/rss.xml"),
+    "csa": ("Канадське космічне агентство", "https://www.asc-csa.gc.ca/eng/rss/news.xml"),
+    "spacecom": ("Space.com", "https://www.space.com/feeds/all"),
+}
+SPACE_UA = {
+    "nkau": ("ДКА України", "https://www.nkau.gov.ua/rss"),
+    "space_ua_news": ("Космос · Україна", "https://news.google.com/rss/search?q=%D0%BA%D0%BE%D1%81%D0%BC%D1%96%D1%87%D0%BD%D0%B0+%D0%BF%D1%80%D0%BE%D0%B3%D1%80%D0%B0%D0%BC%D0%B0+%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D0%B8+OR+%D0%94%D0%B5%D1%80%D0%B6%D0%BA%D0%BE%D1%81%D0%BC%D0%BE%D1%81+OR+%D0%9A%D0%91+%D0%9F%D1%96%D0%B2%D0%B4%D0%B5%D0%BD%D0%BD%D0%B5+when:1d&hl=uk&gl=UA&ceid=UA:uk"),
+}
+WORLD_RSS.update(SPACE_WORLD)
+WORLD_RSS.update(MEDIA_RSS)
+WORLD_KEYS = set(WORLD_RSS) | {"usgs", "noaa", "s_unnews", "s_wmo", "s_unep", "s_ipcc", "s_ifaw", "s_peta"}
 # Соцмережі відомств (зі сторінок їхніх сайтів). Facebook, Instagram, X, Threads, WhatsApp не дають читати без входу —
 # потрібен Apify (APIFY_TOKEN) або RSSHub; поки що лише перелік для стану.
 SOCIAL_ACCOUNTS = {
@@ -380,6 +503,74 @@ def parse_web(page: str, base: str, now: float | None = None, topic_rx: str | No
     return out
 
 
+async def wayback(c, url: str) -> str:
+    """Останній знімок сторінки у світовому архіві (archive.org), посилання — назад на оригінальний сайт."""
+    try:
+        r = await c.get("https://archive.org/wayback/available", params={"url": url})
+        snap = ((r.json() or {}).get("archived_snapshots") or {}).get("closest") or {}
+        if not snap.get("available") or not snap.get("url"):
+            return ""
+        r2 = await c.get(snap["url"].replace("http://", "https://", 1))
+        if r2.status_code != 200:
+            return ""
+        return re.sub(r"(?:https?://web\.archive\.org)?/web/\d+(?:[a-z_]+)?/", "", r2.text)  # прибрати архівні префікси з посилань
+    except Exception as exc:  # noqa: BLE001
+        log.info("офіційні: архів %s: %s", url, exc)
+        return ""
+
+
+# 🔎 сайти, які не віддають сторінок серверу, — через пошук новин (заголовки й частини текстів за добу)
+SEARCH_SITES = {
+    "s_nszu": ("НСЗУ", "nszu.gov.ua"), "s_minagro": ("Мінагро", "minagro.gov.ua"), "s_dsns": ("ДСНС", "dsns.gov.ua"),
+    "s_unnews": ("ООН · новини", "news.un.org"), "s_wmo": ("ВМО", "wmo.int"), "s_unep": ("ЮНЕП", "unep.org"),
+    "s_ipcc": ("МГЕЗК", "ipcc.ch"), "s_ifaw": ("IFAW", "ifaw.org"), "s_peta": ("PETA", "peta.org"),
+}
+WORLD_SEARCH = {"s_unnews", "s_wmo", "s_unep", "s_ipcc", "s_ifaw", "s_peta"}
+
+
+USGS_QUAKES = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson"
+SWPC_ALERTS = "https://services.swpc.noaa.gov/products/alerts.json"
+NOAA_NEWS = "https://www.noaa.gov/news-releases/rss.xml"
+
+
+def parse_quakes(data: dict, now: float | None = None) -> list[dict]:
+    """🌋 USGS: землетруси за добу — у світі від 5,5, біля України (44–53° пн. ш., 22–41° сх. д.) — від 2,5."""
+    now = now or time.time()
+    out = []
+    for f in (data or {}).get("features") or []:
+        pr, geo = f.get("properties") or {}, (f.get("geometry") or {}).get("coordinates") or [0, 0]
+        mag, at = pr.get("mag") or 0, (pr.get("time") or 0) / 1000
+        lon, lat = geo[0], geo[1]
+        near = 44 <= lat <= 53 and 22 <= lon <= 41
+        if now - at > 86400 or not (mag >= 5.5 or (near and mag >= 2.5)):
+            continue
+        out.append({"src": "USGS", "key": "usgs_ua" if near else "usgs", "text": f"Землетрус M{mag:.1f}: {pr.get('place') or ''}",
+                    "at": at, "url": pr.get("url") or "https://earthquake.usgs.gov/", "uk": f"🌋 Землетрус M{mag:.1f} · {pr.get('place') or ''}"})
+    return out
+
+
+def parse_swpc(items: list, now: float | None = None) -> list[dict]:
+    """🧲 NOAA SWPC: попередження про магнітні бурі за добу (G1–G5, K-індекс)."""
+    now = now or time.time()
+    out = []
+    for it in items or []:
+        msg = str(it.get("message") or "")
+        at = W._ts(str(it.get("issue_datetime") or "").replace(" ", "T") + "+00:00")
+        m = re.search(r"(?:WARNING|ALERT|WATCH): Geomagnetic K-index of (\d)|Geomagnetic Storm Category (G\d)", msg)
+        if not m or not at or now - at > 86400:
+            continue
+        lvl = m.group(1) and f"K{m.group(1)}" or m.group(2)
+        out.append({"src": "NOAA", "key": "swpc", "text": f"Geomagnetic storm {lvl}", "uk": f"🧲 Магнітна буря {lvl} (NOAA)",
+                    "at": at, "url": "https://www.swpc.noaa.gov/"})
+    return out[:2]
+
+
+def gnews_site(domain: str, lang: str = "uk") -> str:
+    q = f"site:{domain} when:1d"
+    hl, gl = ("uk", "UA") if lang == "uk" else ("en", "US")
+    return f"https://news.google.com/rss/search?q={q.replace(' ', '+').replace(':', '%3A')}&hl={hl}&gl={gl}&ceid={gl}:{hl}"
+
+
 def parse_rss(xml: str, now: float | None = None) -> list[dict]:
     """RSS → дописи за 24 год: {text, at, url}."""
     import email.utils
@@ -400,7 +591,7 @@ def parse_rss(xml: str, now: float | None = None) -> list[dict]:
     return out
 
 
-def refresh_bg():
+def refresh_bg(ask=None):
     """Оновити у фоні, якщо дані старші за 30 хв (зведення відкривається одразу, не чекаючи 17 джерел)."""
     import os
     if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -409,7 +600,7 @@ def refresh_bg():
     if time.time() - _STATE["t"] < 1800 or (t and not t.done()):
         return
     try:
-        _STATE["task"] = asyncio.get_running_loop().create_task(refresh())
+        _STATE["task"] = asyncio.get_running_loop().create_task(refresh(ask=ask))
     except RuntimeError:
         pass
 
@@ -421,7 +612,7 @@ def is_weather(text: str, key: str = "") -> bool:
 
 def is_warning(text: str, key: str = "") -> bool:
     """За заголовком (першими рядками), а не за всім текстом: «бронювання працівників» з довгим текстом про відключення — не попередження."""
-    if key in ("dsns", "dei"):  # ДСНС і Держекоінспекція — пожежі, аварії, забруднення: усе це попередження
+    if key in ("dsns", "dei", "usgs_ua", "swpc"):  # ДСНС, Держекоінспекція, землетрус біля України, магнітна буря — попередження
         return True
     head = (text or "").lower()[:220]
     return bool(re.search(WARN_RX, head))
@@ -434,9 +625,22 @@ def first_line(text: str, n=160) -> str:
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
 
 
+def nature_label(p: dict) -> None:
+    """🌲 Новина з пошуку: підпис — назва парку чи заповідника й видання («НПП Синевир · Суспільне»)."""
+    t = p["text"]
+    m = re.search(r"\s+[-–]\s+([^-–]{2,60})$", t)  # Google News: «Заголовок - Видання»
+    outlet = m.group(1).strip() if m else ""
+    if m:
+        p["text"] = t[: m.start()].strip()
+    low = p["text"].lower()
+    park = next((n for n in NATURE_NAMES if n.lower() in low), "")
+    p["src"] = " · ".join(x for x in (park, outlet) if x) or p["src"]
+    p["nature"] = park
+
+
 def split(posts: list[dict], with_world: bool = False):
     """→ (попередження, офіційне[, світ]), без повторів одного й того самого тексту з різних каналів."""
-    seen, warn, off, world, stems_seen = set(), [], [], [], []
+    seen, warn, off, world, sci_u, sci_w, nat, sp_u, sp_w, media, stems_seen = set(), [], [], [], [], [], [], [], [], [], []
     for p in posts:
         k = re.sub(r"\W+", " ", first_line(p["text"], 80).lower())[:60]
         st = {w[:6] for w in re.findall(r"\w{4,}", first_line(p["text"], 200).lower())}
@@ -446,13 +650,27 @@ def split(posts: list[dict], with_world: bool = False):
         stems_seen.append(st)
         if is_weather(p["text"], p["key"]):
             continue  # погодні попередження — лише в прогнозі погоди
-        if is_warning(p["text"], p["key"]):
+        if p["key"] in MEDIA_RSS:
+            media.append(p)  # 📰 світові медіа
+        elif p["key"] in SPACE_WORLD:
+            sp_w.append(p)  # 🚀 світові космічні агентства
+        elif p["key"] in SPACE_UA:
+            sp_u.append(p)  # 🚀 українська космічна програма
+        elif p["key"] in NATURE_RSS:
+            nat.append(p)  # 🌲 заповідники й нацпарки
+        elif p["key"] in SCI_WORLD:
+            sci_w.append(p)  # 🔬 іноземна наука
+        elif p["key"] in WORLD_KEYS or p.get("world"):
+            world.append(p)  # 🌍 міжнародне — окремо, паралельно з українським (⚠️ — значком у рядку)
+        elif p["key"] in SCI_UA:
+            sci_u.append(p)  # 🔬 українська наука
+        elif is_warning(p["text"], p["key"]):
             warn.append(p)
-        elif p["key"] in WORLD_KEYS:
-            world.append(p)
         else:
             off.append(p)
-    return (warn, off, world) if with_world else (warn, off + world)
+    if with_world == "all":
+        return {"alerts": warn, "official": off, "world": world, "sci_ua": sci_u, "sci_world": sci_w, "nature": nat, "space_ua": sp_u, "space_world": sp_w, "media": media}
+    return (warn, off + sci_u + nat + sp_u, world + sci_w + sp_w + media) if with_world else (warn, off + world + sci_u + sci_w + nat + sp_u + sp_w + media)
 
 
 SOCIAL = [("t.me/", "✈️"), ("telegram.", "✈️"), ("facebook.com", "📘"), ("fb.com", "📘"), ("instagram.com", "📸"),
@@ -473,10 +691,68 @@ def source_link(p: dict, esc=html.escape) -> str:
 def lines(items: list[dict], esc=html.escape, cap=None) -> list[str]:
     out = []
     for p in items[:cap]:
-        ics = " ".join(W.icons_of(p["text"])[:2])
+        txt = p.get("uk") or p["text"]  # 🌍 англійське — перекладом українською
+        ics = " ".join(W.icons_of(txt)[:2])
+        if p.get("key") in WORLD_KEYS and is_warning(p["text"], p["key"]):
+            ics = ("⚠️ " + ics).strip()
         when = dt.datetime.fromtimestamp(p["at"], dt.timezone(dt.timedelta(hours=2))).strftime("%H:%M") if p.get("at") else ""
-        out.append(f"{ics + ' ' if ics else '• '}{esc(first_line(p['text']))}" + (f" · {when}" if when else "") + " · " + source_link(p, esc))
+        marks = ""
+        if p.get("about_ua"):
+            marks += " 🇺🇦"  # міжнародне — про Україну
+        if p.get("abroad"):
+            marks += f" 🌍 {esc(p['abroad'])}"  # українське — про інші країни
+        if p.get("same"):
+            marks += " 🔗 " + esc(", ".join(p["same"][:3]))  # на ту ж тему — в іншому розділі
+        out.append(f"{ics + ' ' if ics else '• '}{esc(first_line(txt))}{marks}" + (f" · {when}" if when else "") + " · " + source_link(p, esc))
     return out
+
+
+async def enrich(ask, posts: list[dict]) -> None:
+    """Один запит до ШІ на оновлення: переклад міжнародних заголовків; хто про Україну; які українські — про інші країни;
+    і які теми збігаються між українським і міжнародним (позначки 🔗 в обох розділах). Нічого не вигадує — лише позначки."""
+    if not ask or not posts:
+        return
+    ua = [p for p in posts if p["key"] not in WORLD_KEYS][:60]
+    wo = [p for p in posts if p["key"] in WORLD_KEYS][:80]
+    if not wo and not ua:
+        return
+    src = ("УКРАЇНСЬКІ:\n" + "\n".join(f"U{i}. {first_line(p['text'], 180)}" for i, p in enumerate(ua, 1))
+           + "\n\nМІЖНАРОДНІ:\n" + "\n".join(f"W{i}. {first_line(p['text'], 180)}" for i, p in enumerate(wo, 1)))
+    prompt = ("Нижче заголовки українських і міжнародних джерел за добу. Поверни рядки ЛИШЕ такого вигляду, без іншого тексту:\n"
+              "W<номер> | <переклад заголовка українською, до 160 знаків> | <UA, якщо про Україну, інакше -> | <номери U на ту саму тему через кому або ->\n"
+              "U<номер> | <країна чи країни, крім України, про які йдеться, або -> | <номери W на ту саму тему через кому або ->\n"
+              "Для КОЖНОГО W. Для U — лише ті, де є інша країна або спільна тема з W. Тема «та сама» — лише якщо це одна подія чи одне питання.\n\n" + src)
+    try:
+        text, _m = await ask(prompt, label="🌍 Світ і Україна")
+    except Exception as exc:  # noqa: BLE001
+        log.info("офіційні: переклад і звʼязки: %s", exc)
+        return
+    for ln in (text or "").splitlines():
+        parts = [x.strip() for x in ln.split("|")]
+        m = re.match(r"([WU])(\d+)", parts[0] if parts else "")
+        if not m:
+            continue
+        kind, i = m.group(1), int(m.group(2)) - 1
+        nums = lambda x: [int(n) - 1 for n in re.findall(r"\d+", x or "")]  # noqa: E731
+        if kind == "W" and 0 <= i < len(wo) and len(parts) >= 4:
+            p = wo[i]
+            if parts[1] and parts[1] != "-":
+                p["uk"] = parts[1][:200]
+            p["about_ua"] = parts[2].upper().startswith("UA")
+            for j in nums(parts[3]):
+                if 0 <= j < len(ua):
+                    p.setdefault("same", []).append(ua[j]["src"])
+                    ua[j].setdefault("same", []).append(p["src"])
+        elif kind == "U" and 0 <= i < len(ua) and len(parts) >= 3:
+            if parts[1] and parts[1] != "-":
+                ua[i]["abroad"] = parts[1][:40]
+            for j in nums(parts[2]):
+                if 0 <= j < len(wo):
+                    ua[i].setdefault("same", []).append(wo[j]["src"])
+                    wo[j].setdefault("same", []).append(ua[i]["src"])
+    for p in posts:  # без повторів у позначках
+        if p.get("same"):
+            p["same"] = list(dict.fromkeys(p["same"]))
 
 
 def cached():
@@ -490,8 +766,8 @@ def status_text(esc=html.escape) -> str:
         rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)}" + (f" · @{esc(h[key])}" if h.get(key) else " · канал не знайдено"))
     rows.append(f"{'✅' if h.get('dei') else '❔'} Держекоінспекція · dei.gov.ua")
     rows.append(f"{'✅' if h.get('kmu_web') else '❔'} Урядовий портал · kmu.gov.ua")
-    for key, (name, url) in WORLD_RSS.items():
-        rows.append(f"{'✅' if h.get(key) else '❔'} 🌍 {esc(name)} · {esc(url.split('/')[2])}")
+    for key, (name, url) in list(WORLD_RSS.items()) + list(UA_SCI_RSS.items()):
+        rows.append(f"{'✅' if h.get(key) else '❔'} {'🔬' if key in SCI_WORLD or key in UA_SCI_RSS else '🌍'} {esc(name)} · {esc(url.split('/')[2])}")
     for key, name, url, _rx in WEB:
         rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)} · {esc(url.split('/')[2])}")
     ok = _STATE.get("soc_ok") or {}
