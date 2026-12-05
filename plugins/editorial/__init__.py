@@ -117,6 +117,12 @@ class Plugin(GreetUI, Base):
     def db(self):
         con = sqlite3.connect(self.db_path, timeout=15)
         con.row_factory = sqlite3.Row
+        if not getattr(self, "_wal", False):  # WAL: читання не чекають на запис (фонові завдання не тримають кнопки)
+            try:
+                con.execute("PRAGMA journal_mode=WAL")
+                self._wal = True
+            except sqlite3.Error:
+                pass
         return con
 
     # ---------------------------------------------------------------- люди
@@ -255,8 +261,10 @@ class Plugin(GreetUI, Base):
         if not news:
             return
         data = news.store.get("cplan_data") or {}
-        with closing(self.db()) as con, con:  # хибні завдання «день сайту / день СММ» з кольорових клітинок (05.12) — прибираємо
-            con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу')")
+        if not getattr(self, "_marks_cleaned", False):  # хибні «день сайту / день СММ» з кольорових клітинок (05.12) — раз за запуск
+            self._marks_cleaned = True
+            with closing(self.db()) as con, con:
+                con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу')")
         t0 = dt.date.today()
         lo, hi = t0.isoformat(), (t0 + dt.timedelta(days=60)).isoformat()  # минулі дні вже в архіві — не відроджуємо
         gone = {n.upper() for n in self.people_off("archived") + self.people_off("removed")}  # архівованим і видаленим завдань не даємо
@@ -309,18 +317,18 @@ class Plugin(GreetUI, Base):
             return 0, 0
         self._expired_on = today
         moved = archived = 0
-        with closing(self.db()) as con, con:
+        with closing(self.db()) as con:  # читаємо й думаємо БЕЗ запису — щоб не тримати базу (кнопки чекали б на неї)
             rs = [dict(r) for r in con.execute("SELECT * FROM items WHERE kind='task' AND hidden=0 AND done=0 AND day<>'' AND day<?",
                                                (today.isoformat(),))]
-            for r in rs:
-                if r["chat"] == 0 and not r.get("where_"):  # тема дня / свято з плану
-                    nxt = self.next_year_day(r["text"], r["day"])
-                    if nxt:
-                        con.execute("INSERT OR IGNORE INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) "
-                                    "VALUES(0,0,'task',?,?,'',?,?,?,?,'',?)",
-                                    (r["text"], r.get("author") or "контент-план", r.get("url") or "", time.time(), nxt.isoformat(),
-                                     r.get("reason") or "", f"p{nxt.isoformat()}|{r['text']}|"))
-                        moved += 1
+        plan = [(r, self.next_year_day(r["text"], r["day"]) if r["chat"] == 0 and not r.get("where_") else None) for r in rs]
+        with closing(self.db()) as con, con:  # короткий запис
+            for r, nxt in plan:
+                if nxt:  # тема дня / свято з плану — на дату наступного року, без виконавця
+                    con.execute("INSERT OR IGNORE INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) "
+                                "VALUES(0,0,'task',?,?,'',?,?,?,?,'',?)",
+                                (r["text"], r.get("author") or "контент-план", r.get("url") or "", time.time(), nxt.isoformat(),
+                                 r.get("reason") or "", f"p{nxt.isoformat()}|{r['text']}|"))
+                    moved += 1
                 con.execute("UPDATE items SET hidden=2 WHERE id=?", (r["id"],))  # 2 — архів (не видалено: видно в історії)
                 archived += 1
         if moved or archived:

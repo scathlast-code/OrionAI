@@ -300,7 +300,7 @@ class WeatherPlugin(Plugin):
                 break
         return out
 
-    def summary(self, points, data, i):
+    def day_summary(self, points, data, i):
         """Підсумок дня по країні без поділу на частини: діапазон, де опади, сніг, гроза, вітер."""
         rows = []
         for (name, _la, _lo), f in zip(points, data):
@@ -339,8 +339,8 @@ class WeatherPlugin(Plugin):
                 parts.append(f"🌍 <b>{esc(co['name'])}</b>: прогноз зараз недоступний")
                 continue
             times = (data[0].get("daily") or {}).get("time") or []
-            body = "\n\n".join(f"<b>{self.day_title(times[i], i)}</b>\n" + self.summary(pts, data, i)
-                                for i in range(min(days, len(times))) if self.summary(pts, data, i))
+            body = "\n\n".join(f"<b>{self.day_title(times[i], i)}</b>\n" + self.day_summary(pts, data, i)
+                                for i in range(min(days, len(times))) if self.day_summary(pts, data, i))
             if body:
                 if notes is not None:  # джерело — одразу після кожного рядка-факту зведення
                     src = notes.mark(*self.ref(data[0], pts[0][1], pts[0][2]))

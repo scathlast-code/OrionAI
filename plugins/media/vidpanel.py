@@ -20,7 +20,7 @@ from pathlib import Path
 log = logging.getLogger("orion.plugins.media.vidpanel")
 
 LANGS = [("orig", "🎙 Мовою відео"), ("uk", "🇺🇦 Українською"), ("en", "🇬🇧 English"), ("pl", "🇵🇱 Polski"),
-         ("de", "🇩🇪 Deutsch"), ("fr", "🇫🇷 Français"), ("es", "🇪🇸 Español"), ("ru", "🔤 Російською")]
+         ("de", "🇩🇪 Deutsch"), ("fr", "🇫🇷 Français"), ("es", "🇪🇸 Español"), ("ru", "🟥 Російською")]
 LANG_NAME = {"uk": "українську", "en": "англійську", "pl": "польську", "de": "німецьку", "fr": "французьку", "es": "іспанську", "ru": "російську"}
 POS = {"b": ("⬇️ Знизу", 2, 60), "m": ("⏺ Посередині", 5, 0), "t": ("⬆️ Згори", 8, 60)}
 FONTS = {"lb": ("Lora жирний", 1, 0), "l": ("Lora", 0, 0), "lbi": ("Lora жирний курсив", 1, 1)}
