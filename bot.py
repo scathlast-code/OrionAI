@@ -1584,6 +1584,8 @@ def classify(status, body, headers):
         return "payment", 1800
     if status == 403:
         return "forbidden", 1800
+    if "no endpoints found" in b and re.search(r"tool|image|function", b):  # OpenRouter: зараз немає безкоштовної моделі з інструментами — це не «застаріла назва»
+        return "bad_request", 0
     if status == 404 or ("model" in b and any(w in b for w in ("not found", "does not exist", "decommissioned", "unknown model", "no endpoints found", "not_found"))):
         return "model", 1800
     if status == 429 or "rate limit" in b or "rate_limit" in b or "resource_exhausted" in b or "too many requests" in b:
