@@ -41,3 +41,11 @@ def test_article_progress_shows_done_and_current_steps():
     p._note("↪️ Gemini не відповіла — пише Groq")
     t = p._text()
     assert "✓ 🔎 Крок 1 з 3" in t and "✓ ✍️ Крок 2 з 3" in t and "└ ▸ ↪️ Gemini" in t and "⏱" in t
+
+
+def test_miniapp_keeps_brand_font_and_colours():
+    """Захист від випадкового стирання: Lora підключено, фірмові кольори на місці."""
+    html = (SRC.parent / "miniapp" / "index.html").read_text(encoding="utf-8")
+    assert html.count("@font-face{font-family:Lora") == 3 and "Lora,Georgia" in html
+    for c in ("#277055", "#93D09B", "#ffffff"):
+        assert c in html
