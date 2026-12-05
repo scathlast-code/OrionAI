@@ -1229,9 +1229,9 @@ class ObservancesUI:
         return f"https://uk.wikipedia.org/wiki/{d.day}_{MONTHS_GEN[d.month - 1]}"
 
     def today_count(self, chat=None):
-        """🌅 Скільки днів і тем відзначається сьогодні (і триває) — те саме, що показує «Сьогодні» (лише з джерелами)."""
+        """🌅 Скільки днів відзначається сьогодні — те саме число, що в «📌 Сьогодні відзначається · N» (лише з джерелами)."""
         try:
-            return sum(1 for r in self.obs_on(self.today(), chat) if self.sourced(r))
+            return sum(1 for r in self.obs_on(self.today(), chat) if r["kind"] == "day" and self.sourced(r))
         except Exception:  # noqa: BLE001
             log.info("лічильник сьогодні", exc_info=True)
             return 0
