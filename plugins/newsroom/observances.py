@@ -366,6 +366,8 @@ class ObservancesUI:
     async def ensure_cplan(self, force=False):
         """Завантажуємо .xlsx кожного плану (не частіше ніж раз на 3 год) і зберігаємо {дата: [теми]}."""
         from . import contentplan as CP
+        if any(i.get("mark") for v in (self.store.get("cplan_data") or {}).values() for i in v):
+            force = True  # у збереженому плані — хибні «день сайту / день СММ» (05.12): перечитуємо одразу
         wait = 3 * 3600 if self.store.get("cplan_data") else 600  # не вдалося — пробуємо знову за 10 хв, а не за 3 год
         if not force and time.time() - (self.store.get("cplan_t") or 0) < wait:
             return self.store.get("cplan_data") or {}
@@ -417,6 +419,8 @@ class ObservancesUI:
             log.info("контент-план: постійні призначення не застосовано", exc_info=True)
         log.info("контент-план: %d днів, %d тем", len(merged), sum(len(v) for v in merged.values()))
         prev = self.store.get("cplan_data") or {}
+        # хибні «день сайту / день СММ» (кольорові клітинки, 05.12) — прибираємо мовчки, без «план змінився»
+        prev = {k: [i for i in v if not i.get("mark")] for k, v in prev.items()}
         if merged:
             ch = await asyncio.to_thread(self.cplan_diff, prev, merged) if prev else []
             if ch:

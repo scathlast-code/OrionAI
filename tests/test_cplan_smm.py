@@ -18,17 +18,16 @@ def _book():
     ws2.append([2026]); ws2.append(["грудень"])
     ws2.append([None, 7, 8, 9])
     ws2.append([None, "День Б - Лариса", None, None])
-    ws2.append(["smm", None, None, "+"])
-    ws2.cell(row=5, column=2).fill = PatternFill("solid", fgColor="FFFFC000")  # 7 грудня — день СММ позначено кольором
+    ws2.append(["smm", "Пост грудня", None, None])
+    ws2.cell(row=5, column=3).fill = PatternFill("solid", fgColor="FFFFC000")  # кольорова порожня клітинка — НЕ завдання
     buf = io.BytesIO(); wb.save(buf)
     return buf.getvalue()
 
 
-def test_marked_smm_days_get_standing_assignee():
+def test_smm_standing_assignee_no_colour_marks():
     plan = CP.parse(_book())
     CP.fill_authors(plan)
     d7 = [i for i in plan.get("2026-12-07", []) if i["where"] == "Соцмережі"]
-    d9 = [i for i in plan.get("2026-12-09", []) if i["where"] == "Соцмережі"]
     assert d7 and d7[0]["author"] == "Олександр" and d7[0].get("author_auto"), plan.get("2026-12-07")
-    assert d9 and d9[0]["author"] == "Олександр"
-    assert not [i for i in plan.get("2026-12-08", []) if i["where"] == "Соцмережі"]  # не позначено — не завдання
+    assert not [i for i in plan.get("2026-12-08", []) if i["where"] == "Соцмережі"]  # кольорова порожня клітинка — не завдання
+    assert not any(i.get("mark") for v in plan.values() for i in v)
