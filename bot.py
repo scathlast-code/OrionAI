@@ -164,7 +164,7 @@ CATALOG = {
         "limit": ("day", 250),
     },
     "groq": {
-        "title": "Groq",
+        "title": "gpt-oss-120b · Groq",
         "base_url": "https://api.groq.com/openai/v1",
         "key_env": "GROQ_API_KEY",
         "model": "openai/gpt-oss-120b",
@@ -13673,7 +13673,7 @@ async def send_media(bot, chat_id, items):
 
 BADGE = {"gemini": "🔵", "openrouter": "🟣", "groq": "🟠", "mistral": "🔴", "nvidia": "🟢", "ollama_cloud": "⚫", "ollama_local": "🟤",
          "cloudflare": "🟡", "cohere": "⚪", "github": "⬛"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
-NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок|groq",
+NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок|groq|gpt-oss|гпт-осс",
          "mistral": r"містрал[ья]?|mistral", "nvidia": r"нвідіа|nvidia", "cohere": r"кохер|cohere", "cloudflare": r"клаудфлер|cloudflare",
          "github": r"гпт|gpt|чатгпт|chatgpt|гітхаб|github|копайлот|copilot", "ollama_local": r"ollama|оллама|олама"}
 
