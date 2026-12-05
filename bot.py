@@ -8461,10 +8461,14 @@ async def whatsnew_maybe(bot, uid):
     first = not prefs(uid).get("seen_ver")
     set_pref(uid, "seen_ver", ver)
     if first:
+        set_pref(uid, "seen_news", whatsnew_items(40))
         return  # нова людина — їй усе нове, окрема згадка не потрібна
-    items = whatsnew_items(3)
+    seen = set(prefs(uid).get("seen_news") or [])
+    allx = whatsnew_items(40)
+    set_pref(uid, "seen_news", allx)
+    items = [x for x in allx if x not in seen][:3] if seen else []
     if not items:
-        return
+        return  # нічого нового від минулої згадки — не повторюємо вже показане
     try:
         await bot.send_message(uid, "🆕 <b>Бот оновився.</b> Головне (торкніться — відкриється):\n" + "\n".join(whatsnew_lines(items)),
                                parse_mode=ParseMode.HTML, disable_notification=True, disable_web_page_preview=True,
