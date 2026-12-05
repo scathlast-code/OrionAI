@@ -239,13 +239,7 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
             for i, c in enumerate(r):
                 if i not in cols:
                     continue
-                if where and (c in (None, "") or len(str(c).strip()) < 3):  # 🎨 день позначено кольором чи коротким знаком («+») — завдання рядка без теми
-                    cell_ = crow[ri][i] if i < len(crow[ri]) else None
-                    if (c not in (None, "") and str(c).strip()) or marked(cell_):
-                        day = cols[i]
-                        if abs((day.year * 12 + day.month) - (year * 12 + month)) <= 1:
-                            plan.setdefault(day.isoformat(), []).append({"title": MARK_TITLE.get(where, where), "author": row_who, "where": where, "mark": True,
-                                                                         "cell": [ws.title, ri + 1, i + 1], "orig": str(c or "")})
+                if c in (None, ""):
                     continue
                 txt = str(c)
                 if i == 0 and where:

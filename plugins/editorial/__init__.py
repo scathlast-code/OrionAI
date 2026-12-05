@@ -247,6 +247,8 @@ class Plugin(GreetUI, Base):
         if not news:
             return
         data = news.store.get("cplan_data") or {}
+        with closing(self.db()) as con, con:  # хибні завдання «день сайту / день СММ» з кольорових клітинок (05.12) — прибираємо
+            con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу')")
         t0 = dt.date.today()
         lo, hi = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(days=60)).isoformat()
         gone = {n.upper() for n in self.people_off("archived") + self.people_off("removed")}  # архівованим і видаленим завдань не даємо
