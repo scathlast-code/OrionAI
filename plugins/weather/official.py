@@ -412,6 +412,28 @@ APIFY_ACTORS = {
 SOCIAL_EVERY = 6 * 3600
 
 
+async def apify_balance() -> str:
+    """💰 Скільки витрачено в Apify цього місяця і скільки ще можна (ключ не показуємо)."""
+    import os
+    tok = os.environ.get("APIFY_TOKEN", "")
+    if not tok or os.environ.get("PYTEST_CURRENT_TEST"):
+        return ""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get("https://api.apify.com/v2/users/me/limits", params={"token": tok})
+        d = (r.json() or {}).get("data") or {}
+        used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
+        cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
+        end = ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
+        on = os.environ.get("OFFICIAL_APIFY") == "1"
+        return (f"💰 Apify цього місяця: витрачено <b>${used:.2f}</b>" + (f" з ${cap:.2f}, лишилось <b>${max(cap - used, 0):.2f}</b>" if cap else "")
+                + (f" (оновиться {end[8:10]}.{end[5:7]})" if end else "") + "\n"
+                + ("Соцмережі через Apify: увімкнено." if on else "Соцмережі через Apify: вимкнено, гроші не витрачаються."))
+    except Exception as exc:  # noqa: BLE001
+        log.info("Apify баланс: %s", exc)
+        return "💰 Apify: не вдалося дізнатися баланс."
+
+
 def _owner_of(item: dict, net: str, handles: dict) -> str:
     blob = " ".join(str(item.get(k) or "") for k in ("url", "postUrl", "pageUrl", "facebookUrl", "inputUrl", "ownerUsername", "username",
                                                       "twitterUrl")).lower()
