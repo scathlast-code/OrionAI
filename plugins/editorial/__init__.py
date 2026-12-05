@@ -31,7 +31,8 @@ UDEF = {"mine_first": True, "only_mine": False, "notify_assigned": True, "notify
 NEW_MODES = {"off": "вимкнено", "tasks": "лише нові завдання", "all": "усе нове з чатів"}
 KINDS = {"news": "📰 Новини", "task": "✅ Завдання", "decision": "📌 Рішення", "talk": "💬 Обговорення"}
 TALK = "💬 Обговорення й рішення"  # рішення й обговорення — один список (рішення позначені 📌)
-TASK_RE = re.compile(r"(?i)\b(?:треба|потрібно|необхідно|зробити|напиши|напишіть|підготу\w*|завдання|дедлайн|до (?:завтра|понеділка|вівторка|"
+TASK_RE = re.compile(r"(?i)\b(?:треба|потрібно|необхідно|зробити|зроби|зробіть|напиши|напишіть|додай|додайте|перевір\w*|опублікуй\w*|онови|оновіть|"
+                     r"скинь|надішли\w*|переклади|змонтуй|зверстай|підготу\w*|завдання|дедлайн|до (?:завтра|понеділка|вівторка|"
                      r"середи|четверга|п.ятниці|суботи|неділі|\d{1,2}[.:]\d{2})|хто (?:візьме|напише|зробить)|візьм\w*|беру|прошу)\b")
 DECISION_RE = re.compile(r"(?i)\b(?:вирішили|домовились|домовилися|рішення|затвердж\w*|погоджено|погодили|ухвалили|остаточно)\b")
 TAKE_RE = re.compile(r"(?i)\b(?:я візьму|беру|візьму на себе|я напишу|я зроблю)\b")
@@ -169,12 +170,31 @@ class Plugin(GreetUI, Base):
         return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{msg_id}"
 
     @staticmethod
+    def addressed(post, text):
+        """Чи звернено повідомлення до конкретної людини: @згадка, відповідь іншій людині, ім'я когось із редакції, «хто візьме»."""
+        import names as N
+        if re.search(r"@\w{3,}", text) or re.search(r"(?i)\bхто (?:візьме|напише|зробить)\b", text):
+            return True
+        rep = getattr(post, "reply_to_message", None)
+        if rep is not None and getattr(rep, "from_user", None) and getattr(post, "from_user", None) \
+                and rep.from_user.id != post.from_user.id and not rep.from_user.is_bot:
+            return True
+        words = {w.upper() for w in re.findall(r"[A-Za-zА-ЯІЇЄҐа-яіїєґ']{3,}", text)}
+        stems = {a for v in N.ALIASES.values() for a in v}
+        return any(w in stems or any(w.startswith(a[:-1]) and len(a) > 3 for a in stems) for w in words)
+
+    @staticmethod
     def classify(post, text):
+        """Завдання — лише справжнє доручення: явне «завдання/дедлайн/доручаю» або прохання-дія, звернене до когось.
+        Просто «треба було б…» без адресата, строку й того, хто бере, — обговорення."""
         if getattr(post, "forward_origin", None) is not None or getattr(post, "forward_date", None):
             return "news"
         if DECISION_RE.search(text):
             return "decision"
-        if TASK_RE.search(text):
+        if re.search(r"(?i)\b(?:завдання|дедлайн|доручаю|доручення)\b", text):
+            return "task"
+        deadline = re.search(r"(?i)\bдо (?:завтра|понеділка|вівторка|середи|четверга|п.ятниці|суботи|неділі|\d{1,2}[.:]\d{2}|кінця)", text)
+        if TASK_RE.search(text) and (Plugin.addressed(post, text) or TAKE_RE.search(text) or deadline):  # кому / хто бере / до коли
             return "task"
         return "talk"
 
