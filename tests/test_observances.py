@@ -370,3 +370,18 @@ def test_same_holiday_names_and_trad_and_horoscope_dupes(tmp_path):
     t, _r = p.obs_home()
     assert "Готують кутю" in t and "Всесвітній день тварин" not in t
     assert t.count("Гороскоп на 24 грудня") == 1
+
+
+def test_found_topics_marked_when_plan_empty(tmp_path):
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 2)
+    p.store.set("cplan_data", {})
+    p.obs_add("Міжнародний день чаю", "day", "12-15", "12-15", 1, "Вікіпедія", "https://uk.wikipedia.org/wiki/x")
+    p.obs_add("День енергетика", "day", "12-22", "12-22", 1, "Вікіпедія", "https://uk.wikipedia.org/wiki/y")
+    _t, rows = p.cplan_screen(1, "202612")
+    labels = [t for r in rows for t, _d in r]
+    assert any(l.startswith("вт 15") and "⁽¹⁾" in l for l in labels)
+    assert any(l.startswith("вт 22") and "⁽¹⁾" in l for l in labels)
+    p.store.set("cplan_noai", True)  # «без ШІ» — лише план
+    _t, rows = p.cplan_screen(1, "202612")
+    assert not any("⁽" in t for r in rows for t, _d in r)
