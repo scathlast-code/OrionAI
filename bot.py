@@ -4519,7 +4519,7 @@ def scr_settings(chat_id):
             ("🔔 Сповіщення", "m:ntf"),
             (("🧾 " if p["footer"] else "▫️ ") + "Підпис моделі", "m:set:footer:toggle"),
         ],
-        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказка до кнопок (6 с)", "m:set:btn_hints:toggle")],
+        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказка до нових розділів (6 с, раз)", "m:set:btn_hints:toggle")],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
         *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
@@ -10384,11 +10384,18 @@ def part_what(data):
 
 
 HINT_SECONDS = 6
+HINT_SKIP = {"today", "home", "d", "dl", "tour"}  # щоденні екрани: Сьогодні, розмова — без підказки
 
 
 def btn_hint(chat, data):
     """💬 Що ви щойно відкрили, як цим користуватись і навіщо — на 6 с згори екрана (для переходів у розділи)."""
     if not data or not prefs(chat).get("btn_hints", True) or not is_view(data) or data.startswith(("m:nav", "m:home", "m:why", "help:")):
+        return ""
+    if data.split(":")[1] in HINT_SKIP:  # щоденні розділи — без приписок
+        return ""
+    seen = set(prefs(chat).get("hint_seen") or [])
+    key_ = ":".join(data.split(":")[:4])
+    if key_ in seen:  # підказку до розділу показуємо лише вперше — далі вона зайва
         return ""
     t = PART_WHAT.get(data, "")
     if not t and data.startswith("m:hub:") and data.split(":")[2] in HUBS:
@@ -10403,6 +10410,8 @@ def btn_hint(chat, data):
             pl = PLUGINS.get(data.split(":")[2])
             t = getattr(pl, "summary", "") if isinstance(getattr(pl, "summary", ""), str) else ""
     t = re.sub(r"\s+", " ", t).strip()
+    if t:
+        set_pref(chat, "hint_seen", sorted(seen | {key_})[-400:])
     return (t[:277] + "…") if len(t) > 280 else t
 
 
