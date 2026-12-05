@@ -24,9 +24,10 @@ def test_steps_history_and_text():
     p.step(1, 3, "Читаю джерела")
     p.step(1, 3, "Читаю джерела")  # повтор не дублюється
     p.step(2, 3, "Звіряю факти")
-    assert [h[1] for h in p.history] == ["Читаю джерела", "Звіряю факти"]
+    p.set("Gemini мовчить — пробую іншу модель")
+    assert [(h[1], h[2]) for h in p.history] == [("1. Читаю джерела", 0), ("2. Звіряю факти", 0), ("Gemini мовчить — пробую іншу модель", 1)]
     t = p._text()
-    assert "✓ Читаю джерела" in t and "▸ Звіряю факти" in t and "━" in t
+    assert "✓ 1. Читаю джерела" in t and "✓ 2. Звіряю факти" in t and "└ ▸ Gemini мовчить" in t and "▰" in t
     assert 0 < p.frac() < 1
 
 
@@ -37,4 +38,6 @@ def test_article_progress_shows_done_and_current_steps():
     p.stage = "✍️ Крок 2 з 3: пишу текст…"
     p._note(p.stage)
     t = p._text()
-    assert "✓ 🔎 Крок 1 з 3" in t and "▸ ✍️ Крок 2 з 3" in t and "━" in t
+    p._note("↪️ Gemini не відповіла — пише Groq")
+    t = p._text()
+    assert "✓ 🔎 Крок 1 з 3" in t and "✓ ✍️ Крок 2 з 3" in t and "└ ▸ ↪️ Gemini" in t and "⏱" in t

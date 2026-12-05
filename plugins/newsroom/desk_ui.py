@@ -5,7 +5,6 @@ import asyncio
 import io
 import json
 import logging
-import math
 import re
 import time
 
@@ -16,45 +15,36 @@ from .engine import clean, system_prompt
 
 
 class Progress:
-    """Одне повідомлення, що оновлюється, як прогрес у Claude: назва й час, штрихова смужка за кроками,
-    «✓ зроблено / ▸ зараз» з тривалістю кожного етапу."""
+    """Одне повідомлення, що оновлюється: що зараз робиться, крок N з M і скільки секунд минуло.
+    Нижче — хід роботи пунктами (кроки «Крок N з M») і підпунктами (що всередині кроку)."""
 
     STEP_RE = re.compile(r"Крок\s+(\d+)\s+з\s+(\d+)")
 
     def __init__(self, host, chat, title):
         self.host, self.chat, self.title = host, chat, title
         self.msg, self.stage, self.t0, self.task = None, "", time.time(), None
-        self.history = []  # [(коли почався, етап)]
-
-    @staticmethod
-    def _dur(sec):
-        return f"{sec // 60} хв {sec % 60} с" if sec >= 60 else f"{sec} с"
+        self.history = []  # [(коли почався, етап, рівень)]
 
     def _note(self, stage):
         if stage and (not self.history or self.history[-1][1] != stage):
-            self.history.append((time.time(), stage))
+            lvl = 0 if self.STEP_RE.search(stage) or not self.history else 1
+            self.history.append((time.time(), stage, lvl))
 
-    def _bar(self):
-        m = self.STEP_RE.search(re.sub(r"<[^>]+>", "", self.stage or ""))
-        if not m:
+    def _tree(self):
+        if len(self.history) < 2:
             return ""
-        i, n = int(m.group(1)), max(1, int(m.group(2)))
-        inside = 0.9 * (1 - math.exp(-(time.time() - (self.history[-1][0] if self.history else self.t0)) / 15))
-        frac = max(0.03, min(0.97, (i - 1 + inside) / n))
-        full = round(frac * 12)
-        return "━" * full + "╌" * (12 - full)
+        out = []
+        hist = self.history[-8:]
+        for k, (t0, name, lvl) in enumerate(hist):
+            last = k == len(hist) - 1
+            t1 = time.time() if last else hist[k + 1][0]
+            out.append(("    └ " if lvl else "") + f"{'▸' if last else '✓'} {name} · {int(t1 - t0)} с")
+        return "\n\n" + "\n".join(out)
 
     def _text(self, extra=""):
         sec = int(time.time() - self.t0)
-        bar = self._bar()
-        lines = []
-        hist = self.history[-5:]
-        for k, (t0, name) in enumerate(hist):
-            last = k == len(hist) - 1
-            t1 = time.time() if last else hist[k + 1][0]
-            lines.append(f"{'▸' if last else '✓'} {name} · {self._dur(int(t1 - t0))}")
-        return (f"⏳ <b>{esc(self.title)}</b> · {self._dur(sec)}" + (f"\n{bar}" if bar else "")
-                + ("\n" + "\n".join(lines) if lines else f"\n{self.stage}")
+        return (f"⏳ <b>{esc(self.title)}</b>\n{self.stage} · ⏱ {sec} с"
+                + self._tree()
                 + "\n<i>Пошук зазвичай 5–20 с, написання ШІ — 10–45 с.</i>" + extra)
 
     async def start(self, stage):
