@@ -21,6 +21,7 @@ HISTORY_MAX = 30
 # Окрема історія «Назад/Вперед» для кожного повідомлення-меню (і окремо для застосунку): інакше «Назад»
 # на одному повідомленні вів на екран, відкритий в іншому повідомленні чи в Mini App.
 SCOPE = contextvars.ContextVar("nav_scope", default="")
+PAGING = contextvars.ContextVar("nav_paging", default=False)  # ⬅️➡️ сторінки того самого списку — в історію не пишемо
 SCOPED_MAX = 40
 
 
@@ -426,6 +427,8 @@ class Layout:
 
     def shown(self, chat, data):
         """Що зараз на екрані (навіть якщо це не «вид», а результат дії) — щоб «Назад» вів на попередній, а не через один."""
+        if PAGING.get():
+            return  # гортання сторінок: для «Назад» на екрані досі той самий список (з першої сторінки)
         if data and not data.startswith("m:nav"):
             key = (chat, SCOPE.get())
             self._shown[key] = data
@@ -523,6 +526,8 @@ class Layout:
 
     def visit(self, chat, data):
         """Запам'ятовує відкритий екран. Однаковий екран підряд не дублюється. Головне меню — корінь: історія починається з нього."""
+        if PAGING.get():
+            return  # ⬅️➡️ сторінка того самого списку — не новий крок історії
         if data == self.home_data:
             h = self._h(chat)
             h[0], h[1] = [data], 0

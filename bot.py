@@ -61,6 +61,7 @@ from services import NOT_SUPPORTED, SERVICES, ServiceError, Services
 from hubclient import hub, plan_state, plan_text, schedule_text
 from backups import CLOUDS, TARGET_TITLES, Backups, BackupError, human_size
 import backups as bkui
+import uilayout
 from uilayout import Layout, handle_editor, handle_editor_text
 from uilayout import SCOPE as L_SCOPE
 import help_texts as H
@@ -12849,10 +12850,19 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         await show(update, screen[0], screen[1], edit=edit, nav=True)
 
 
+PAGE_LABELS = {"⬅️", "➡️", "⬅", "➡", "◀", "▶", "⏪", "⏩", "←", "→"}
+
+
 async def on_menu_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update):
         return await update.callback_query.answer("Доступ закритий", show_alert=True)
     q = update.callback_query
+    try:  # ⬅️➡️ гортання сторінок одного списку — не нові екрани: «Назад» виходить зі списку, а сам список знову відкривається з першої сторінки
+        lbl = next((b.text for r in (q.message.reply_markup.inline_keyboard if q.message and q.message.reply_markup else []) for b in r
+                    if getattr(b, "callback_data", None) == q.data), "")
+        uilayout.PAGING.set(lbl.strip() in PAGE_LABELS)
+    except Exception:  # noqa: BLE001
+        pass
     answered = [False]
     orig = q.answer
 
