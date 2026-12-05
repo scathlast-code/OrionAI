@@ -442,3 +442,13 @@ def test_past_days_unmarked_empty_days_question(tmp_path):
     assert lab["20261213"].endswith("❓")  # нічого немає
     _toast, (t, _r) = asyncio.run(p.route(None, None, 1, ["obcp", "20261203"]))
     assert "Минула тема" in t  # а торкнулись — видно, що було
+
+
+def test_day_view_shows_found_topics_not_empty(tmp_path):
+    p, _sent = news(tmp_path)
+    p.today = lambda: dt.date(2026, 12, 2)
+    p.store.set("cplan_data", {})
+    p.obs_add("Міжнародний день чаю", "day", "12-15", "12-15", 1, "Вікіпедія", "https://uk.wikipedia.org/wiki/x")
+    t, _rows = p.cplan_screen(1, "20261215")
+    assert "порожньо" not in t and "Міжнародний день чаю" in t and "· 1</b>" in t, t
+    assert "знайшов бот 1" in t  # і в заголовку місяця
