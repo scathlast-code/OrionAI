@@ -9,19 +9,13 @@
 :root{--bg:var(--tg-theme-bg-color,#0f1720);--card:var(--tg-theme-secondary-bg-color,#17212b);--txt:var(--tg-theme-text-color,#eef3f7);
 --hint:var(--tg-theme-hint-color,#8b9aa8);--acc:var(--tg-theme-button-color,#5aa9ff);--acct:var(--tg-theme-button-text-color,#fff);
 --sep:color-mix(in srgb,var(--hint) 22%,transparent);--danger:#ff6b6b}
-/* 🌿 три фірмові кольори GreenPost: зелений #2d6c4f і темно-синій #122f41 (як на лого) та білий #ffffff.
-   --acc — заливка (кнопки, вибране), --acx — акцентний ТЕКСТ (посилання, вибрана вкладка): у темній темі зелений
-   на синьому погано читається, тому там він висвітлений білим — у межах тих самих трьох кольорів. */
-:root{--gp:#2d6c4f;--gpn:#122f41;--gpw:#ffffff;--acc:var(--gp);--acct:var(--gpw);--acx:var(--gp)}
-html.gp-light{--bg:#ffffff;--card:color-mix(in srgb,#122f41 5%,#ffffff);--txt:#122f41;--hint:color-mix(in srgb,#122f41 68%,#ffffff);
-  --acc:#2d6c4f;--acct:#ffffff;--acx:#2d6c4f}
-html.gp-dark{--bg:#122f41;--card:color-mix(in srgb,#ffffff 8%,#122f41);--txt:#ffffff;--hint:color-mix(in srgb,#ffffff 60%,#122f41);
-  --acc:#2d6c4f;--acct:#ffffff;--acx:color-mix(in srgb,#2d6c4f 50%,#ffffff)}
-@font-face{font-family:Lora;src:url(/app/font/Lora-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
-@font-face{font-family:Lora;src:url(/app/font/Lora-Bold.ttf) format("truetype");font-weight:600 800;font-display:swap}
-@font-face{font-family:Lora;src:url(/app/font/Lora-BoldItalic.ttf) format("truetype");font-weight:600 800;font-style:italic;font-display:swap}
-button,input,textarea,select{font-family:inherit}
-code,pre{font-family:ui-monospace,Menlo,monospace}
+/* 🌿 три фірмові кольори GreenPost: зелений #277055, білий #ffffff, світло-зелений #93D09B.
+   --acc — заливка (кнопки, вибране), --acct — текст на ній, --acx — акцентний текст (посилання, вибрана вкладка). */
+:root{--gp:#277055;--gpw:#ffffff;--gpl:#93D09B;--acc:var(--gp);--acct:var(--gpw);--acx:var(--gp)}
+html.gp-light{--bg:#ffffff;--card:color-mix(in srgb,#93D09B 16%,#ffffff);--txt:#277055;--hint:color-mix(in srgb,#277055 70%,#ffffff);
+  --acc:#277055;--acct:#ffffff;--acx:#277055}
+html.gp-dark{--bg:#277055;--card:color-mix(in srgb,#ffffff 10%,#277055);--txt:#ffffff;--hint:color-mix(in srgb,#93D09B 75%,#ffffff);
+  --acc:#93D09B;--acct:#277055;--acx:#93D09B}
 .top h1{font-weight:700;color:var(--txt)}
 .sec{color:var(--acx);font-weight:650}
 .card a,.bub a{color:var(--acx)}
@@ -642,7 +636,7 @@ async function bugSend(){const note=document.getElementById('bugtext').value.tri
 function gpTheme(){  // фірмові кольори в обох темах Telegram; шапку й тло застосунку теж фарбуємо
   const dark=TG?TG.colorScheme==='dark':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('gp-dark',dark);document.documentElement.classList.toggle('gp-light',!dark);
-  if(TG){try{const c=dark?'#122f41':'#ffffff';TG.setHeaderColor(c);TG.setBackgroundColor(c);TG.setBottomBarColor&&TG.setBottomBarColor(c)}catch(_){}}
+  if(TG){try{const c=dark?'#277055':'#ffffff';TG.setHeaderColor(c);TG.setBackgroundColor(c);TG.setBottomBarColor&&TG.setBottomBarColor(c)}catch(_){}}
 }
 gpTheme();if(TG){try{TG.onEvent('themeChanged',gpTheme)}catch(_){}}
 if(TG){TG.ready();TG.expand();try{TG.BackButton.onClick(back)}catch(_){}}
