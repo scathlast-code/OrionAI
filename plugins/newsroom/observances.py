@@ -1520,7 +1520,7 @@ class ObservancesUI:
                 x = pre + "<blockquote" + tag + ">" + "\n".join(ls[:2] + ([f"… ще {len(ls) - 2}"] if len(ls) > 2 else [])) + "</blockquote>" + post
             return x
 
-        steps = [[mini(f), sh, f] for f, sh, _p in full]  # кожен розділ росте: мінімум → коротко → повністю
+        steps = [[mini(sh), sh, f] for f, sh, _p in full]  # кожен розділ росте: мінімум → коротко → повністю
         lvl = [-1] * len(full)
         used, ue = vis(head) + vis(tail), ent(head) + ent(tail)
         for i in order:  # 1) кожен розділ — хоча б мінімально (раніше великий перший розділ «з'їдав» місце й решта зникала)
@@ -1572,8 +1572,11 @@ class ObservancesUI:
             link = self.jump_link(key, d)
             if key == "wx":  # посилання — всередині розгортного блоку погоди
                 w = lines[0]
+                w_short = re.sub(r"\n\n<!--wdet-->.*?(?=</blockquote>)", "", w, flags=re.S)  # тісно — погода без розписаних попереджень
+                w = w.replace("<!--wdet-->", "")
                 w = w.replace("</blockquote>", f"\n↗️ {link}</blockquote>", 1) if link and "</blockquote>" in w else w + (f"\n↗️ {link}" if link else "")
-                parts.append((w, w, 2))
+                ws_ = w_short.replace("</blockquote>", f"\n↗️ {link}</blockquote>", 1) if link and "</blockquote>" in w_short else w_short
+                parts.append((w, ws_, 1))  # погода — одразу після днів, завжди всі 3 дні
             else:
                 if link and not any("відкрити " in ln for ln in lines[-1:]):
                     lines = lines + [f"↗️ {link}"]
@@ -1701,7 +1704,7 @@ class ObservancesUI:
                                  for i in range(min(3, len(times))) if wx.day_summary(pts_, data, i)]
                         # ⚠️ коротко значками — у заголовку; де, коли і що — першим усередині розгортного прогнозу
                         return ("<b>🌤 Погода по Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n<blockquote expandable>"
-                                + (det_w + "\n\n" if det_w else "") + "\n\n".join(days_)
+                                + "\n\n".join(days_) + ("\n\n<!--wdet-->" + det_w if det_w else "")  # спершу сама погода, далі — де/коли/що
                                 + "</blockquote>" + (("\n" + extra) if extra else ""))
             except Exception:  # noqa: BLE001
                 log.info("obs digest: weather failed", exc_info=True)

@@ -111,7 +111,14 @@ def parse_meteoalarm(data: dict, now: float | None = None, hours: int = 24) -> l
         atype = typ_raw.split(";")[0].strip()
         out.append({"src": "УкрГМЦ", "level": min(3, lvl), "type": atype, "event": event, "areas": areas, "onset": onset,
                     "expires": expires, "desc": desc, "icons": icons_of(f"{event} {desc}", atype), "wind": wind_of(desc or event)})
-    out.sort(key=lambda w: (-w["level"], w["onset"]))
+    merged = {}  # те саме явище того самого рівня й часу для різних портів/областей — одним попередженням зі списком місць
+    for w in out:
+        k = (w["event"], w["level"], w["onset"], w["expires"])
+        if k in merged:
+            merged[k]["areas"] += [a for a in w["areas"] if a not in merged[k]["areas"]]
+        else:
+            merged[k] = w
+    out = sorted(merged.values(), key=lambda w: (-w["level"], w["onset"]))
     return out
 
 
