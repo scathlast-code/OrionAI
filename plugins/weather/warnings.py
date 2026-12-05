@@ -1,0 +1,270 @@
+"""⚠️ Попередження про небезпечні явища на найближчу ДОБУ (від цієї хвилини + 24 год), загальні й по областях.
+
+Джерела:
+- Укргідрометцентр — через MeteoAlarm (офіційна стрічка попереджень УкрГМЦ у форматі CAP: рівень, явище, області, час);
+- ДСНС — дописи каналу t.me/dsns_telegram про «рівень небезпечності» за останню добу (якщо MeteoAlarm недоступний
+  або щоб додати деталі);
+- якість повітря — прогноз Copernicus CAMS (через Open-Meteo) по обласних центрах, карта станцій — SaveEcoBot;
+- Держекоінспекція — новини dei.gov.ua за сьогодні й учора про забруднення, викиди, пожежі.
+Нічого не вигадуємо: немає попереджень — рядок не показується.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import html
+import logging
+import re
+import time
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+METEOALARM = "https://feeds.meteoalarm.org/api/v1/warnings/feeds-ukraine"
+DSNS_TG = "https://t.me/s/dsns_telegram"
+UGMC_WEB = "https://www.meteo.gov.ua/ua/Meteorolohichni-poperedzhennya"
+UA = "Mozilla/5.0 (OrionAI weather warnings)"
+
+LEVEL_ICON = {1: "⚠️", 2: "🔶", 3: "❗️"}  # І — жовтий, ІІ — помаранчевий, ІІІ — червоний
+LEVEL_NAME = {1: "І рівень, жовтий", 2: "ІІ рівень, помаранчевий", 3: "ІІІ рівень, червоний"}
+
+# явище → значок (спершу точніші слова з опису, потім — тип попередження MeteoAlarm)
+WORD_ICONS = [
+    (r"град", "🌨️"), (r"зсув|сел[ьі]|селев", "🫯"), (r"паводок|повін|підтоплен|розлив", "🌊"), (r"відлиг", "💦"),
+    (r"вихор|смерч|торнадо", "🌪️"), (r"пожеж", "🔥"), (r"якість повітря|забрудн|запилен|пилов", "💨"),
+    (r"ожелед|крижан|обледен|ожеледиц", "🧊"), (r"хуртовин|завірюх|хурделиц|сніговий шторм|сильний сніг|налипанн|сніг", "❄️"),
+    (r"гроз|шквал", "⛈️"), (r"вітер|вітр", "🌬️"), (r"спек|висок\w* температур", "☀️"), (r"різк\w* потеплін|потеплінн", "🌡️"),
+    (r"замороз|зниження температур|сильн\w* мороз|низьк\w* температур", "🥶"), (r"злив|дощ", "☔️"), (r"туман", "🌫️"),
+    (r"лавин", "🏔️"), (r"хвил", "🌊"),
+]
+TYPE_ICON = {"1": "🌬️", "2": "🧊", "3": "⛈️", "4": "🌫️", "5": "☀️", "6": "🥶", "7": "🌊", "8": "🔥", "9": "🏔️",
+             "10": "☔️", "12": "🌊", "13": "🌊"}
+
+_CACHE: dict = {}
+
+
+def icons_of(text: str, atype: str = "") -> list[str]:
+    low = (text or "").lower()
+    out = [ic for rx, ic in WORD_ICONS if re.search(rx, low)]
+    if not out and TYPE_ICON.get(atype):
+        out = [TYPE_ICON[atype]]
+    return list(dict.fromkeys(out))
+
+
+def wind_of(text: str) -> str:
+    m = re.search(r"(\d{1,2}\s*[-–]\s*\d{1,2}|\d{1,2})\s*м/с", text or "")
+    return re.sub(r"\s*[-–]\s*", "–", m.group(1)) + " м/с" if m else ""
+
+
+def _ts(s):
+    try:
+        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _param(info, name):
+    for p in info.get("parameter") or []:
+        if p.get("valueName") == name:
+            return str(p.get("value") or "")
+    return ""
+
+
+def parse_meteoalarm(data: dict, now: float | None = None, hours: int = 24) -> list[dict]:
+    """CAP JSON MeteoAlarm → попередження, що діють у вікні [зараз; зараз + hours]. Українською (uk-UA), без скасованих і замінених."""
+    now = now or time.time()
+    end = now + hours * 3600
+    alerts = [w.get("alert") or {} for w in (data or {}).get("warnings") or []]
+    replaced = set()
+    for a in alerts:
+        for ref in str(a.get("references") or "").split():
+            parts = ref.split(",")
+            if len(parts) >= 2:
+                replaced.add(parts[1])
+    out, seen = [], set()
+    for a in alerts:
+        if a.get("msgType") == "Cancel" or a.get("identifier") in replaced:
+            continue
+        infos = a.get("info") or []
+        info = next((i for i in infos if str(i.get("language", "")).lower().startswith("uk")), infos[0] if infos else None)
+        if not info:
+            continue
+        lvl_raw = _param(info, "awareness_level") or next((_param(i, "awareness_level") for i in infos if _param(i, "awareness_level")), "")
+        typ_raw = _param(info, "awareness_type") or next((_param(i, "awareness_type") for i in infos if _param(i, "awareness_type")), "")
+        try:
+            lvl = int(lvl_raw.split(";")[0]) - 1  # MeteoAlarm: 2 — жовтий, 3 — помаранчевий, 4 — червоний
+        except ValueError:
+            lvl = 0
+        if lvl < 1:
+            continue
+        onset = _ts(info.get("onset") or info.get("effective"))
+        expires = _ts(info.get("expires"))
+        if expires and expires < now or onset and onset > end:
+            continue
+        areas = [str(x.get("areaDesc") or "").strip() for x in info.get("area") or [] if x.get("areaDesc")]
+        event = str(info.get("event") or "").strip()
+        desc = re.sub(r"\s+", " ", html.unescape(str(info.get("description") or ""))).strip()
+        key = (event, tuple(areas), onset)
+        if key in seen:
+            continue
+        seen.add(key)
+        atype = typ_raw.split(";")[0].strip()
+        out.append({"src": "УкрГМЦ", "level": min(3, lvl), "type": atype, "event": event, "areas": areas, "onset": onset,
+                    "expires": expires, "desc": desc, "icons": icons_of(f"{event} {desc}", atype), "wind": wind_of(desc or event)})
+    out.sort(key=lambda w: (-w["level"], w["onset"]))
+    return out
+
+
+LEVEL_RE = [(r"ІІІ\s*рів|III\s*рів|червон", 3), (r"ІІ\s*рів|II\s*рів|помаранч", 2), (r"І\s*рів|I\s*рів|жовт", 1)]
+
+
+def parse_dsns(posts: list[dict], now: float | None = None, hours: int = 24) -> list[dict]:
+    """Дописи ДСНС за останню добу з «рівнем небезпечності» → попередження."""
+    now = now or time.time()
+    out = []
+    for p in posts:
+        txt = p.get("text") or ""
+        if "небезпечн" not in txt.lower() or "рів" not in txt.lower():
+            continue
+        at = _ts(p.get("date"))
+        if at and now - at > hours * 3600:
+            continue
+        lvl = next((n for rx, n in LEVEL_RE if re.search(rx, txt)), 1)
+        first = txt.split("\n")[0][:160]
+        out.append({"src": "ДСНС", "level": lvl, "type": "", "event": first, "areas": [], "onset": at, "expires": 0, "desc": txt[:600],
+                    "icons": icons_of(txt), "wind": wind_of(txt), "url": f"https://t.me/dsns_telegram/{p.get('id')}"})
+    return out
+
+
+DEI_NEWS = "https://www.dei.gov.ua/post?post_type_id=1&category_id=10"
+DEI_RX = r"забрудн|повітр|викид|перевищ|загорян|пожеж|сміттєзвал|розлив|нафтопрод|аміак|хлор|отруєн"
+
+
+def parse_dei(page: str, now: float | None = None) -> list[dict]:
+    """Новини Держекоінспекції за сьогодні й учора, що стосуються забруднення повітря, води, пожеж → попередження."""
+    now = now or time.time()
+    today = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=2))).date()
+    out, seen = [], set()
+    for m in re.finditer(r'<a[^>]+href="((?:https://www\.dei\.gov\.ua)?/post/(\d+))"[^>]*>(.*?)</a>', page or "", re.S):
+        pid = m.group(2)
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m.group(3)))).strip()
+        if pid in seen or len(title) < 20:
+            continue
+        around = page[max(0, m.start() - 600): m.end() + 600]
+        dm = re.search(r"(\d{2})\.(\d{2})\.(\d{4})", around)
+        if not dm:
+            continue
+        try:
+            d = dt.date(int(dm.group(3)), int(dm.group(2)), int(dm.group(1)))
+        except ValueError:
+            continue
+        if (today - d).days > 1 or not re.search(DEI_RX, title.lower()):
+            continue
+        seen.add(pid)
+        ics = icons_of(title) or ["💨"]
+        out.append({"src": "ДЕІ", "level": 1, "type": "eco", "event": title[:200], "areas": [], "onset": 0, "expires": 0, "desc": "",
+                    "icons": ics, "wind": "", "url": f"https://www.dei.gov.ua/post/{pid}"})
+    return out
+
+
+AQ_API = "https://air-quality-api.open-meteo.com/v1/air-quality"
+
+
+def parse_air(data, names, now=None):
+    """Якість повітря на добу (Copernicus CAMS через Open-Meteo, індекс EAQI): ≥60 — погана, ≥80 — дуже погана."""
+    rows = data if isinstance(data, list) else [data]
+    bad = []
+    for name, r in zip(names, rows):
+        vals = [v for v in ((r or {}).get("hourly") or {}).get("european_aqi") or [] if isinstance(v, (int, float))][:24]
+        if vals and max(vals) >= 60:
+            bad.append((name, int(max(vals))))
+    if not bad:
+        return []
+    worst = max(v for _n, v in bad)
+    return [{"src": "CAMS", "level": 2 if worst >= 100 else 1, "type": "air", "event": f"Погана якість повітря (індекс EAQI до {worst})",
+             "areas": [f"{n} ({v})" for n, v in sorted(bad, key=lambda x: -x[1])], "onset": 0, "expires": 0,
+             "desc": "60–80 — погана, 80–100 — дуже погана, понад 100 — надзвичайно погана.",
+             "icons": ["💨"], "wind": "", "url": "https://www.saveecobot.com/ua/maps"}]
+
+
+async def fetch_air(c, points):
+    try:
+        r = await c.get(AQ_API, params={"latitude": ",".join(str(p[1]) for p in points), "longitude": ",".join(str(p[2]) for p in points),
+                                        "hourly": "european_aqi", "forecast_hours": 24, "timezone": "Europe/Kyiv"})
+        if r.status_code == 200:
+            return parse_air(r.json(), [p[0] for p in points])
+    except Exception as exc:  # noqa: BLE001
+        log.info("якість повітря: %s", exc)
+    return []
+
+
+async def fetch(now: float | None = None, points=None) -> list[dict]:
+    """Попередження на добу: УкрГМЦ (MeteoAlarm) + ДСНС + якість повітря. Кеш — 20 хв."""
+    if _CACHE.get("t", 0) > time.time() - 1200 and "w" in _CACHE:
+        return _CACHE["w"]
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("WX_WARN_NET"):  # у тестах — без мережі
+        return []
+    ugmc, dsns = [], []
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8), headers={"User-Agent": UA}, follow_redirects=True, trust_env=False) as c:
+        try:
+            r = await c.get(METEOALARM)
+            if r.status_code == 200:
+                ugmc = parse_meteoalarm(r.json(), now)
+        except Exception as exc:  # noqa: BLE001
+            log.info("MeteoAlarm: %s", exc)
+        try:
+            r = await c.get(DSNS_TG)
+            if r.status_code == 200:
+                from plugins.newsroom.collectors import parse_preview
+                dsns = parse_dsns(parse_preview(r.text)[1], now)
+        except Exception as exc:  # noqa: BLE001
+            log.info("ДСНС: %s", exc)
+        air = await fetch_air(c, points) if points else []
+        dei = []
+        try:
+            r = await c.get(DEI_NEWS)
+            if r.status_code == 200:
+                dei = parse_dei(r.text, now)
+        except Exception as exc:  # noqa: BLE001
+            log.info("Держекоінспекція: %s", exc)
+    res = ugmc + dsns + air + dei
+    _CACHE.update(t=time.time(), w=res)
+    return res
+
+
+def short_line(ws: list[dict]) -> str:
+    """Коротко, значками: «2 ⚠️ 🌬️ 15–20 м/с 🧊 · 1 🔶 ❄️». Основне — з УкрГМЦ; ДСНС — лише якщо від УкрГМЦ нічого."""
+    main = ([w for w in ws if w["src"] == "УкрГМЦ"] or [w for w in ws if w["src"] == "ДСНС"]) + [w for w in ws if w["src"] in ("CAMS", "ДЕІ")]
+    parts = []
+    for lvl in (3, 2, 1):
+        group = [w for w in main if w["level"] == lvl]
+        if not group:
+            continue
+        ics = list(dict.fromkeys(ic for w in group for ic in w["icons"]))
+        winds = [w["wind"] for w in group if w["wind"] and "🌬️" in w["icons"] or w["wind"] and "⛈️" in w["icons"]]
+        txt = []
+        for ic in ics:
+            txt.append(ic + (f" {winds[0]}" if ic in ("🌬️", "⛈️") and winds and not any(winds[0] in t for t in txt) else ""))
+        parts.append(f"{len(group)} {LEVEL_ICON[lvl]} " + " ".join(txt))
+    return " · ".join(parts)
+
+
+def _hm(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone(dt.timedelta(hours=2))).strftime("%d.%m %H:%M") if ts else ""
+
+
+def detail_lines(ws: list[dict], esc=html.escape) -> list[str]:
+    """Розписано: де, коли і що — для повного прогнозу й «Погоди детально»."""
+    out = []
+    for w in ws:
+        when = ""
+        if w["onset"] or w["expires"]:
+            when = f"{_hm(w['onset'])}–{_hm(w['expires'])}" if w["expires"] else f"з {_hm(w['onset'])}"
+        areas = ", ".join(w["areas"][:12]) + (f" і ще {len(w['areas']) - 12}" if len(w["areas"]) > 12 else "")
+        label = {"ДСНС": "ДСНС", "CAMS": "Copernicus · SaveEcoBot", "ДЕІ": "Держекоінспекція"}.get(w["src"], "УкрГМЦ")
+        src = f'<a href="{esc(w.get("url") or UGMC_WEB)}">{label}</a>'
+        out.append(f"{LEVEL_ICON[w['level']]} {' '.join(w['icons'])} <b>{esc(w['event'] or 'Попередження')}</b>"
+                   + (f" · {esc(when)}" if when else "") + (f"\n   📍 {esc(areas)}" if areas else "")
+                   + (f"\n   {esc(w['desc'][:300])}" if w["desc"] and w["desc"] != w["event"] else "") + f" · {src}")
+    return out

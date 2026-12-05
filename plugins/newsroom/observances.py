@@ -1286,6 +1286,7 @@ class ObservancesUI:
             when_ = f"{WD[d.weekday()]} {d.day} {MONTHS_GEN[d.month - 1]}"
             out.append(("days", (f"📌 Сьогодні, {when_}, відзначається · {len(days)}" if d == self.today() else f"📌 {when_.capitalize()} відзначається · {len(days)}")
                         if days else f"⏳ Триває · {len(ongoing)}", lines))
+        cnt = {}  # скільки елементів зібрано в кожному розділі — «Прикмети • 14»
         for cat in DB.LIST_CATS:
             items = self.db_items(md, cat, chat)
             if items:
@@ -1301,6 +1302,7 @@ class ObservancesUI:
                 if len(items) > cap:
                     body.append(self.more_line(cat, len(items) - cap, d))
                 out.append((cat, DB.CATS[cat][0], [x for x in body if x]))
+                cnt[cat] = len(items)
         x = dict(self.store.get(f"dayx:{d.isoformat()}") or {})
         for k_ in ("astro", "astrol", "astrol_fc"):  # склеєні пункти, старі роки й повтори — прибираємо до показу
             if x.get(k_):
@@ -1327,6 +1329,7 @@ class ObservancesUI:
             head_ = DB.CATS["trad"][0] + ("" if same else f" · на {tday.day} {MONTHS_GEN[tday.month - 1]} (не на сьогодні)")
             if not any(k == "trad" for k, _t, _l in out):
                 out.insert(1 if out and out[0][0] == "days" else 0, ("trad", head_, body))
+                cnt["trad"] = len(x["trad"])
         elif notes is not None and not x.get("done") and not any(k == "trad" for k, _t, _l in out):
             self.extras_bg(d)
         astro = [] if compact else DB.astro_lines(d, self.host.tz)
@@ -1344,6 +1347,7 @@ class ObservancesUI:
                     for it in self._ahead(x["astro"], d)[:10]]
         if astro:
             out.append(("astro", DB.CATS["astro"][0], astro))
+            cnt["astro"] = len(self._ahead(x.get("astro"), d)) or sum(1 for ln in astro if ln and not ln.startswith("<b>"))
         astrol = [] if compact else DB.astrol_lines(d)
         if compact:
             if notes is not None:
@@ -1364,6 +1368,7 @@ class ObservancesUI:
                                                              for it in self._ahead(x["astrol"], d)[:8]]
         if astrol:
             out.append(("astrol", DB.CATS["astrol"][0], astrol))
+            cnt["astrol"] = (len(self._ahead(x.get("astrol"), d)) + len(x.get("astrol_fc") or [])) or sum(1 for ln in astrol if ln and not ln.startswith("<b>"))
         g = (self.store.get("garden_cache3") or {}).get(self.garden_key(d))
         if g:
             body = []
@@ -1372,7 +1377,8 @@ class ObservancesUI:
                             + (notes.mark(it["url"], it["url"].split("/")[2].removeprefix("www.")) if notes is not None else ""))
             if body:
                 out.append(("garden", DB.CATS["garden"][0], body))
-        return out
+                cnt["garden"] = len(g) if isinstance(g, list) else len(body)
+        return [(k, t + (f" • {cnt[k]}" if cnt.get(k) else ""), ls) for k, t, ls in out]
 
     NOUNS = {"lore": ("прикмета", "прикмети", "прикмет"), "trad": ("традиція", "традиції", "традицій"),
              "names": ("ім'я", "імені", "імен"), "born": ("людина", "людини", "людей"), "died": ("людина", "людини", "людей"),
@@ -1687,12 +1693,15 @@ class ObservancesUI:
                     times = (data[0].get("daily") or {}).get("time") or []
 
                     pts_ = [(n_, la_, lo_) for n_, la_, lo_, _r in __import__("plugins.weather", fromlist=["UA_POINTS"]).UA_POINTS]
+                    short_w, det_w = await wx.warn_block() if hasattr(wx, "warn_block") else ("", "")
 
-                    def wx_text(notes, data=data, extra=extra, times=times, pts_=pts_):  # 3 дні: сьогодні, завтра, післязавтра — стисло,
+                    def wx_text(notes, data=data, extra=extra, times=times, pts_=pts_, short_w=short_w, det_w=det_w):  # 3 дні: сьогодні, завтра, післязавтра — стисло,
                         # щоб усі три вмістились (детально — «🌤 Погода детально»)
                         days_ = [f"<b>{wx.day_title(times[i], i)}</b>\n" + wx.day_summary(pts_, data, i)
                                  for i in range(min(3, len(times))) if wx.day_summary(pts_, data, i)]
-                        return ("<b>🌤 Погода по Україні · 3 дні</b>\n<blockquote expandable>" + "\n\n".join(days_)
+                        # ⚠️ коротко значками — у заголовку; де, коли і що — першим усередині розгортного прогнозу
+                        return ("<b>🌤 Погода по Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n<blockquote expandable>"
+                                + (det_w + "\n\n" if det_w else "") + "\n\n".join(days_)
                                 + "</blockquote>" + (("\n" + extra) if extra else ""))
             except Exception:  # noqa: BLE001
                 log.info("obs digest: weather failed", exc_info=True)
