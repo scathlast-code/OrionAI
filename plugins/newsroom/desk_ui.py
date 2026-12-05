@@ -12,6 +12,7 @@ from plugins import esc
 from .desk import (BLOCK_KINDS, FOLDERS, MODES, REL, SIZES, TEMPLATES, angles_prompt, article_blocks, compose_prompt, docx_bytes,
                    domain, google_news_url, parse_google_news, parse_websearch, priority, relation_prompt, score_prompt, source_search_queries)
 from .engine import clean, system_prompt
+from .store import normalize
 
 
 class Progress:
@@ -369,6 +370,34 @@ class DeskUI:
                 await self.host.notify_admins(text, rows)
         return len(ids)
 
+    async def run_topic_watch(self, key, cfg):
+        """🔔 Автоперевірка теми пульта: пошук за її ключовими словами, лише НОВЕ (чого ще не знаходили) — сповіщення."""
+        t = self.desk.topic(key)
+        if not t:
+            return 0
+        queries, _h = self.mode_queries(key)
+        hours = max(2, int(cfg.get("iv", 3600) // 3600) + 2) if cfg.get("last") else 24
+        cands = await self.web_candidates(queries, hours)
+        new = []
+        for c in cands:
+            k = "f:" + (c.get("url") or normalize(c["title"])[:200])
+            if self.desk.q("SELECT 1 FROM finds WHERE key=?", (k,)):
+                continue  # уже бачили — не повторюємо в сповіщенні
+            fid = self.desk.add_find("topic", key, c)
+            if fid and self.desk.matches_topic(t, c.get("title", "") + " " + c.get("snippet", "")):
+                new.append(fid)
+        w = self.topic_watch()
+        if key in w:
+            w[key]["last"] = time.time()
+            self.store.set("topic_watch", w)
+        if new:
+            text, rows = self.finds_screen("topic", key, "prio", 0, only_ids=new, title=f"🔔 {t['title']} · нового {len(new)}")
+            if cfg.get("chat"):
+                await self.host.notify(int(cfg["chat"]), text, rows)
+            else:
+                await self.host.notify_admins(text, rows)
+        return len(new)
+
     async def _tags_loop(self):
         __import__("notify").KIND.set("news")  # 🔔 тип сповіщень для режимів людини
         await asyncio.sleep(90)
@@ -378,6 +407,10 @@ class DeskUI:
                     for t in self.desk.tags():
                         if t["enabled"] and time.time() - t["last_run"] >= t["interval"]:
                             await self.run_tag(t)
+                            await asyncio.sleep(3)
+                    for key, cfg in self.topic_watch().items():  # 🔔 теми пульта з автоперевіркою
+                        if cfg.get("iv") and time.time() - (cfg.get("last") or 0) >= cfg["iv"]:
+                            await self.run_topic_watch(key, cfg)
                             await asyncio.sleep(3)
             except asyncio.CancelledError:
                 raise
@@ -552,12 +585,24 @@ class DeskUI:
         return (f"🏷 <b>{esc(t['query'])}</b>\nЗапит підтримує OR, лапки для точної фрази й мінус-слова (-реклама).\n"
                 f"Знайдено всього: {t['found']} · сортування дайджесту: {dict(SORTS)[t['sort']]}"), rows
 
+    WATCH_IVS = [0, 3600, 3 * 3600, 6 * 3600, 86400]  # 🔔 як часто стежити за темою: вимк., 1 год, 3 год, 6 год, доба
+
+    @staticmethod
+    def watch_label(iv):
+        return "🔕" if not iv else "🔔 " + ({3600: "1 год", 10800: "3 год", 21600: "6 год", 86400: "доба"}.get(iv) or f"{iv // 3600} год")
+
+    def topic_watch(self):
+        return dict(self.store.get("topic_watch") or {})
+
     def topics_screen(self):
-        lines = ["🗂 <b>Теми кнопок пульта</b>", "", "Кожна тема — кнопка швидкого пошуку й написання. Ключові слова — через кому."]
+        lines = ["🗂 <b>Теми кнопок пульта</b>", "", "Кожна тема — кнопка швидкого пошуку й написання. Ключові слова — через кому.",
+                 "🔔 — бот сам перевіряє тему з цією частотою й надсилає нове (за ключовими словами теми). Окремі слова й фрази — у «🏷 Тегах»."]
         rows = []
+        w = self.topic_watch()
         for t in self.desk.topics():
-            lines.append(f"\n{esc(t['title'])}: {esc(short(t['keywords'], 160))}")
-            rows.append([(f"✏️ {t['title']}", self.cb("Tpe", t["id"])), ("🗑", self.cb("Tpdel", t["id"]))])
+            iv = (w.get(t["key"]) or {}).get("iv", 0)
+            lines.append(f"\n{esc(t['title'])}" + (f" · {self.watch_label(iv)}" if iv else "") + f": {esc(short(t['keywords'], 160))}")
+            rows.append([(f"✏️ {t['title']}", self.cb("Tpe", t["id"])), (self.watch_label(iv), self.cb("Tpw", t["id"])), ("🗑", self.cb("Tpdel", t["id"]))])
         rows.append([("➕ Нова тема", self.cb("Tpadd")), ("« Як писати", self.cb("H3"))])
         return "\n".join(lines)[:4000], rows
 
@@ -809,6 +854,19 @@ class DeskUI:
         if a == "Tpe":
             self.ask(chat, "Tpe", int(x))
             return None, ("✏️ Нові ключові слова для теми (через кому). Можна також «Назва | слова».", cancel)
+        if a == "Tpw":  # 🔔 автоперевірка теми: вимк. → 1 год → 3 год → 6 год → доба → вимк.
+            r = D.q("SELECT key, title FROM topics WHERE id=?", (int(x),))
+            if not r:
+                return "Теми немає", self.topics_screen()
+            w = self.topic_watch()
+            cur = (w.get(r[0]["key"]) or {}).get("iv", 0)
+            nxt = self.WATCH_IVS[(self.WATCH_IVS.index(cur) + 1) % len(self.WATCH_IVS)] if cur in self.WATCH_IVS else 0
+            if nxt:
+                w[r[0]["key"]] = {"iv": nxt, "last": (w.get(r[0]["key"]) or {}).get("last", 0), "chat": chat}
+            else:
+                w.pop(r[0]["key"], None)
+            self.store.set("topic_watch", w)
+            return (f"{self.watch_label(nxt)} — {r[0]['title']}" if nxt else f"🔕 Не стежу: {r[0]['title']}"), self.topics_screen()
         if a == "Tpdel":
             r = D.q("SELECT key FROM topics WHERE id=?", (int(x),))
             if r:
