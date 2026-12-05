@@ -3685,7 +3685,7 @@ async def show(update: Update, text, rows, edit=True, nav=True):
     rows = compact_nav(rows)
     markup = kb(rows) if rows else None
     from footnotes import html_cut
-    text = re.sub(r"&amp;(?:nbsp|#160|#xa0);", " ", text or "")  # 🧹 видимі «&nbsp;» з чужих текстів — у пробіл
+    text = clean_entities(text)  # 🧹 видимі «&nbsp;», «&mdash;» з чужих текстів — у звичайні знаки
     text = html_cut(text, 4096)  # довгий екран — обрізаємо, не розриваючи HTML-теги
     q = update.callback_query
     SHOW_SEQ[chat] = SHOW_SEQ.get(chat, 0) + 1
@@ -5774,6 +5774,25 @@ def compact_nav(rows):
         return rows
     icons = dict(NAV_ICONS, **{NAV_BACK_LABEL: "◀️"})
     return [list(r) for r in rows[:-1]] + [[(icons.get(t, t), d) for t, d in last]]
+
+
+_ENT_RE = re.compile(r"&amp;(#\d{1,6}|#x[0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});")
+
+
+def clean_entities(text):
+    """«&amp;nbsp;» (сутність, екранована двічі) → пробіл, «&amp;mdash;» → «—»: користувач не бачить технічних позначок."""
+    import html as _h
+
+    def one(m):
+        ch = _h.unescape("&" + m.group(1) + ";")
+        if ch == "&" + m.group(1) + ";":  # невідома сутність — лишаємо як є
+            return m.group(0)
+        ch = ch.replace("\xa0", " ")
+        return _h.escape(ch, quote=False)
+    t = text or ""
+    for _ in range(2):  # буває й потрійне екранування
+        t = _ENT_RE.sub(one, t)
+    return re.sub(r"&(?:nbsp|#160|#xa0);", " ", t)
 
 
 def pack_rows(rows):
