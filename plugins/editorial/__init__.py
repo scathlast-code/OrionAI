@@ -721,7 +721,7 @@ class Plugin(GreetUI, Base):
             rows.append([(("✅ " if r["on_"] else "▫️ ") + (r["title"] or str(r["id"]))[:26] + " ›", self.cb("chc", r["id"]))])
         if not rs:
             lines.append("Поки жодного: додайте бота в редакційний чат — він з'явиться тут, а вам прийде питання в особисті.")
-        rows.append([("➕ Із чатів, де є бот", self.cb("chadd")), ("👁 Де бот бере участь", "m:cm:wh")])
+        rows.append([("➕ Із чатів, де є бот", self.cb("chadd")), ("👁 Де бот", "m:cm:tb")])
         if rs:
             rows.append([("🗑 Видалити групу", self.cb("chdel"))])
         rows.append([("« Редакція", self.cb())])
