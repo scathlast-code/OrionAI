@@ -101,3 +101,96 @@ def test_official_line_format():
 def test_count_lines():
     from plugins.newsroom.observances import ObservancesUI as O
     assert O._count_lines(["<b>Прогноз</b>", "📅 10.12 · раз", "📅 11.12 · два", "… ще 1 · відкрити Астрологію"]) == 3
+
+
+def test_parse_web_formats():
+    from plugins.weather import official as OF
+    import datetime as dt
+    now = dt.datetime(2026, 12, 5, 17, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    page = ('<a href="/news/ukrayina-ne-zalishilasya-107657">Україна не залишилася наодинці з російським злом – Президент</a>'
+            '<p>5 грудня 2026 року - 15:48</p>'
+            '<a href="/news/news_kom/277259.html">Комітет з питань енергетики підтримав законопроєкт про ринок газу</a><p>05 грудня 2026, 09:33</p>'
+            '<a href="/news/news_kom/277252.html">Комітет з питань фінансів підтримав зміни до Митного кодексу</a><p>05 грудня 2026, 13:17</p>')
+    got = OF.parse_web(page, "https://www.president.gov.ua/news", now)
+    assert len(got) == 3
+    kom = OF.parse_web(page, "https://www.rada.gov.ua/news/news_kom", now, OF.WEB[-1 - 3][3] if False else dict((k, r) for k, _n, _u, r in OF.WEB)["rada_kom"])
+    assert [k["text"][:30] for k in kom] == ["Комітет з питань енергетики пі"]
+    assert OF._kmu_date("04/12/2026 : 9:00", now)
+
+
+def test_youtube_atom():
+    from plugins.weather import official as OF
+    now = time.time()
+    iso = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 900))
+    atom = (f'<feed><entry><title>Брифінг міністра</title><link rel="alternate" href="https://www.youtube.com/watch?v=x"/>'
+            f"<published>{iso}</published></entry></feed>")
+    got = OF.parse_rss(atom, now)
+    assert got and got[0]["url"].endswith("v=x")
+    assert "▶️" in OF.source_link({"src": "МОЗ", "url": got[0]["url"]})
+
+
+def test_apify_and_committee_dates():
+    from plugins.weather import official as OF
+    now = time.time()
+    items = [{"text": "Засідання комітету щодо ринку газу", "url": "https://www.facebook.com/EnergyCommitteeUA/posts/1",
+              "time": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 600))},
+             {"fullText": "Air pollution alert in Europe", "twitterUrl": "https://x.com/WMO/status/5", "createdAt": time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(now - 300)),
+              "author": {"userName": "WMO"}}]
+    got = OF.parse_apify(items[:1], "fb", {"EnergyCommitteeUA": "Комітет з енергетики"}, now)
+    assert got and got[0]["src"] == "Комітет з енергетики"
+    got = OF.parse_apify(items[1:], "x", {"WMO": "ВМО"}, now)
+    assert got and got[0]["src"] == "ВМО" and "𝕏" in OF.source_link(got[0])
+    import datetime as dt
+    n2 = dt.datetime(2026, 12, 2, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    assert OF._kmu_date("02 грудня,16:46", n2) == dt.datetime(2026, 12, 2, 16, 46, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+
+
+def test_enrich_links():
+    import asyncio
+    from plugins.weather import official as OF
+    now = time.time()
+    posts = [{"src": "МАГАТЕ", "key": "iaea", "text": "Update 378 – IAEA statement on situation in Ukraine", "at": now, "url": "https://iaea.org/1"},
+             {"src": "Міненерго", "key": "minenergo", "text": "ЗАЕС: ситуація під контролем", "at": now, "url": "https://t.me/x/1"},
+             {"src": "МОЗ", "key": "moz", "text": "Польща посилює контроль за грипом", "at": now, "url": "https://t.me/x/2"}]
+
+    async def ask(prompt, label=""):
+        return "W1 | Оновлення 378: заява МАГАТЕ щодо ситуації в Україні | UA | 1\nU2 | Польща | -", None
+    asyncio.run(OF.enrich(ask, posts))
+    warn, off, world = OF.split(posts, with_world=True)
+    wl = OF.lines(world)[0]
+    assert "Оновлення 378" in wl and "🇺🇦" in wl and "🔗 Міненерго" in wl
+    ol = "\n".join(OF.lines(off + warn))
+    assert "🔗 МАГАТЕ" in ol and "🌍 Польща" in ol
+
+
+def test_nature_and_science_groups():
+    from plugins.weather import official as OF
+    now = time.time()
+    p = {"src": "Нацпарки", "key": "nat_npp", "text": "У НПП «Синевир» відновили екостежку - Суспільне", "at": now, "url": "https://news.google.com/x"}
+    OF.nature_label(p)
+    assert p["src"] == "Синевир · Суспільне" and not p["text"].endswith("Суспільне")
+    g = OF.split([p, {"src": "Nature", "key": "nature", "text": "New climate model", "at": now, "url": "n"},
+                  {"src": "Куншт", "key": "kunsht", "text": "Українські фізики відкрили", "at": now, "url": "k"}], with_world="all")
+    assert [len(g[k]) for k in ("nature", "sci_world", "sci_ua")] == [1, 1, 1]
+
+
+def test_search_fallback_url():
+    from plugins.weather import official as OF
+    u = OF.gnews_site("nszu.gov.ua")
+    assert "site%3Anszu.gov.ua" in u and "hl=uk" in u
+    import re
+    page = '<a href="https://web.archive.org/web/20261205000000/https://nszu.gov.ua/news/x">t</a>'
+    assert "https://nszu.gov.ua/news/x" in re.sub(r"(?:https?://web\.archive\.org)?/web/\d+(?:[a-z_]+)?/", "", page)
+
+
+def test_usgs_swpc():
+    from plugins.weather import official as OF
+    now = time.time()
+    q = {"features": [{"properties": {"mag": 3.1, "time": (now - 600) * 1000, "place": "Vrancea, Romania", "url": "u"}, "geometry": {"coordinates": [26.6, 45.7]}},
+                      {"properties": {"mag": 4.0, "time": (now - 600) * 1000, "place": "Chile", "url": "c"}, "geometry": {"coordinates": [-70, -30]}}]}
+    got = OF.parse_quakes(q, now)
+    assert [g["key"] for g in got] == ["usgs_ua"]
+    sw = OF.parse_swpc([{"message": "WARNING: Geomagnetic K-index of 5 expected", "issue_datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - 60))}], now)
+    assert sw and "K5" in sw[0]["uk"]
+    warn, _o = OF.split(got + sw)
+    assert len(warn) == 2

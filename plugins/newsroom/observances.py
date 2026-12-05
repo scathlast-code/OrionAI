@@ -1575,7 +1575,7 @@ class ObservancesUI:
                 if x[0] in ("days", "lore", "garden", "astro", "astrol", "trad")]  # іменини, народились, історія, відкриття… — лише в «📝 Списки дня»
         if callable(weather):  # погода сама додає свою зноску (Open-Meteo) у спільний список
             weather = weather(notes)
-        order = ["days", "wx", "alerts", "official", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → попередження → …
+        order = ["days", "wx", "alerts", "official", "world", "sci_ua", "sci_world", "nature", "space_ua", "space_world", "media", "lore", "garden", "astro", "astrol", "trad", "cplan"]  # дні → погода → попередження → …
         secs = sorted(secs + ([("wx", "", [weather])] if weather else []) + list(extra or []),
                       key=lambda s_: order.index(s_[0]) if s_[0] in order else len(order))
         if only:  # коротке зведення (напр. для /start): лише дні й погода
@@ -1737,10 +1737,15 @@ class ObservancesUI:
         extra = []
         try:  # ⚠️ попередження й 🏛 офіційне за добу: міністерства, служби, ОП, Рада, GreenPost (оновлюється у фоні)
             from plugins.weather import official as OF
-            OF.refresh_bg()
+            OF.refresh_bg(getattr(self.host, "ask_ai", None))
             self.official_to_newsroom(OF)
-            warn, off = OF.split(OF.cached())
-            for key, title, items in (("alerts", "⚠️ Попередження", warn), ("official", "🏛 Офіційно", off)):
+            g_ = OF.split(OF.cached(), with_world="all")
+            # 🇺🇦 українське й 🌍 міжнародне — окремими розділами поруч; 🔗 — та сама тема в іншому розділі
+            for key, title, items in (("alerts", "⚠️ Попередження", g_["alerts"]), ("official", "🇺🇦 Офіційно", g_["official"]),
+                                      ("world", "🌍 Світ", g_["world"]), ("sci_ua", "🔬 Наука · Україна", g_["sci_ua"]),
+                                      ("sci_world", "🔬 Наука · світ", g_["sci_world"]), ("nature", "🌲 Заповідники й нацпарки", g_["nature"]),
+                                      ("space_ua", "🚀 Космос · Україна", g_["space_ua"]), ("space_world", "🚀 Космос · світ", g_["space_world"]),
+                                      ("media", "📰 Світові медіа", g_["media"])):
                 if items:
                     ls = OF.lines(items, esc, cap=12)
                     if len(items) > 12:
