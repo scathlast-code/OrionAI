@@ -69,7 +69,8 @@ class Roles:
 
     def staff_ids(self):
         owners = list(self.owners())
-        extra = [int(k) for k, v in self._all().items() if (v or {}).get("role") == "coowner" and int(k) not in owners]
+        # ключ може бути й @ніком (співвласника призначено заздалегідь, ID ще невідомий) — такий тут пропускаємо, а не падаємо
+        extra = [int(k) for k, v in self._all().items() if (v or {}).get("role") == "coowner" and str(k).isdigit() and int(k) not in owners]
         return owners + extra
 
     # ----- розділи
