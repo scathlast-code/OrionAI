@@ -216,7 +216,9 @@ async function call(op, data, extra, quiet){
       else if(st==='blocked')render({text:'<b>Доступ закрито</b>',rows:[]},true);
       else render({text:'<b>Немає доступу</b>\nЦей застосунок — для учасників бота. Натисніть «🙋 Попросити доступ»: редакція отримає заявку, а після схвалення застосунок і бот запрацюють для вас.',rows:[[['🙋 Попросити доступ','app:askaccess']]]},true);
       return null}
-    if(!r.ok){if(!quiet)toast(httpWhy(r.status));return null}
+    if(!r.ok){if(!quiet){let d=null;try{d=await r.json()}catch(_){}
+      toast(d&&d.error==='crash'?'⚠️ Помилка '+r.status+(d.where?' · '+String(d.where).slice(0,60):'')+': '+d.why+' ('+d.kind+(d.detail?': '+String(d.detail).slice(0,80):'')+'). Що робити: це збій програми, не ваш — натисніть 🐞, я побачу точне місце й виправлю.':httpWhy(r.status))}
+      return null}
     return await r.json()}catch(e){if(!quiet)toast(e instanceof SyntaxError?'Сервер відповів незрозуміло — спробуйте ще раз':'Сервер бота не відповідає — спробуйте ще раз за хвилину');return null}finally{busy=false}}}
 let LDT=null;
 function loading(){const m=document.getElementById('main');m.innerHTML='<div class="ldr"><div class="spin"></div><b>⏳ Завантажую…</b><small id="ldrs"></small></div><div class="skel"></div><div class="skel"></div><div class="skel"></div>';

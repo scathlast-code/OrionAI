@@ -15546,7 +15546,28 @@ async def main():
     app.router.routes.insert(0, _Route("/r/{code}", _short_redirect, methods=["GET", "HEAD", "POST"]))
     app.router.routes.append(_Route("/{code:str}", _short_redirect, methods=["GET", "HEAD", "POST"]))  # власний домен: домен/код
     app.router.routes.insert(0, _Route("/app", _app_page, methods=["GET"]))
-    app.router.routes.insert(0, _Route("/app/api", _app_api, methods=["POST"]))
+    ERR_UA = {"NameError": "у коді бракує частини (звернення до того, чого немає)", "AttributeError": "у коді звернення до властивості, якої немає",
+              "KeyError": "бракує очікуваних даних", "IndexError": "список порожній або коротший, ніж очікувалось", "TypeError": "дані не того вигляду, що очікувався",
+              "ValueError": "неправильне значення в даних", "ZeroDivisionError": "ділення на нуль у підрахунку", "TimeoutError": "задовго чекав відповіді",
+              "OperationalError": "база даних зайнята чи недоступна", "JSONDecodeError": "незрозуміла відповідь стороннього сервісу",
+              "ConnectError": "немає зв'язку зі стороннім сервісом", "ReadTimeout": "сторонній сервіс задовго відповідав"}
+
+    async def _app_api_safe(request):  # 🧯 збій — не сухе «500», а де саме, через що і що робити
+        try:
+            return await _app_api(request)
+        except Exception as e:  # noqa: BLE001
+            log.exception("застосунок: збій")
+            try:
+                b = await request.json()
+            except Exception:  # noqa: BLE001
+                b = {}
+            op, data = str(b.get("op") or ""), str(b.get("data") or "")[:64]
+            where = (part_what(data) if data else "") or data or op
+            kind = type(e).__name__
+            return _Resp(json.dumps({"error": "crash", "where": where, "op": op, "data": data, "kind": kind,
+                                     "why": ERR_UA.get(kind, "непередбачена помилка програми"), "detail": str(e)[:160]}, ensure_ascii=False),
+                         status_code=500, media_type="application/json")
+    app.router.routes.insert(0, _Route("/app/api", _app_api_safe, methods=["POST"]))
 
     async def _app_font(request):  # 🔤 фірмовий шрифт Lora для міні-застосунку (лише файли зі списку)
         from starlette.responses import FileResponse
