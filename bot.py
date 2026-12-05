@@ -13786,6 +13786,38 @@ def reserve_line(pid):
     return ("🧰 Запасних: " + "; ".join(bits)) if bits else ""
 
 
+def usage_line(pid):
+    """📊 Коротко після кожної відповіді: скільки витрачено, скільки лишилось і коли оновиться ліміт."""
+    if pid not in PROVIDERS:
+        return ""
+    p = PROVIDERS[pid]
+    used, _e = usage(pid, "day")
+    bits = [f"сьогодні {used} запит(ів)"]
+    items, _ts = ratelimit_summary(pid)
+    req = next((it for it in items if "запити" in it[0]), None) if items else None
+    kyiv = timezone(timedelta(hours=2))
+    if pid == "gemini" and p["limit"]:
+        bits.append(f"лишилось ≈{max(p['limit'][1] - used, 0)} з {p['limit'][1]}")
+        bits.append("оновлення о " + datetime.fromtimestamp(pacific_reset(), kyiv).strftime("%H:%M"))
+    elif req:
+        name, rem, lim, reset = req
+        bits.append(f"лишилось {rem}" + (f" з {lim}" if lim else ""))
+        d = parse_duration(reset)
+        if d:
+            bits.append("оновлення о " + datetime.fromtimestamp(time.time() + d, kyiv).strftime("%H:%M"))
+    elif p["limit"]:
+        period, lim = p["limit"]
+        u, _ = usage(pid, period)
+        bits.append(f"лишилось ≈{max(lim - u, 0)} з {lim} {'на день' if period == 'day' else 'на місяць'}")
+        now_ = datetime.now(timezone.utc)
+        nxt = (now_ + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) if period == "day" else \
+            (now_.replace(day=1) + timedelta(days=32)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        bits.append("оновлення " + nxt.astimezone(kyiv).strftime("%d.%m о %H:%M" if period != "day" else "о %H:%M"))
+    else:
+        bits.append("залишок сервіс не повідомляє")
+    return "📊 " + " · ".join(bits)
+
+
 def footer(pid, attempts, warnings):
     real = ACTUAL_BY_PID.get(pid) or PROVIDERS[pid]["model"]  # модель, що справді відповіла (може бути запасна)
     main = PROVIDERS[pid]["model"]
@@ -13796,6 +13828,7 @@ def footer(pid, attempts, warnings):
                else gw[0] if gw and time.time() - gw[1] < 600 else "не відповіла (причину Google не повідомив)")
         lines.append(f"⚡ Основна {main} — {why}, тому відповіла запасна {real}")
         lines.append(reserve_line(pid))
+    lines.append(usage_line(pid))
     lines += [attempt_line(p, i) for p, i in attempts]
     lines += [w for w in warnings if not (w.startswith("⚡") and ("відповіла" in w or "відповідає" in w))]
     if attempts:
@@ -13970,7 +14003,7 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     parallel = bool(busy_elsewhere(chat_id, did))
     show_footer = prefs(chat_id)["footer"] or attempts or warnings
     head = f"💬 <b>{esc(dialog_name(did))}</b>\n" if (away or parallel) else ""
-    foot = footer(pid, attempts, warnings) if show_footer else ""
+    foot = footer(pid, attempts, warnings) if show_footer else usage_line(pid)  # 📊 витрати лімітів — після кожної відповіді
     top = f"💬 «{dialog_name(did)}» · {PROVIDERS.get(pid, {}).get('title', pid)}\n\n" if head else ""
     skipped = [PROVIDERS[p]["title"] for p, i in attempts if p in PROVIDERS and p != pid]
     if chat_id in NOTE_SWITCH:
