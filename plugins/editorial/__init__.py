@@ -92,7 +92,7 @@ class Plugin(GreetUI, Base):
     admin_only = False
     summary = ("Новини, завдання, рішення й обговорення з редакційних чатів — списками з посиланнями на повідомлення й відповідальними; "
                "завдання з контент-плану з виконавцями. У чати бот сам нічого не пише.")
-    VIEWS = {"", "l", "i", "ch", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg", "gr"}
+    VIEWS = {"", "l", "i", "ch", "chc", "pp", "pc", "rep", "who", "po", "me", "parc", "prem", "pmg", "gr"}
 
     def is_view(self, args):
         if args and args[0] == "rep":
@@ -500,8 +500,7 @@ class Plugin(GreetUI, Base):
             nobody = con.execute("SELECT COUNT(*) FROM items WHERE kind='task' AND hidden=0 AND done=0 AND who=''").fetchone()[0]
         text = ("🗞 <b>Редакція</b>\n\n"
                 f"Редакційних чатів: {on}" + ("" if on else " — додайте бота в редакційні чати, і він запитає вас тут, чи збирати з них") + "\n"
-                + f"{KINDS['task']}: {c['task']}\n📰 Новини з чатів: {c['news']}\n{TALK}: {c['decision'] + c['talk']}" + (f"\n◽ Без відповідального: {nobody}" if nobody else "")
-                + "\n\n<i>У редакційні чати бот сам нічого не пише — лише те й тоді, що ви скажете. Списки й відповідальних може правити будь-хто.</i>")
+                + f"{KINDS['task']}: {c['task']}\n📰 Новини з чатів: {c['news']}\n{TALK}: {c['decision'] + c['talk']}" + (f"\n◽ Без відповідального: {nobody}" if nobody else ""))
         drafts = self.drafts_new()
         rows = [[(f"{KINDS['task']} · {c['task']}", self.cb("l", "task")), (f"📰 Новини · {c['news'] + drafts}", self.cb("l", "news"))],
                 [(f"{TALK} · {c['decision'] + c['talk']}", self.cb("l", "talk"))],
@@ -709,22 +708,57 @@ class Plugin(GreetUI, Base):
     def chats_screen(self, chat):
         with closing(self.db()) as con:
             rs = [dict(r) for r in con.execute("SELECT * FROM chats ORDER BY on_ DESC, title")]
+            per = {}
+            for p in con.execute("SELECT chats FROM posts WHERE on_=1"):
+                for c in json.loads(p[0] or "[]"):
+                    per[int(c)] = per.get(int(c), 0) + 1
         lines = ["💬 <b>Редакційні чати</b>", "", "Увімкнені — бот тихо збирає звідти новини, завдання, рішення й обговорення. "
-                 "Писати в них він не буде нічого, доки ви не задасте що й коли — кнопкою «📤 Що й коли писати» нижче.", ""]
+                 "Писати в чат він не буде нічого, доки ви не задасте, що й коли, — у налаштуваннях саме цього чату (торкніться назви).", ""]
         rows = []
         for r in rs:
-            lines.append(f"{'✅' if r['on_'] else '▫️'} {esc(r['title'] or str(r['id']))}")
-            rows.append([(("✅ " if r["on_"] else "▫️ ") + (r["title"] or str(r["id"]))[:30], self.cb("chon" if not r["on_"] else "choff", r["id"]))])
+            n = per.get(int(r["id"]), 0)
+            lines.append(f"{'✅' if r['on_'] else '▫️'} {esc(r['title'] or str(r['id']))}" + (f" · 📤 {n}" if n else ""))
+            rows.append([(("✅ " if r["on_"] else "▫️ ") + (r["title"] or str(r["id"]))[:26] + " ›", self.cb("chc", r["id"]))])
         if not rs:
             lines.append("Поки жодного: додайте бота в редакційний чат — він з'явиться тут, а вам прийде питання в особисті.")
-        with closing(self.db()) as con:
-            planned = con.execute("SELECT COUNT(*) FROM posts WHERE on_=1").fetchone()[0]
-        lines += ["", f"📤 Що й коли писати в ці чати: {'заплановано ' + str(planned) if planned else 'нічого не заплановано'}."]
-        rows.append([(f"📤 Що й коли писати · {planned}", self.cb("po"))])
         rows.append([("➕ Із чатів, де є бот", self.cb("chadd")), ("👁 Де бот бере участь", "m:cm:wh")])
         if rs:
             rows.append([("🗑 Видалити групу", self.cb("chdel"))])
         rows.append([("« Редакція", self.cb())])
+        return "\n".join(lines)[:4000], rows
+
+    def chat_link(self, r):
+        """🔗 Посилання, що відкриває саме цей чат у Telegram (з бота й із застосунку)."""
+        if r.get("username"):
+            return f"https://t.me/{r['username']}"
+        cid = str(r["id"])
+        with closing(self.db()) as con:
+            last = con.execute("SELECT MAX(msg) FROM items WHERE chat=?", (int(r["id"]),)).fetchone()[0]
+        return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{last or 1}"
+
+    def chat_card(self, chat, cid):
+        """⚙️ Налаштування одного редакційного чату: збирати чи ні, що й коли писати саме сюди, відкрити чат."""
+        with closing(self.db()) as con:
+            r = con.execute("SELECT * FROM chats WHERE id=?", (int(cid),)).fetchone()
+            ps = [dict(p) for p in con.execute("SELECT * FROM posts ORDER BY on_ DESC, id DESC")]
+        if not r:
+            return self.chats_screen(chat)
+        r = dict(r)
+        mine = [p for p in ps if int(cid) in [int(c) for c in json.loads(p["chats"] or "[]")]]
+        lines = [f"💬 <b>{esc(r['title'] or str(cid))}</b>", "",
+                 ("✅ Бот збирає звідси новини, завдання й рішення (сам сюди нічого не пише)." if r["on_"] else
+                  "▫️ Бот звідси нічого не збирає."), "", f"📤 <b>Що й коли писати саме сюди · {len([p for p in mine if p['on_']])}</b>"]
+        for p in mine[:10]:
+            when = {"daily": f"щодня о {p['hm']}", "once": dt.datetime.fromtimestamp(p["at"] or 0, self.tz()).strftime("%d.%m %H:%M")}.get(p["mode"], "одразу")
+            lines.append(f"{'🟢' if p['on_'] else '⚪'} {esc(when)}: {esc(p['text'][:80])}")
+        if not mine:
+            lines.append("Нічого не заплановано — бот сюди не пише.")
+        rows = [[("🔗 Відкрити чат", "url:" + self.chat_link(r))],
+                [(("⏸ Не збирати звідси" if r["on_"] else "▶️ Збирати звідси"), self.cb("chct", cid))],
+                [("➕ Що й коли писати сюди", self.cb("ponewc", cid))]]
+        for p in mine[:10]:
+            rows.append([(f"{'⏸' if p['on_'] else '▶️'} {p['text'][:18]}", self.cb("poon", p["id"], cid)), ("🗑", self.cb("podel", p["id"], cid))])
+        rows.append([("« Редакційні чати", self.cb("ch"))])
         return "\n".join(lines)[:4000], rows
 
     def chats_del_screen(self, chat):
@@ -1442,6 +1476,19 @@ class Plugin(GreetUI, Base):
                 con.execute("INSERT OR IGNORE INTO chats(id,title,username,on_,seen) VALUES(?,?,?,1,?)", (int(c["id"]), c.get("title") or "", "", time.time()))
                 con.execute("UPDATE chats SET on_=1, title=? WHERE id=?", (c.get("title") or "", int(c["id"])))
             return "✅ Додано: збираю з цього чату", self.chats_screen(chat)
+        if a == "chc":  # ⚙️ налаштування одного чату
+            return None, self.chat_card(chat, x)
+        if a == "chct":
+            with closing(self.db()) as con, con:
+                con.execute("UPDATE chats SET on_=1-on_ WHERE id=?", (int(x),))
+            return "Збережено", self.chat_card(chat, x)
+        if a == "ponewc":  # 📤 нове повідомлення одразу для цього чату
+            if not self.host.is_admin(chat):
+                return "Планувати повідомлення в редакційні чати можуть адміністратори", None
+            self._pd = getattr(self, "_pd", {})
+            self._pd[chat] = {"chats": [int(x)], "back": int(x)}
+            self.ask(chat, "potext")
+            return None, ("📤 Напишіть текст повідомлення для цього чату. Далі оберете, коли надіслати.", [[("✖️ Скасувати", self.cb("chc", x))]])
         if a in ("chon", "choff"):
             with closing(self.db()) as con, con:
                 con.execute("INSERT OR IGNORE INTO chats(id,title,username,on_,seen) VALUES(?,?,?,0,?)", (int(x), "", "", time.time()))
@@ -1552,21 +1599,22 @@ class Plugin(GreetUI, Base):
             with closing(self.db()) as con, con:
                 pid = con.execute("INSERT INTO posts(chats,text,mode,at,hm,on_,by,created) VALUES(?,?,?,?,?,1,?,?)",
                                   (json.dumps(d["chats"]), d["text"], d["mode"], d.get("at"), d.get("hm"), chat, time.time())).lastrowid
+            back = (lambda: self.chat_card(chat, d["back"])) if d.get("back") else (lambda: self.posts_screen(chat))
             if d["mode"] == "now":
                 with closing(self.db()) as con:
                     p = dict(con.execute("SELECT * FROM posts WHERE id=?", (pid,)).fetchone())
                 await self.send_post(p)
                 with closing(self.db()) as con, con:
                     con.execute("UPDATE posts SET last=?, on_=0 WHERE id=?", (time.time(), pid))
-                return "📤 Надіслано", self.posts_screen(chat)
-            return "✅ Заплановано", self.posts_screen(chat)
+                return "📤 Надіслано", back()
+            return "✅ Заплановано", back()
         if a in ("poon", "podel"):
             with closing(self.db()) as con, con:
                 if a == "poon":
                     con.execute("UPDATE posts SET on_=1-on_ WHERE id=?", (int(x),))
                 else:
                     con.execute("DELETE FROM posts WHERE id=?", (int(x),))
-            return None, self.posts_screen(chat)
+            return None, (self.chat_card(chat, y) if y else self.posts_screen(chat))
         if a == "rep" and x in ("e", "er", "ef", "ok", "auto"):
             if chat not in list(self.host.admins()):
                 return "🔒 Правити звіт можуть лише власник і співвласники", self.report_screen(chat)
@@ -1672,7 +1720,8 @@ class Plugin(GreetUI, Base):
             return "Збережено", self.item_screen(chat, data)
         if key == "potext":
             self._pd = getattr(self, "_pd", {})
-            self._pd[chat] = {"text": t[:4000], "chats": []}
+            prev = self._pd.get(chat) or {}
+            self._pd[chat] = {"text": t[:4000], "chats": prev.get("chats", []) if prev.get("back") else [], "back": prev.get("back")}
             return None, self.draft_screen(chat)
         if key == "powhen":
             d = getattr(self, "_pd", {}).get(chat)

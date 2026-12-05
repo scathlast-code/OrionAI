@@ -99,7 +99,7 @@ def test_talk_merges_decisions_and_posts_live_in_chats(tmp_path):
     assert not any("Що й коли" in l for l in labels)
     assert sum("Контент-план" in l for l in labels) == 1
     t, rows = p.chats_screen(1)
-    assert any("Що й коли" in b[0] for r in rows for b in r)
+    assert "що й коли" in t  # тепер — у налаштуваннях кожного чату окремо
     t, rows = p.list_screen(1, "decision")
     assert "Обговорення й рішення" in t
 
@@ -317,3 +317,27 @@ def test_expired_tasks_roll_or_archive(tmp_path):
     with closing(p.db()) as con:
         live = {(r["text"], r["day"], r["who"]) for r in con.execute("SELECT * FROM items WHERE hidden=0")}
     assert live == {("Всесвітній день дитини", "2027-11-20", ""), ("Великдень", "2027-04-02", "")}  # без виконавців
+
+
+def test_chat_card_per_chat_posts_and_open_link(tmp_path):
+    import asyncio as _a
+    import json as _j
+    import time as _t
+    from contextlib import closing
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    p = Plugin(H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True))
+    with closing(p.db()) as con, con:
+        con.execute("INSERT INTO chats(id,title,username,on_,seen) VALUES(-1001234,'Редакція GP','',1,0)")
+        con.execute("INSERT INTO chats(id,title,username,on_,seen) VALUES(-1005678,'SMM','smmgp',1,0)")
+        con.execute("INSERT INTO posts(chats,text,mode,at,hm,on_,by,created) VALUES(?,?,?,?,?,1,1,?)",
+                    (_j.dumps([-1001234]), "Нагадування про план", "daily", None, "09:00", _t.time()))
+    t, rows = p.chats_screen(1)
+    assert "Що й коли писати ·" not in " ".join(b[0] for r in rows for b in r)  # більше не одне налаштування на всі чати
+    t, rows = p.chat_card(1, -1001234)
+    flat = [b for r in rows for b in r]
+    assert "Нагадування про план" in t and any(b[1] == "url:https://t.me/c/1234/1" for b in flat)
+    t2, rows2 = p.chat_card(1, -1005678)
+    assert "Нічого не заплановано" in t2 and any(b[1] == "url:https://t.me/smmgp" for r in rows2 for b in r)
+    _toast, (t3, _r) = _a.run(p.route(None, None, 1, ["ponewc", "-1005678"]))
+    assert p._pd[1]["chats"] == [-1005678]
