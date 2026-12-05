@@ -1107,6 +1107,34 @@ FB_STORY_ACTOR = "codenest~facebook-story-downloader"
 APIFY_LAST = {}  # пояснення сервісу Apify, коли він нічого не повернув
 import contextvars as _cv
 APIFY_SPENT = _cv.ContextVar("apify_spent", default=None)  # 💰 вартість запусків Apify у цьому завантаженні (список $)
+PROBE_USED = _cv.ContextVar("probe_used", default=None)  # чим саме знайдено медіа (для «скачано без витрат · через …»)
+FREE_NAMES = {"video_probe": "yt-dlp", "gallery_probe": "gallery-dl", "page_probe": "сторінку допису", "threads_probe": "Threads напряму",
+              "tumblr_probe": "Tumblr напряму", "story_probe": "сторіс напряму", "tikwm_probe": "TikWM", "cobalt_probe": "Cobalt",
+              "yt_post_probe": "YouTube напряму"}
+
+
+async def apify_left():
+    """Скільки лишилось на Apify цього місяця: (залишок, ліміт, дата) або None."""
+    token = apify_token()
+    if not token:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=15, trust_env=False) as c:
+            r = await c.get("https://api.apify.com/v2/users/me/limits", params={"token": token})
+        d = (r.json() or {}).get("data") or {}
+        used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
+        cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
+        return (max(cap - used, 0), cap, ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]) if cap else None
+    except Exception as exc:  # noqa: BLE001
+        log.info("Apify баланс: %s", exc)
+        return None
+
+
+async def free_summary(probe):
+    """✅ Скачано без витрат — яким сервісом; і скільки лишилось на платному (Apify)."""
+    left = await apify_left()
+    return (f"✅ Скачано без витрат · через {FREE_NAMES.get(probe, probe)}"
+            + (f"\n💰 На Apify лишилось <b>${left[0]:.2f}</b> з ${left[1]:.2f}" + (f" до {left[2][8:10]}.{left[2][5:7]}" if left[2] else "") + "." if left else ""))
 
 
 async def apify_summary(costs):
@@ -1342,6 +1370,7 @@ async def inspect_link(url, work):
         ):
             continue  # лише заголовок і обкладинка сторінки — для відеосайту це не результат
         if items:
+            PROBE_USED.set(probe.__name__)
             return items
     if domain_matches(host, ("threads.net", "threads.com")):
         detail = next((e[1] for e in errors if e[0] == "threads_probe"), "")
