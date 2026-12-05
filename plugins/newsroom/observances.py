@@ -39,6 +39,38 @@ def sub_count(n):
 SUPS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 
+GRID3 = 11  # видима ширина третини рядка кнопок на iPhone (весь рядок ≈ 34 знаки)
+NARROW = set("₀₁₂₃₄₅₆₇₈₉₍₎⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾ꜝˢᵇᵐˣ›▹ ")
+
+
+def btn_width(t):
+    """Видима ширина підпису: надрядкові/підрядкові знаки й пробіли вузькі — пів знака."""
+    return sum(0.5 if ch in NARROW else 1 for ch in t)
+
+
+def grid_rows(btns):
+    """Дні календаря: по 3 в ряд, якщо всі три вміщаються; інакше по 2 (і ніколи не по одному на всю ширину)."""
+    rows, i = [], 0
+    while i < len(btns):
+        three = btns[i:i + 3]
+        n = 3 if len(three) == 3 and all(btn_width(t) <= GRID3 for t, _ in three) else 2
+        rows.append(btns[i:i + n])
+        i += n
+    return rows
+
+
+def fill_last(rows, extra):
+    """Порожніх клітинок не лишаємо: неповний останній ряд календаря доповнюємо наступними кнопками (📄 Оригінал, ℹ️ Стан…).
+    → кнопки, що не влізли (підуть окремим рядом)."""
+    extra = list(extra)
+    if rows and extra:
+        last = rows[-1]
+        size = 3 if all(btn_width(t) <= GRID3 for t, _ in last) else 2
+        while len(last) < size and extra:
+            last.append(extra.pop(0))
+    return extra
+
+
 def sup_count(n):
     """Скільки тем дня знайшов бот сам — верхніми дрібними цифрами: 16⁽⁵⁾ (у плані — нижніми ₍₃₎)."""
     return f"⁽{str(n).translate(SUPS)}⁾" if n else ""
@@ -473,12 +505,9 @@ class ObservancesUI:
             ini = "".join(initials(x, its))  # виконавці — літерами на самій кнопці
             label = f"{WD[x.weekday()]} {num}" + (f" {ini}" if ini else "")  # день тижня — обов'язково, у кожній даті
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
-            if len(week) == 3:
-                rows.append(week)
-                week = []
-        if week:
-            rows.append(week + [(" ", "m:noop")] * (3 - len(week)))
-        rows.append([("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
+        rows += grid_rows(week)
+        rest = fill_last(rows, [("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
+        rows.append(rest)  # може бути й порожнім — тоді прибираємо нижче (індекси rows[-2:-2] мають лишитися тими самими)
         rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
         lines = [f"📋 <b>Контент-план · {MONTHS[m - 1]} {y}</b> · тем {month_n}",
@@ -488,8 +517,8 @@ class ObservancesUI:
         if day_mode and self.host.is_admin(chat):  # ✏️ правки людини — у саму таблицю, з підтвердженням
             items_ = data.get(sel.isoformat(), [])
             ed = [(f"✏️{k + 1}", self.cb("obce", f"{sel:%Y%m%d}.{k}")) for k in range(min(len(items_), 8))]
-            pad = lambda r: r + [(" ", "m:noop")] * (7 - len(r))  # олівці — по 7 в ряд, як дрібні клітинки
-            rows[-2:-2] = [pad(ed[i:i + 7]) for i in range(0, len(ed), 7)] + [
+            # ✏️ олівці — по одному на кожну тему обраного дня (✏️1 — правити 1-шу тему…), без порожніх клітинок
+            rows[-2:-2] = [ed[i:i + 7] for i in range(0, len(ed), 7)] + [
                 [("➕ Тема", self.cb("obca", f"{sel:%Y%m%d}.topics")), ("➕ Сайт", self.cb("obca", f"{sel:%Y%m%d}.site")),
                  ("➕ Блог", self.cb("obca", f"{sel:%Y%m%d}.blog")), ("➕ Соцм.", self.cb("obca", f"{sel:%Y%m%d}.smm"))]]
         if day_mode:
@@ -526,7 +555,7 @@ class ObservancesUI:
         t = self.store.get("cplan_t")
         lines += ["", f"<i>Таблиця: оновлено {dt.datetime.fromtimestamp(t, self.host.tz).strftime('%d.%m %H:%M') if t else '—'}, "
                       "перевіряю щопівгодини.</i>"]
-        return html_cut("\n".join(lines), 4000), rows
+        return html_cut("\n".join(lines), 4000), [r for r in rows if r]
 
     def cplan_months(self, chat, year):
         """📆 Будь-який місяць контент-плану: 12 місяців року (✍️ N — скільки тем), рік — стрілками."""
