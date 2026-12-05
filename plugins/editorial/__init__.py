@@ -264,7 +264,7 @@ class Plugin(GreetUI, Base):
         if not getattr(self, "_marks_cleaned", False):  # хибні «день сайту / день СММ» з кольорових клітинок (05.12) — раз за запуск
             self._marks_cleaned = True
             with closing(self.db()) as con, con:
-                con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу')")
+                con.execute("DELETE FROM items WHERE chat=0 AND key LIKE 'p%' AND text IN ('день сайту','день СММ','день блогу','День сайту','День СММ','День блогу','None')")
         t0 = dt.date.today()
         lo, hi = t0.isoformat(), (t0 + dt.timedelta(days=60)).isoformat()  # минулі дні вже в архіві — не відроджуємо
         gone = {n.upper() for n in self.people_off("archived") + self.people_off("removed")}  # архівованим і видаленим завдань не даємо

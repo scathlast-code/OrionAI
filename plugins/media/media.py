@@ -1430,13 +1430,13 @@ async def fetch(item, source, options, work, progress=None):
         convert = ["-x"] + ([] if afmt == "orig" else ["--audio-format", afmt]) \
             + (["--audio-quality", f"{options.abr or 192}K"] if afmt in ("mp3", "m4a", "opus") else [])
     else:
-        selector = f"bv{height}+ba{language}/b{height}{language}"
-        if getattr(options, "need_audio", False):  # 🔁 повтор «зі звуком»: лише формати зі звуком, без «лише відео»
-            selector = f"bv{height}+ba/b{height}/bv*+ba/b"
-        elif not language:
-            selector += f"/bv{height}"
-        if height:  # у Facebook та ін. формати часто без висоти — тоді фільтр відсіює все; беремо найкраще, що є
-            selector += f"/bv*+ba{language}/b{language}" + ("" if language else "/bv*")
+        # 🔊 завжди зі звуком: спершу всі варіанти, де є звук; «лише відео» — в самому кінці, коли звуку на сайті немає взагалі
+        # (без звуку — тільки коли людина сама обрала «🔇 Без звуку»: тоді звук прибирається окремо)
+        selector = f"bv{height}+ba{language}/b{height}{language}/bv*+ba{language}/b{language}"
+        if language:
+            selector += f"/bv{height}+ba/b{height}/bv*+ba/b"
+        if not getattr(options, "need_audio", False):
+            selector += f"/bv{height}/bv*"
         convert = []
     entry = (
         ["--yes-playlist", "--playlist-items", str(item.index)]

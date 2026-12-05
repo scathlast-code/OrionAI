@@ -452,3 +452,17 @@ def test_day_view_shows_found_topics_not_empty(tmp_path):
     t, _rows = p.cplan_screen(1, "20261215")
     assert "порожньо" not in t and "Міжнародний день чаю" in t and "· 1</b>" in t, t
     assert "знайшов бот 1" in t  # і в заголовку місяця
+
+
+def test_fake_site_smm_days_purged(tmp_path):
+    p, _sent = news(tmp_path)
+    p.obs_add("день сайту", "day", "2026-12-07", "2026-12-07", 0, "Контент-план", "")
+    p.obs_add("день СММ", "day", "2026-12-07", "2026-12-07", 0, "Контент-план", "")
+    p.obs_add("Всесвітній день ґрунтів", "day", "12-05", "12-05", 1, "Вікіпедія", "")
+    assert "день сайту" in {r["title"] for r in p.obs_on(dt.date(2026, 12, 7))}
+    p.store.set("cplan_data", {"2026-12-07": [{"title": "день СММ", "author": "", "where": "Соцмережі", "mark": True},
+                                              {"title": "Пост про ліс", "author": "Олександр", "where": "Соцмережі"}]})
+    p.purge_fake_days()
+    titles = {r["title"] for r in p.obs_on(dt.date(2026, 12, 7))} | {r["title"] for r in p.obs_on(dt.date(2026, 12, 5))}
+    assert "день сайту" not in titles and "день СММ" not in titles and "Всесвітній день ґрунтів" in titles
+    assert [i["title"] for i in p.store.get("cplan_data")["2026-12-07"]] == ["Пост про ліс"]
