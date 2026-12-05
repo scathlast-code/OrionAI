@@ -553,6 +553,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                                  url, photo, hint=hint, auto_write=False)
         if st == "offered":  # рерайт лише за вашим дозволом: кнопка «Написати»
             self.lists.update_entry(e["id"], taken=e["taken"] + 1)
+            if (e.get("list_name") or "") == "🏛 Органи влади":  # лише моніторинг: у Новинарні й зведенні дня, без сповіщення на кожен допис
+                return True
             await self._tell(self.store.item(iid), f"📥 Знайдено в «{esc(name)}» — матеріал #{iid}. "
                              "Чернетку без вашого дозволу не пишу.", [[("✍️ Написати чернетку", self.cb("force", iid))]])
             return True

@@ -70,7 +70,7 @@ def _param(info, name):
     return ""
 
 
-def parse_meteoalarm(data: dict, now: float | None = None, hours: int = 24) -> list[dict]:
+def parse_meteoalarm(data: dict, now: float | None = None, hours: int = 24 * 7) -> list[dict]:
     """CAP JSON MeteoAlarm → попередження, що діють у вікні [зараз; зараз + hours]. Українською (uk-UA), без скасованих і замінених."""
     now = now or time.time()
     end = now + hours * 3600
@@ -233,8 +233,46 @@ async def fetch(now: float | None = None, points=None) -> list[dict]:
     return res
 
 
-def short_line(ws: list[dict]) -> str:
-    """Коротко, значками: «2 ⚠️ 🌬️ 15–20 м/с 🧊 · 1 🔶 ❄️». Основне — з УкрГМЦ; ДСНС — лише якщо від УкрГМЦ нічого."""
+KYIV = dt.timezone(dt.timedelta(hours=2))
+
+
+def in_day(w: dict, day: dt.date) -> bool:
+    """Чи діє попередження впродовж цієї календарної дати (за Києвом). Без часу закінчення (ДСНС) — лише день допису."""
+    start = dt.datetime.combine(day, dt.time(0), KYIV).timestamp()
+    end = start + 86400
+    if w.get("type") == "air":
+        return day == dt.datetime.now(KYIV).date()
+    if not w["expires"]:
+        return bool(w["onset"]) and start <= w["onset"] < end
+    return (w["onset"] or 0) < end and w["expires"] > start
+
+
+def day_lines(ws: list[dict], day: dt.date, esc=html.escape) -> list[str]:
+    """Попередження саме на цей день — рядками всередині прогнозу дня: «⚠️ 🌬️ Сильний вітер 15–20 м/с · 08:00–20:00 · Одеса, …»."""
+    out = []
+    main = [w for w in ws if w["src"] in ("УкрГМЦ", "CAMS")] or [w for w in ws if w["src"] == "ДСНС"]
+    for w in main:
+        if not in_day(w, day):
+            continue
+        hm = lambda x: dt.datetime.fromtimestamp(x, KYIV).strftime("%H:%M") if x else ""  # noqa: E731
+        when = ""
+        if w["onset"] and w["expires"]:
+            a, b = dt.datetime.fromtimestamp(w["onset"], KYIV), dt.datetime.fromtimestamp(w["expires"], KYIV)
+            when = (hm(w["onset"]) if a.date() == day else "з учора") + "–" + (hm(w["expires"]) if b.date() == day else "далі")
+        areas = ", ".join(w["areas"][:4]) + (f" і ще {len(w['areas']) - 4}" if len(w["areas"]) > 4 else "")
+        ev = re.sub(r"^Попередження про\s+", "", w["event"] or "Попередження").strip()
+        ev = ev[:1].upper() + ev[1:]
+        link = f' · <a href="{esc(w.get("url") or UGMC_WEB)}">{"ДСНС" if w["src"] == "ДСНС" else "Copernicus" if w["src"] == "CAMS" else "УкрГМЦ"}</a>'
+        out.append(f"{LEVEL_ICON[w['level']]} {' '.join(w['icons'])} {esc(ev)}" + (f" {esc(w['wind'])}" if w["wind"] and w["wind"] not in ev else "")
+                   + (f" · {when}" if when else "") + (f" · 📍 {esc(areas)}" if areas else "") + link)
+    return out
+
+
+def short_line(ws: list[dict], now: float | None = None) -> str:
+    """Коротко, значками: «2 ⚠️ 🌬️ 15–20 м/с 🧊 · 1 🔶 ❄️» — лише те, що діє впродовж найближчої доби (від зараз + 24 год).
+    Основне — з УкрГМЦ; ДСНС — лише якщо від УкрГМЦ нічого."""
+    now = now or time.time()
+    ws = [w for w in ws if (w["onset"] or 0) <= now + 86400 and (not w["expires"] or w["expires"] >= now)]
     main = ([w for w in ws if w["src"] == "УкрГМЦ"] or [w for w in ws if w["src"] == "ДСНС"]) + [w for w in ws if w["src"] in ("CAMS", "ДЕІ")]
     parts = []
     for lvl in (3, 2, 1):

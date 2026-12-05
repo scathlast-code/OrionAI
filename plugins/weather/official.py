@@ -217,15 +217,23 @@ def refresh_bg():
         pass
 
 
-def is_warning(text: str, key: str = "") -> bool:
+def is_weather(text: str, key: str = "") -> bool:
     low = (text or "").lower()
-    if key == "dsns" and "рів" in low and "небезпечн" in low:
-        return False  # погодні попередження ДСНС — у рядку погоди
-    return bool(re.search(WARN_RX, low))
+    return key == "dsns" and "рів" in low and "небезпечн" in low
+
+
+def is_warning(text: str, key: str = "") -> bool:
+    """За заголовком (першими рядками), а не за всім текстом: «бронювання працівників» з довгим текстом про відключення — не попередження."""
+    if key in ("dsns", "dei"):  # ДСНС і Держекоінспекція — пожежі, аварії, забруднення: усе це попередження
+        return True
+    head = (text or "").lower()[:220]
+    return bool(re.search(WARN_RX, head))
 
 
 def first_line(text: str, n=160) -> str:
     t = re.sub(r"\s+", " ", (text or "").strip().split("\n")[0])
+    t = re.sub(r"#(\w+)", r"\1", t)  # без хештегів: «#Черкащина : у Каневі» → «Черкащина: у Каневі»
+    t = re.sub(r"\s+([:,.;!?])", r"\1", t).strip(" ·:-—")
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
 
 
@@ -237,8 +245,25 @@ def split(posts: list[dict]):
         if k in seen:
             continue
         seen.add(k)
-        (warn if is_warning(p["text"], p["key"]) or p["key"] == "dei" else off).append(p)
+        if is_weather(p["text"], p["key"]):
+            continue  # погодні попередження — лише в прогнозі погоди
+        (warn if is_warning(p["text"], p["key"]) else off).append(p)
     return warn, off
+
+
+SOCIAL = [("t.me/", "✈️"), ("telegram.", "✈️"), ("facebook.com", "📘"), ("fb.com", "📘"), ("instagram.com", "📸"),
+          ("youtube.com", "▶️"), ("youtu.be", "▶️"), ("x.com/", "𝕏"), ("twitter.com", "𝕏"), ("tiktok.com", "🎵"), ("threads.net", "🧵")]
+
+
+def source_link(p: dict, esc=html.escape) -> str:
+    """Назва джерела посиланням (не слово «джерело»): соцмережа — з її значком («✈️ ДСНС»), сайт — коротко («kmu.gov.ua · МОЗ»)."""
+    url = p.get("url") or ""
+    icon = next((ic for k, ic in SOCIAL if k in url), "")
+    name = p.get("src") or ""
+    if not icon and p.get("key") in ("kmu_web",):
+        name = f"{name} · kmu.gov.ua" if name and name != "Уряд" else "kmu.gov.ua"
+    label = f"{icon} {name}".strip()
+    return f'<a href="{esc(url)}">{esc(label)}</a>' if url else esc(label)
 
 
 def lines(items: list[dict], esc=html.escape, cap=None) -> list[str]:
@@ -246,8 +271,7 @@ def lines(items: list[dict], esc=html.escape, cap=None) -> list[str]:
     for p in items[:cap]:
         ics = " ".join(W.icons_of(p["text"])[:2])
         when = dt.datetime.fromtimestamp(p["at"], dt.timezone(dt.timedelta(hours=2))).strftime("%H:%M") if p.get("at") else ""
-        out.append(f"{ics + ' ' if ics else '• '}<b>{esc(p['src'])}</b>: {esc(first_line(p['text']))}"
-                   + (f" · {when}" if when else "") + f' · <a href="{esc(p["url"])}">джерело</a>')
+        out.append(f"{ics + ' ' if ics else '• '}{esc(first_line(p['text']))}" + (f" · {when}" if when else "") + " · " + source_link(p, esc))
     return out
 
 
