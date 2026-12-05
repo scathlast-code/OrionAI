@@ -74,6 +74,51 @@ def _split(cell):
     return out
 
 
+MARK_TITLE = {"Соцмережі": "день СММ", "Сайт": "день сайту", "Блог": "день блогу"}
+NAME_RE = re.compile(r"[А-ЯІЇЄҐ][а-яіїєґ'’]+(?:\s+[А-ЯІЇЄҐ][а-яіїєґ'’]+)?")
+
+
+def marked(cell):
+    """Клітинка залита кольором (не білим) — так у плані позначають дні для СММ, сайту чи блогу."""
+    try:
+        f = cell.fill
+        if not f or f.fill_type in (None, "none"):
+            return False
+        col = f.fgColor
+        kind = getattr(col, "type", "rgb")
+        if kind == "rgb":
+            rgb = str(col.rgb or "").upper()
+            return bool(rgb) and not rgb.endswith("FFFFFF") and rgb != "00000000"
+        if kind == "indexed":
+            return getattr(col, "indexed", 64) not in (64, 9, 1)  # 64 — «авто», 9/1 — білий
+        return kind == "theme" and getattr(col, "theme", 0) not in (0,)  # тема 0 — фон (білий)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def fill_authors(plan, share=0.7, least=2):
+    """Постійні призначення: якщо в рядку «СММ» (сайт, блог) майже завжди одна людина — на позначені дні без імені
+    (і в місяцях, де ім'я не вписане) ставимо її, з позначкою author_auto. → скільки підставлено."""
+    from collections import Counter
+    per = {}
+    for items in plan.values():
+        for i in items:
+            if i.get("where") and i.get("author") and not i.get("author_auto"):
+                per.setdefault(i["where"], Counter())[i["author"]] += 1
+    lead = {}
+    for w, cnt in per.items():
+        who, n = cnt.most_common(1)[0]
+        if n >= least and n >= share * sum(cnt.values()):
+            lead[w] = who
+    k = 0
+    for items in plan.values():
+        for i in items:
+            if i.get("where") in lead and not i.get("author"):
+                i["author"], i["author_auto"] = lead[i["where"]], True
+                k += 1
+    return k
+
+
 def _lines(cell):
     """Ті самі рядки клітинки, що бере _split, — дослівно (щоб правка замінила саме їх)."""
     return [ln for ln in (x.strip() for x in re.split(r"[\n\r]+", str(cell or ""))) if len(ln.strip(" •·-—\t")) >= 3]
@@ -130,7 +175,8 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     plan = {}
     for ws in wb.worksheets:
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        crow = [list(r) for r in ws.iter_rows()]
+        rows = [[getattr(c, "value", None) for c in r] for r in crow]
         year = month = None
         for r in rows[:6]:  # рік і місяць — у перших рядках (або в назві аркуша)
             for c in r:
@@ -179,6 +225,11 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
                 continue
             label = str(r[0] or "").strip().lower() if r else ""
             where = next((v for k, v in WHERE.items() if label.startswith(k)), "")
+            row_who = ""  # «smm Олександр» у назві рядка — виконавець усіх позначених днів цього рядка
+            if where and 0 not in cols:
+                rest_ = re.sub(r"(?i)^\s*(?:сайт|блог|blog|smm|смм|соц\.?\s*мереж\w*|social\w*)\s*[-–—:()]*\s*", "", str(r[0] or "")).strip(" ()")
+                if NAME_RE.fullmatch(rest_ or ""):
+                    row_who = rest_
             if cells is not None:  # 📍 де в таблиці клітинка кожного дня — щоб людина могла правити план із бота
                 slot = "topics" if ri == date_row + 1 else {"Сайт": "site", "Блог": "blog", "Соцмережі": "smm"}.get(where, "")
                 if slot:
@@ -186,7 +237,15 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
                         if abs((day0.year * 12 + day0.month) - (year * 12 + month)) <= 0 and not (slot == "topics" and where):
                             cells.setdefault(day0.isoformat(), {})[slot] = [ws.title, ri + 1, i + 1]
             for i, c in enumerate(r):
-                if i not in cols or c in (None, ""):
+                if i not in cols:
+                    continue
+                if where and (c in (None, "") or len(str(c).strip()) < 3):  # 🎨 день позначено кольором чи коротким знаком («+») — завдання рядка без теми
+                    cell_ = crow[ri][i] if i < len(crow[ri]) else None
+                    if (c not in (None, "") and str(c).strip()) or marked(cell_):
+                        day = cols[i]
+                        if abs((day.year * 12 + day.month) - (year * 12 + month)) <= 1:
+                            plan.setdefault(day.isoformat(), []).append({"title": MARK_TITLE.get(where, where), "author": row_who, "where": where, "mark": True,
+                                                                         "cell": [ws.title, ri + 1, i + 1], "orig": str(c or "")})
                     continue
                 txt = str(c)
                 if i == 0 and where:
@@ -197,7 +256,7 @@ def parse(data: bytes, report: list | None = None, cells: dict | None = None):
                     day = cols[i]
                     if abs((day.year * 12 + day.month) - (year * 12 + month)) > 1:  # дата далеко від місяця аркуша — помилка розбору
                         continue
-                    plan.setdefault(day.isoformat(), []).append({"title": title, "author": author, "where": where,
+                    plan.setdefault(day.isoformat(), []).append({"title": title, "author": author or (row_who if where else ""), "where": where,
                                                                  "cell": [ws.title, ri + 1, i + 1], "orig": orig})
         if report is not None:
             got = {k: len(v) - before.get(k, 0) for k, v in plan.items() if len(v) > before.get(k, 0)}

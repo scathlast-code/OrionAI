@@ -585,6 +585,8 @@ class CaptionUI(T.TextRemover):
         if not self.pref(chat, "cap_offer", True) or self.armed.get(chat):
             return
         kind = "video" if (msg.video or msg.animation or str(getattr(file, "mime_type", "") or "").startswith("video/")) else "photo"
+        if msg.video or (msg.document and str(getattr(file, "mime_type", "") or "").startswith("video/")):
+            return  # 🎬 для відео — окрема панель усіх дій (vidpanel), написи там теж є
         tok = secrets.token_hex(4)
         self.__dict__.setdefault("_capu", {})[tok] = (file.file_id, safe_name(name), getattr(file, "file_size", 0) or 0, msg.message_id, kind)
         rows = [[("✍️ Написи й шаблони", self.cb("capu", tok)), ("📐 Обрати шаблони", self.cb("capu", tok, "t"))],

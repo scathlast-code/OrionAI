@@ -283,3 +283,12 @@ def test_person_does_shows_plan_and_tasks(tmp_path):
     assert "День лісу" in t and "Чужа тема" not in t, t
     _toast, (t2, _r) = asyncio.run(p.route(None, None, 1, ["pdo", k]))
     assert "Виконує" in t2
+    from contextlib import closing
+    import time as _t
+    past = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+    fut = (dt.date.today() + dt.timedelta(days=3)).isoformat()
+    with closing(p.db()) as con, con:  # тема з плану минулого місяця з іменем — не «інше завдання»; призначення в боті на майбутнє — так
+        con.execute("INSERT INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) VALUES(0,0,'task','Старий день','контент-план','Валентин','',?,?,'','', 'k1')", (_t.time(), past))
+        con.execute("INSERT INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) VALUES(0,0,'task','Новий день','бот','Валентин','',?,?,'Новий день','Сайт','k2')", (_t.time(), fut))
+    t3, _r = p.does_screen(1, k)
+    assert "Старий день" not in t3 and "Новий день" in t3, t3
