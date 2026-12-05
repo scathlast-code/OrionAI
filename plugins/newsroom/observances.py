@@ -2376,6 +2376,11 @@ class ObservancesUI:
         if a == "obcr":
             return None, self.cplan_replan(chat, x)
         if a == "mon":
+            if x == "src":
+                from plugins.weather import official as OF
+                t, rows = self.mon_section(chat, x)
+                bal = await OF.apify_balance()
+                return None, ((t + "\n\n" + bal)[:4000] if bal else t, rows)
             return None, (self.mon_section(chat, x) if x else self.mon_screen(chat))
         if a == "obsec":
             k, _, ymd = (x or "").partition(".")
