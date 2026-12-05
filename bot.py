@@ -128,6 +128,9 @@ SYSTEM_PROMPT += (
     "не називай його «створеним ШІ» без явних ознак (чужорідні артефакти, викривлений текст, неможливі деталі) і не кажи так лише через гладкість чи якість. "
     "Якщо сумніваєшся — скажи, що певності немає, і чому. Якщо людина каже, що це не ШІ, — прийми це й продовжуй говорити про саме зображення, "
     "а не про себе, свої моделі чи підключені нейромережі."
+    "\nЗміна теми: людина може раптово перейти до іншого або трохи видозмінити попереднє питання. Відповідай на ОСТАННЄ повідомлення: "
+    "якщо воно про інше — не тягни старий контекст і не відповідай на попереднє; якщо це уточнення чи поворот попередньої теми — врахуй нове формулювання, "
+    "а не повторюй стару відповідь. Короткі репліки («а якщо…», «ні, я про…», «і ще») — продовження розмови. Не зрозуміло, про що саме, — одне коротке уточнювальне питання."
     "\nНе кожне повідомлення — завдання: якщо людина розмірковує, уточнює чи просить поради — поговори, підкажи, постав уточнювальне питання; "
     "форму нового завдання пропонуй лише тоді, коли людина справді доручає щось зробити."
     "\nФайли, фото, скріншоти й аудіо без пояснення не означають автоматично монтаж: коротко запитай, що зробити (аналіз, архів, пересилка, редагування, монтаж), "
@@ -1141,12 +1144,18 @@ def _stems(text):
 
 
 def topic_match(chat_id, text):
-    """🧵 Паралельні теми: до якої з недавніх розмов це повідомлення ближче (за спільними словами). → (id, збіг) або (None, 0)."""
+    """🧵 Паралельні теми: до якої з недавніх розмов це повідомлення ближче (за спільними словами). → (id, збіг) або (None, 0).
+    Під час живої розмови (останнє повідомлення до 15 хв тому) не перескакуємо: людина могла просто змінити чи звузити тему,
+    і перенесення в стару розмову забирає в ШІ контекст останніх реплік."""
     w = _stems(text)
     if len(w) < 2:
         return None, 0
     best, score = None, 0
     cur = current_dialog(chat_id)
+    with closing(db()) as con:
+        last = con.execute("SELECT MAX(ts) FROM messages WHERE dialog_id=?", (cur,)).fetchone()
+    if last and last[0] and time.time() - last[0] < 15 * 60:
+        return None, 0
     cur_score = 0
     with closing(db()) as con:
         for d in dialogs_list(chat_id, limit=8):
@@ -1156,7 +1165,7 @@ def topic_match(chat_id, text):
                 cur_score = sc
             elif sc > score:
                 best, score = d["id"], sc
-    return (best, score) if best and score >= 3 and score >= 2 * max(1, cur_score) else (None, 0)
+    return (best, score) if best and score >= 4 and score >= 3 * max(1, cur_score) else (None, 0)
 
 
 async def delete_everywhere(bot, chat_id, db_ids=(), tg_ids=()):
@@ -6536,7 +6545,7 @@ async def blink_button(bot, chat_id, label, cbd):
             return k > 0
         await asyncio.sleep(0.6)
     return True
-SCREEN_CTX_TTL = 20 * 60
+SCREEN_CTX_TTL = 5 * 60  # підказка «пише з розділу …» — лише відразу після екрана, інакше збиває з нової теми
 
 
 SETTINGS_SCREENS = ("m:st", "m:hub:st", "m:set", "m:ntf", "m:hub:btns", "m:btn", "m:acc", "m:backup", "m:lb", "m:hub:svc", "m:svc",
@@ -6559,6 +6568,9 @@ def settings_dialog(chat_id):
 
 def is_settings_screen(screen):
     return bool(screen) and any(screen == p or screen.startswith(p + ":") for p in SETTINGS_SCREENS) and not screen.startswith("m:pl:")
+
+
+SETTINGS_Q_RE = re.compile(r"(?i)налашт|кнопк|увімкн|вимкн|сповіщ|мов[ау]\b|модел|підключ|ключ\b|токен|доступ|резервн|копі[яю]|меню|тем[ау] оформ")
 
 
 def screen_note(chat_id):
@@ -13879,7 +13891,7 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             content = quote_note(quote) + content
             text = f"↩️ «{short_q(quote.replace(chr(10), ' '), 120)}»\n{text}"
         sc = LAST_SCREEN.get(chat_id)
-        if sc and time.time() - sc[3] < SCREEN_CTX_TTL and is_settings_screen(sc[0]):  # ⚙️ розмова з меню налаштувань — в окремий діалог
+        if sc and time.time() - sc[3] < 180 and is_settings_screen(sc[0]) and SETTINGS_Q_RE.search(text):  # ⚙️ питання саме про налаштування — в окремий діалог
             prev, sdid = current_dialog(chat_id), settings_dialog(chat_id)
             if prev != sdid:
                 set_pref(chat_id, "dialog", sdid)
