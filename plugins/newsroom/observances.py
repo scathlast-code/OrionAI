@@ -60,7 +60,7 @@ def grid_rows(btns):
 
 
 def fill_last(rows, extra):
-    """Порожніх клітинок не лишаємо: неповний останній ряд календаря доповнюємо наступними кнопками (📄 Оригінал, ℹ️ Стан…).
+    """Порожніх клітинок не лишаємо: неповний останній ряд календаря доповнюємо наступними кнопками (📄 Файл, ℹ️ Стан…).
     → кнопки, що не влізли (підуть окремим рядом)."""
     extra = list(extra)
     if rows and extra:
@@ -506,7 +506,7 @@ class ObservancesUI:
             label = f"{WD[x.weekday()]} {num}" + (f" {ini}" if ini else "")  # день тижня — обов'язково, у кожній даті
             week.append((label, self.cb("obcp", x.strftime("%Y%m%d"))))
         rows += grid_rows(week)
-        rest = fill_last(rows, [("📄 Оригінал", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
+        rest = fill_last(rows, [("📄 Файл", "url:" + self.cplan_urls()[0]), ("ℹ️ Стан", self.cb("obcps"))])
         rows.append(rest)  # може бути й порожнім — тоді прибираємо нижче (індекси rows[-2:-2] мають лишитися тими самими)
         rows.append([("« Теми дня", self.cb("obh", "m"))])
         month_n = sum(len(v) for k, v in data.items() if k.startswith(f"{y}-{m:02d}"))
@@ -548,7 +548,11 @@ class ObservancesUI:
             if obs:
                 lines += ["", "<b>Теми дня й традиції</b>"] + [f"• {esc(r['title'])}" for r in obs[:12]]
             if day_mode:
-                rows.append([("➕ Свій день", self.cb("oba"))])
+                rp = next((r for r in rows if r and r[0][0] == "🔁 Перепланувати"), None)
+                if rp is not None:  # в одному ряду, по дві: «🔁 Перепланувати» і «➕ Свій день»
+                    rp.append(("➕ Свій день", self.cb("oba")))
+                else:
+                    rows.append([("➕ Свій день", self.cb("oba"))])
         noai = bool(self.store.get("cplan_noai"))
         rows.append([(("✅ " if noai else "▫️ ") + "Без ШІ: лише з файлу плану", self.cb("obcnoai"))])
         t = self.store.get("cplan_t")
