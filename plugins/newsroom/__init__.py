@@ -136,7 +136,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                "переписує за правилами редакції на моделях Оріона, тримає точну довжину, готує зведення за добу й "
                "публікує в канал лише після вашого схвалення.\n\n"
                "Автоматичний рерайт — не фактчек: перед публікацією звіряйте цифри й імена (кнопка «🔎 Звірити» допомагає, але не замінює редактора).")
-    VIEWS = {"tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "fs", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
+    VIEWS = {"mon", "tl", "tv", "tm", "seo", "en", "pll", "cr", "crl", "lv", "yago", "nl", "ws", "wst", "eg", "mz", "mzc", "al", "ow", "ows", "gps", "gpr", "fs", "sty", "styd", "cd", "cds", "pql", "pq", "pqh", "xp", "xps", "ls", "d", "src", "dg", "so", "set", "q", "help", "ver", "len", "rules",
              "L", "Lo", "Ls", "Lsort", "Lbulk", "Le", "Lacc", "Lhelp", "Elst", "Lmerge",
              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "D", "Dm", "Fl", "Fo", "Ff", "Fi", "Fmv", "Fbl", "Tg", "Tgi", "Tp", "Bk", "Bkl",
              "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm", "obau", "slg"}
@@ -1476,7 +1476,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             t, r = ts(f"{d['headline']}\n\n{d['body']}", f"🌐 <b>Переклад новини #{d['id']}</b> — оберіть мову:")
             return None, (t, r + [[("« Чернетка", self.cb("d", x))]])
         if a in ("obh", "obt", "obc", "obd", "ob", "obw", "obz", "obx", "obu", "obm", "oba", "obi", "obl", "obs", "obup", "obws", "obwt",
-                 "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obcnoai", "obsec", "obce", "obcr", "obcd", "obca", "obcw", "obcx", "obcu", "obau", "obcm", "obdy"):
+                 "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obcnoai", "obsec", "obce", "obcr", "obcd", "obca", "obcw", "obcx", "obcu", "obau", "obcm", "obdy", "mon"):
             return await self.obs_route(chat, a, x, y)
         if a in ("dg", "cgo", "cls", "cpop", "cclr", "cday", "cmk", "ctp", "cte", "ctd", "ctn", "ctx", "ctc", "ctl", "cti", "ctz",
                  "csg", "csa", "cly", "cln", "cll", "csp", "csl", "csd", "csn", "cse", "cdt"):

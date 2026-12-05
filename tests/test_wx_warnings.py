@@ -194,3 +194,18 @@ def test_usgs_swpc():
     assert sw and "K5" in sw[0]["uk"]
     warn, _o = OF.split(got + sw)
     assert len(warn) == 2
+
+
+def test_mon_screen(tmp_path):
+    import os
+    from tests.test_plugins_newsroom import make_host
+    from plugins.newsroom import Plugin as News
+    host, bot, _ = make_host(tmp_path, lambda p, n: "{}")
+    p = News(host)
+    from plugins.weather import official as OF
+    OF._STATE["posts"] = [{"src": "МОЗ", "key": "moz", "text": "Увага: спалах кору", "at": time.time(), "url": "https://t.me/mozofficial/1"}]
+    t, rows = p.mon_screen(1)
+    assert "Огляд джерел" in t and any("Попередження" in b[0] for r in rows for b in r)
+    t2, _ = p.mon_section(1, "alerts")
+    assert "спалах кору" in t2
+    OF._STATE["posts"] = []

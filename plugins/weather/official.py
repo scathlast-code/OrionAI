@@ -451,7 +451,8 @@ async def refresh_social(c, now: float | None = None) -> list[dict]:
     """Facebook, Instagram, X відомств і організацій — через Apify, не частіше ніж раз на 6 год (інакше кешоване)."""
     import os
     tok = os.environ.get("APIFY_TOKEN", "")
-    if not tok:
+    # 💸 Витрати Apify — лише за згодою власника (журнал, «Дозволи»): без OFFICIAL_APIFY=1 соцмережі через Apify не читаємо
+    if not tok or os.environ.get("OFFICIAL_APIFY") != "1":
         return []
     if time.time() - _STATE.get("social_t", 0) < SOCIAL_EVERY:
         return list(_STATE.get("social") or [])
@@ -773,7 +774,8 @@ def status_text(esc=html.escape) -> str:
         rows.append(f"{'✅' if h.get(key) else '❔'} {esc(name)} · {esc(url.split('/')[2])}")
     ok = _STATE.get("soc_ok") or {}
     for net, icon in (("fb", "📘 Facebook"), ("ig", "📸 Instagram"), ("x", "𝕏 X")):
-        rows.append(f"{'✅' if ok.get(net) else '❔'} {icon} відомств і організацій · через Apify, раз на 6 год")
+        rows.append(f"{'✅' if ok.get(net) else '⏸'} {icon} відомств і організацій · через Apify, раз на 6 год"
+                    + ("" if ok.get(net) else " · вимкнено, доки ви не дозволите витрати Apify"))
     rows.append("❔ WhatsApp-канали й Threads · без входу їх прочитати не можна")
     return "\n".join(rows)
 

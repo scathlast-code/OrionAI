@@ -1482,6 +1482,33 @@ class ObservancesUI:
                 break
         return msg
 
+    MON_SECTIONS = [("alerts", "⚠️ Попередження"), ("official", "🇺🇦 Офіційно"), ("world", "🌍 Світ"),
+                    ("sci_ua", "🔬 Наука · Україна"), ("sci_world", "🔬 Наука · світ"), ("nature", "🌲 Заповідники й нацпарки"),
+                    ("space_ua", "🚀 Космос · Україна"), ("space_world", "🚀 Космос · світ"), ("media", "📰 Світові медіа")]
+
+    def mon_screen(self, chat):
+        """📡 Моніторинг за добу: міністерства, служби, Рада й комітети, міжнародні організації, наука, космос, нацпарки, медіа."""
+        from plugins.weather import official as OF
+        OF.refresh_bg(getattr(self.host, "ask_ai", None))
+        g = OF.split(OF.cached(), with_world="all")
+        n = sum(len(v) for v in g.values())
+        text = (f"📡 <b>Огляд джерел за добу</b> · {n}" if n else
+                "📡 <b>Огляд джерел за добу</b>\n\nДжерела ще читаються (це кілька хвилин після запуску) — відкрийте за хвилину.")
+        btns = [(f"{t} · {len(g[k])}", self.cb("mon", k)) for k, t in self.MON_SECTIONS if g.get(k)]
+        rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+        rows.append([("🗂 Джерела", self.cb("mon", "src")), ("« Теми дня", self.cb("obh"))])
+        return text, rows
+
+    def mon_section(self, chat, key):
+        from plugins.weather import official as OF
+        if key == "src":
+            return ("📡 <b>Що читає моніторинг</b>\n\n" + OF.status_text(esc))[:4000], [[("« Огляд джерел", self.cb("mon"))]]
+        g = OF.split(OF.cached(), with_world="all")
+        items = g.get(key) or []
+        title = dict(self.MON_SECTIONS).get(key, key)
+        body = "\n".join(OF.lines(items, esc, cap=40)) or "За добу нічого."
+        return html_cut(f"<b>{title} · {len(items)}</b>\n\n" + body, 4000), [[("« Огляд джерел", self.cb("mon"))]]
+
     def obs_section(self, chat, key, ymd):
         """Повний розділ дня (астрономія, астрологія, сад-город) — з джерелом після кожного рядка."""
         d = dt.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
@@ -1651,7 +1678,7 @@ class ObservancesUI:
                     btns.append(self.jump_target(k, d))
             rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]  # по 2 — щоб назви вміщались повністю
             rows.append([("⚠️ Важливі попереду", self.cb("obup")), ("🔔 Попередження", self.cb("obws"))])
-        rows.append([(f"⚙️ Меню {'▾' if m_open else '▸'}", self.cb("obh", flip("m")))])
+        rows.append([("📡 Огляд джерел", self.cb("mon")), (f"⚙️ Меню {'▾' if m_open else '▸'}", self.cb("obh", flip("m")))])
         if m_open:
             rows += [[("📅 Сьогодні", self.cb("obt", "day")), ("🗓 Тиждень", self.cb("obt", "week"))],
                      [("📆 Місяць", self.cb("obt", "month")), ("🎆 Рік", self.cb("obt", "year"))],
@@ -1741,25 +1768,13 @@ class ObservancesUI:
         await self.ensure_garden(d)
         self.verify_bg(d)  # перевірка джерелами — у фоні, щоб зведення відкривалось одразу
         self.extras_bg(d)  # традиції, астрономія, астрологія — теж у фоні
-        extra = []
-        try:  # ⚠️ попередження й 🏛 офіційне за добу: міністерства, служби, ОП, Рада, GreenPost (оновлюється у фоні)
+        try:  # 📡 моніторинг (міністерства, служби, світ, наука, космос…) — оновлюється у фоні; показ — окремим меню «📡 Огляд джерел»
             from plugins.weather import official as OF
             OF.refresh_bg(getattr(self.host, "ask_ai", None))
             self.official_to_newsroom(OF)
-            g_ = OF.split(OF.cached(), with_world="all")
-            # 🇺🇦 українське й 🌍 міжнародне — окремими розділами поруч; 🔗 — та сама тема в іншому розділі
-            for key, title, items in (("alerts", "⚠️ Попередження", g_["alerts"]), ("official", "🇺🇦 Офіційно", g_["official"]),
-                                      ("world", "🌍 Світ", g_["world"]), ("sci_ua", "🔬 Наука · Україна", g_["sci_ua"]),
-                                      ("sci_world", "🔬 Наука · світ", g_["sci_world"]), ("nature", "🌲 Заповідники й нацпарки", g_["nature"]),
-                                      ("space_ua", "🚀 Космос · Україна", g_["space_ua"]), ("space_world", "🚀 Космос · світ", g_["space_world"]),
-                                      ("media", "📰 Світові медіа", g_["media"])):
-                if items:
-                    ls = OF.lines(items, esc, cap=12)
-                    if len(items) > 12:
-                        ls.append(f"… ще {len(items) - 12}")
-                    extra.append((key, f"{title} • {len(items)}", ls))
         except Exception:  # noqa: BLE001
             log.info("офіційні джерела", exc_info=True)
+        extra = []
         return self.obs_home(chat, weather=wx_text, only=only, limit=limit, extra=extra)
 
     def official_to_newsroom(self, OF):
@@ -2360,6 +2375,8 @@ class ObservancesUI:
             return await self.cplan_edit_route(chat, a, x)
         if a == "obcr":
             return None, self.cplan_replan(chat, x)
+        if a == "mon":
+            return None, (self.mon_section(chat, x) if x else self.mon_screen(chat))
         if a == "obsec":
             k, _, ymd = (x or "").partition(".")
             return None, self.obs_section(chat, k, ymd or self.today().strftime("%Y%m%d"))
