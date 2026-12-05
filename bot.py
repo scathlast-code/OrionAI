@@ -223,6 +223,16 @@ CATALOG = {
         "models_url": "developers.cloudflare.com/workers-ai/models",
         "limit": None,
     },
+    "github": {  # GitHub Models — та сама підписка, що й Copilot: безкоштовно з будь-яким акаунтом GitHub, ліміт на кожну модель
+        "title": "GitHub Models",
+        "base_url": "https://models.github.ai/inference",
+        "key_env": "GITHUB_MODELS_TOKEN",
+        "model": "openai/gpt-4.1-mini",
+        "free": True,
+        "site": "github.com/settings/personal-access-tokens",
+        "models_url": "github.com/marketplace?type=models",
+        "limit": ("day", 150),
+    },
     "cohere": {
         "title": "Cohere",
         "base_url": "https://api.cohere.ai/compatibility/v1",
@@ -245,7 +255,7 @@ CATALOG = {
     },
 }
 
-DEFAULT_ORDER = "gemini,groq,mistral,nvidia,ollama_cloud,openrouter,cloudflare,cohere,ollama_local"
+DEFAULT_ORDER = "gemini,github,groq,mistral,nvidia,ollama_cloud,openrouter,cloudflare,cohere,ollama_local"
 
 
 def _kv_soft(key):
@@ -4238,6 +4248,7 @@ AVA_OFFICIAL = {
     "groq": ("groq", "https://groq.com/"), "mistral": ("mistralai", "https://mistral.ai/"), "nvidia": ("NVIDIA", "https://www.nvidia.com/"),
     "ollama_cloud": ("ollama", "https://ollama.com/"), "ollama_local": ("ollama", "https://ollama.com/"),
     "cloudflare": ("cloudflare", "https://www.cloudflare.com/"), "cohere": ("cohere-ai", "https://cohere.com/"),
+    "github": ("github", "https://github.com/marketplace?type=models"),
 }
 AVA_FOUND = {}  # pid -> [(назва, data:image)] — знайдені офіційні картинки (кеш на час роботи)
 
@@ -13661,10 +13672,10 @@ async def send_media(bot, chat_id, items):
 
 
 BADGE = {"gemini": "🔵", "openrouter": "🟣", "groq": "🟠", "mistral": "🔴", "nvidia": "🟢", "ollama_cloud": "⚫", "ollama_local": "🟤",
-         "cloudflare": "🟡", "cohere": "⚪"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
+         "cloudflare": "🟡", "cohere": "⚪", "github": "⬛"}  # «аватар» моделі в чаті Telegram (у застосунку — кружечки тих самих кольорів)
 NAMES = {"gemini": r"джеміні|джемені|гемін[іи]|gemini", "openrouter": r"опен ?роутер|openrouter", "groq": r"грок|groq",
          "mistral": r"містрал[ья]?|mistral", "nvidia": r"нвідіа|nvidia", "cohere": r"кохер|cohere", "cloudflare": r"клаудфлер|cloudflare",
-         "ollama_local": r"ollama|оллама|олама"}
+         "github": r"гітхаб|github|копайлот|copilot", "ollama_local": r"ollama|оллама|олама"}
 
 
 def addressed_model(text):
