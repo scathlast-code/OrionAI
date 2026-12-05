@@ -175,7 +175,7 @@ def test_http_routes(tmp_path, monkeypatch):
     app = Starlette(routes=p.routes("sekret"))
     c = TestClient(app)
     r = c.post("/sekret/newsroom/ingest", json={"text": "Новина з n8n про подію в Одесі сьогодні", "source": "n8n"})
-    assert r.json()["ok"] and r.json()["status"] == "queued"
+    assert r.json()["ok"] and r.json()["status"] == "offered"  # без дозволу користувача — лише пропозиція, не рерайт
     assert c.post("/sekret/newsroom/ingest", json={"text": "Новина з n8n про подію в Одесі сьогодні"}).json()["status"] == "duplicate"
     monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "vt")
     monkeypatch.setenv("WHATSAPP_APP_SECRET", "as")
