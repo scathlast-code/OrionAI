@@ -292,3 +292,28 @@ def test_person_does_shows_plan_and_tasks(tmp_path):
         con.execute("INSERT INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) VALUES(0,0,'task','Новий день','бот','Валентин','',?,?,'Новий день','Сайт','k2')", (_t.time(), fut))
     t3, _r = p.does_screen(1, k)
     assert "Старий день" not in t3 and "Новий день" in t3, t3
+
+
+def test_expired_tasks_roll_or_archive(tmp_path):
+    import datetime as dt
+    import time as _t
+    from contextlib import closing
+    from plugins import Host as H
+    from plugins.editorial import Plugin
+    h = H(data_dir=str(tmp_path), admins=lambda: [1], is_admin=lambda u: True)
+    nxt = {dt.date(2027, 11, 20): [{"title": "Всесвітній день дитини", "kind": "day"}],
+           dt.date(2027, 4, 2): [{"title": "Великдень", "kind": "day"}]}  # перехідне свято — інша дата
+    news = N(store=N(get=lambda k: {}), obs_on=lambda d, *a, **k: nxt.get(d, []), _tkey=lambda t: (t or "").lower())
+    h.extra["plugin"] = lambda pid: news if pid == "news" else None
+    p = Plugin(h)
+    with closing(p.db()) as con, con:
+        for key, text, day, where, chat in (("a", "Всесвітній день дитини", "2026-11-20", "", 0), ("b", "Великдень", "2026-04-05", "", 0),
+                                             ("c", "Вигаданий день", "2026-11-21", "", 0), ("d", "Сайт: тема", "2026-11-21", "Сайт", 0),
+                                             ("e", "Написати звіт", "2026-11-25", "", -100)):
+            con.execute("INSERT INTO items(chat,msg,kind,text,author,who,url,at,day,reason,where_,key) VALUES(?,0,'task',?,'контент-план','Валентин','',?,?,'',?,?)",
+                        (chat, text, _t.time(), day, where, key))
+    moved, archived = p.expire_tasks(dt.date(2026, 12, 5))
+    assert (moved, archived) == (2, 5)
+    with closing(p.db()) as con:
+        live = {(r["text"], r["day"], r["who"]) for r in con.execute("SELECT * FROM items WHERE hidden=0")}
+    assert live == {("Всесвітній день дитини", "2027-11-20", ""), ("Великдень", "2027-04-02", "")}  # без виконавців
