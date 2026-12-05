@@ -30,7 +30,7 @@ DATA = Path(__file__).parent / "data"
 GP_SRC = "🌱GreenPost"
 GP_USER = "greenpostua"
 ARCH_V = 1
-DAYS_V = 1
+DAYS_V = 2  # +1: файл тем із архіву раніше був відсутній — імпорт ішов порожнім
 STYLE_FROM = dt.datetime(2022, 4, 1).timestamp()
 MONTHS_GEN = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"]
 
