@@ -378,20 +378,36 @@ class DeskUI:
         queries, _h = self.mode_queries(key)
         hours = max(2, int(cfg.get("iv", 3600) // 3600) + 2) if cfg.get("last") else 24
         cands = await self.web_candidates(queries, hours)
-        new = []
+        new, seen = [], []
+        t0 = time.time()
         for c in cands:
             k = "f:" + (c.get("url") or normalize(c["title"])[:200])
-            if self.desk.q("SELECT 1 FROM finds WHERE key=?", (k,)):
-                continue  # уже бачили — не повторюємо в сповіщенні
+            old = self.desk.q("SELECT id, title, url, found FROM finds WHERE key=? AND status!='deleted'", (k,))
+            if old:  # уже знаходили — не як нове, а як довідка з історії моніторингу
+                seen.append(old[0])
+                continue
             fid = self.desk.add_find("topic", key, c)
             if fid and self.desk.matches_topic(t, c.get("title", "") + " " + c.get("snippet", "")):
                 new.append(fid)
+        hist = {r["id"]: r for r in seen}  # + раніше знайдене з тих самих історій (схожі матеріали), що й нове
+        for fid in new:
+            f = self.desk.find(fid)
+            if f and f.get("story_id"):
+                for r in self.desk.q("SELECT id, title, url, found FROM finds WHERE story_id=? AND found<? AND status!='deleted' ORDER BY found DESC LIMIT 3",
+                                     (f["story_id"], t0 - 60)):
+                    hist.setdefault(r["id"], r)
         w = self.topic_watch()
         if key in w:
             w[key]["last"] = time.time()
             self.store.set("topic_watch", w)
         if new:
             text, rows = self.finds_screen("topic", key, "prio", 0, only_ids=new, title=f"🔔 {t['title']} · нового {len(new)}")
+            if hist:
+                hl = sorted(hist.values(), key=lambda r: -(r["found"] or 0))[:6]
+                text = (text + "\n\n📚 <b>З історії моніторингу</b> — уже знаходив раніше:\n"
+                        + "\n".join(f"• {time.strftime('%d.%m', time.localtime(r['found'] or 0))} · "
+                                     + (f"<a href=\"{esc(r['url'])}\">{esc(short(r['title'], 80))}</a>" if r.get("url") else esc(short(r["title"], 80)))
+                                     for r in hl))[:4000]
             if cfg.get("chat"):
                 await self.host.notify(int(cfg["chat"]), text, rows)
             else:

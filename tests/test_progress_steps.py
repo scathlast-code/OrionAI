@@ -58,5 +58,6 @@ def test_gemini_fallback_reason_is_specific():
     exec(compile(ast.Module(body=[fn], type_ignores=[]), str(SRC), "exec"), ns)
     assert "503" in ns["gem_why"](503, '{"error":{"message":"This model is currently experiencing high demand"}}', "m")
     assert "за хвилину" in ns["gem_why"](429, "Resource exhausted", "m")
-    assert "денний" in ns["gem_why"](429, "quota per day exceeded", "m")
-    assert ns["GEM_WHY"]["m"][0].startswith("денний")
+    assert "внутрішній збій" in ns["gem_why"](500, "", "m") and "забагато людей" in ns["gem_why"](503, "", "m")
+    assert "денну" in ns["gem_why"](429, "quota per day exceeded", "m")
+    assert ns["GEM_WHY"]["m"][0].startswith("на сьогодні")

@@ -650,7 +650,7 @@ class Plugin(GreetUI, Base):
             planned = con.execute("SELECT COUNT(*) FROM posts WHERE on_=1").fetchone()[0]
         lines += ["", f"📤 Що й коли писати в ці чати: {'заплановано ' + str(planned) if planned else 'нічого не заплановано'}."]
         rows.append([(f"📤 Що й коли писати · {planned}", self.cb("po"))])
-        rows.append([("➕ Із чатів, де є бот", self.cb("chadd"))])
+        rows.append([("➕ Із чатів, де є бот", self.cb("chadd")), ("👁 Де бот бере участь", "m:cm:wh")])
         if rs:
             rows.append([("🗑 Видалити групу", self.cb("chdel"))])
         rows.append([("« Редакція", self.cb())])

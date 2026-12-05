@@ -129,6 +129,7 @@ class Community:
         self.flood = defaultdict(lambda: deque(maxlen=50))
         self.last_wa_poll = 0
         self.mt_getter = None   # () -> MTProto службового акаунта (читає історію, коли бота додають)
+        self.extra_ids = None   # () -> id груп, які бот знає з інших розділів (редакційні чати) — для звірки з Telegram
         self._backfilling = set()
         self.init_db()
         from priority import Ranks
@@ -1420,6 +1421,86 @@ class Community:
         rows = self.q(q)
         return sorted(rows, key=lambda r: -self.ranks.score("c", r["id"]))  # 🏆 важливіші — вище
 
+    async def verify_all(self):
+        """👁 Звірка з самим Telegram: у яких групах і каналах бот справді є, з якою роллю, скільки там людей і чи бачить
+        він усі повідомлення. Перевіряємо кожен відомий чат (зареєстровані + редакційні + ті, де бот бачив повідомлення):
+        Bot API не дає списку «усіх чатів бота», тож нові чати бот дізнається, коли його додають чи коли там щось пишуть."""
+        if not self.bot:
+            return False
+        me = await self.bot.get_me()
+        self.gset("read_all", bool(getattr(me, "can_read_all_group_messages", False)))
+        ids = {r["chat_id"] for r in self.q("SELECT chat_id FROM cm_chats WHERE platform='tg'")}
+        try:
+            ids |= {str(x) for x in (self.extra_ids() if self.extra_ids else [])}
+        except Exception:  # noqa: BLE001
+            pass
+        for cid_ in ids:
+            if not str(cid_).lstrip("-").isdigit():
+                continue
+            key = f"tg:{cid_}"
+            try:
+                ch = await self.bot.get_chat(int(cid_))
+                mem = await self.bot.get_chat_member(int(cid_), me.id)
+                st = mem.status
+            except Exception as e:  # noqa: BLE001 — бота там немає або чат зник
+                if self.q("SELECT id FROM cm_chats WHERE id=?", (key,), one=True):
+                    self.x("UPDATE cm_chats SET state='left' WHERE id=?", (key,))
+                log.info("звірка %s: %s", cid_, e)
+                continue
+            if st in ("left", "kicked"):
+                if self.q("SELECT id FROM cm_chats WHERE id=?", (key,), one=True):
+                    self.x("UPDATE cm_chats SET state='left' WHERE id=?", (key,))
+                continue
+            rights = await self.tg_rights(int(cid_))
+            self.register("tg", int(cid_), ch.title or str(cid_), ch.type, None, rights)
+            try:
+                n = await self.bot.get_chat_member_count(int(cid_))
+            except Exception:  # noqa: BLE001
+                n = None
+            r = self.q("SELECT stats FROM cm_chats WHERE id=?", (key,), one=True)
+            stt = json.loads((r or {}).get("stats") or "{}")
+            stt.update(status=st, checked=time.time(), **({"members": n} if n is not None else {}))
+            self.x("UPDATE cm_chats SET stats=? WHERE id=?", (json.dumps(stt), key))
+        self.gset("where_checked", time.time())
+        return True
+
+    def scr_where(self):
+        """👁 Де бот бере участь — за даними самого Telegram (після звірки)."""
+        rows_ = self.q("SELECT * FROM cm_chats WHERE platform='tg' ORDER BY state, kind, title")
+        act = [r for r in rows_ if r["state"] == "active"]
+        gone = [r for r in rows_ if r["state"] != "active"]
+        read_all = self.gget("read_all", False)
+        chk = self.gget("where_checked", 0)
+        L = ["👁 <b>Де бот бере участь</b>", f"<i>Звірено з Telegram: {time.strftime('%d.%m %H:%M', time.localtime(chk)) if chk else 'ще не звіряли'}</i>", ""]
+        role = {"administrator": "адмін", "creator": "власник", "member": "учасник", "restricted": "обмежений"}
+
+        def line(r):
+            st = json.loads(r["stats"] or "{}")
+            rg = json.loads(r["rights"] or "{}")
+            sees = "бачить усе" if (read_all or rg.get("admin") or r["kind"] == "channel") else "бачить лише команди й відповіді боту"
+            return (f"{KIND.get(r['kind'], '👥')} <b>{esc(r['title'] or r['chat_id'])}</b> · {KIND_T.get(r['kind'], r['kind'])} · "
+                    f"{role.get(st.get('status'), 'роль невідома')}" + (f" · 👤 {st['members']}" if st.get("members") else "")
+                    + (f" · {sees}" if r["kind"] != "channel" else ""))
+        grp = [r for r in act if r["kind"] != "channel"]
+        chans = [r for r in act if r["kind"] == "channel"]
+        if grp:
+            L += [f"<b>💬 Групи · {len(grp)}</b>"] + [line(r) for r in grp] + [""]
+        if chans:
+            L += [f"<b>📢 Канали · {len(chans)}</b>"] + [line(r) for r in chans] + [""]
+        if not act:
+            L.append("Telegram не підтвердив жодної групи чи каналу. Додайте бота — він побачить це сам.")
+        if gone:
+            L.append(f"<i>Колись був, зараз ні ({len(gone)}): " + ", ".join(esc(r["title"] or r["chat_id"]) for r in gone[:10]) + "</i>")
+        if grp and not read_all and any(not json.loads(r["rights"] or "{}").get("admin") for r in grp):
+            L += ["", "ℹ️ Де бот «бачить лише команди й відповіді», Telegram не показує йому звичайні повідомлення. "
+                  "Щоб моніторив усе: зробіть бота адміністратором групи або вимкніть Group Privacy у @BotFather."]
+        L += ["", "<i>Telegram не дає ботам списку всіх чатів — бот дізнається про чат, коли його туди додають або коли там пишуть, "
+              "і щоразу звіряє кожен відомий чат кнопкою нижче.</i>"]
+        rows = [[("🔄 Перевірити в Telegram", "m:cm:whv")]]
+        rows += [[(f"⚙️ {short(r['title'] or r['chat_id'], 30)}", f"m:cm:c:{r['id']}")] for r in act[:12]]
+        rows.append([("« Спільноти", "m:cm")])
+        return "\n".join(L)[:4000], rows
+
     def scr_table(self):
         rows_ = self.table_rows()
         left = self.q("SELECT COUNT(*) n FROM cm_chats WHERE state!='active'", one=True)["n"]
@@ -1502,8 +1583,9 @@ class Community:
         if plat == "ig":
             extra.append(("📸 Коментарі Instagram", "m:cm:igon"))
         rows += [extra] if extra else []
+        rows.insert(0, [("👁 Де бот бере участь", "m:cm:wh")])
         if cs:
-            rows.insert(0, [(f"📋 Таблиця: де бот ({len(cs)})", "m:cm:tb")])
+            rows.insert(1, [(f"📋 Таблиця: де бот ({len(cs)})", "m:cm:tb")])
             rows.append([("👤 Хто що може (усюди)", "m:cm:pl:*"), ("🏷 Групи учасників", "m:cm:grs")])
         rows.append([("➕ Як додати бота", "m:cm:how"), (("🔒" if self.only_owner_add() else "🔓") + " Хто може додавати", "m:cm:own")])
         return "\n".join(lines), rows
@@ -1713,6 +1795,10 @@ class Community:
             return None, self.scr_list()
         if a == "how":
             return None, self.scr_how()
+        if a in ("wh", "whv"):  # 👁 де бот бере участь; звіряємо з Telegram, якщо просять або давно не звіряли
+            if a == "whv" or time.time() - (self.gget("where_checked", 0) or 0) > 1800:
+                await self.verify_all()
+            return ("🔄 Звірено з Telegram" if a == "whv" else None), self.scr_where()
         if a == "tb":
             return None, self.scr_table()
         if a == "tbm":
