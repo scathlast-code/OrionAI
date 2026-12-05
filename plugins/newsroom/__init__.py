@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 
 from plugins import Plugin as Base, esc
-from .engine import Engine, length_of, region_key
+from .engine import Engine, length_of, region_key, strip_cites
 from .feeds import FeedError, fetch, parse, public_https
 from .store import Store
 from .lists import Lists, display_ref, passes
@@ -1074,7 +1074,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         head = f"{URGENCY.get(d['urgency'], '')}{'🧾 Зведення' if d['kind'] == 'digest' else '📰 Новина'} #{d['id']} · {STATUS.get(d['status'], d['status'])} · v{d['version']}"
         meta = " · ".join(x for x in [d["region"], d["category"]] if x)
         ln = f"📏 {n} символів" + (f" із {d['target']} {'✅' if n == d['target'] else '❌'}" if d["target"] else "")
-        parts = [head, "", f"<b>{esc(d['headline'])}</b>", "", linkify(d["body"][:2600]), ""]
+        parts = [head, "", f"<b>{esc(d['headline'])}</b>", "", linkify(strip_cites(d["body"])[:2600]), ""]
         if meta:
             parts.append("🗺 " + esc(meta))
         parts.append(ln + (f" · 🤖 {esc(d['model'])}" if d["model"] else ""))
