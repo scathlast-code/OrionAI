@@ -1105,6 +1105,32 @@ FB_STORY_ACTOR = "codenest~facebook-story-downloader"
 
 
 APIFY_LAST = {}  # пояснення сервісу Apify, коли він нічого не повернув
+import contextvars as _cv
+APIFY_SPENT = _cv.ContextVar("apify_spent", default=None)  # 💰 вартість запусків Apify у цьому завантаженні (список $)
+
+
+async def apify_summary(costs):
+    """💰 Після завантаження через Apify: скільки коштувало, скільки лишилось і на скільки ще таких вистачить до кінця місяця."""
+    token = apify_token()
+    cost = sum(costs)
+    line = f"💰 Apify: це завантаження коштувало <b>${cost:.3f}</b>"
+    try:
+        async with httpx.AsyncClient(timeout=15, trust_env=False) as c:
+            r = await c.get("https://api.apify.com/v2/users/me/limits", params={"token": token})
+        d = (r.json() or {}).get("data") or {}
+        used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
+        cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
+        end = ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
+    except Exception as exc:  # noqa: BLE001
+        log.info("Apify баланс: %s", exc)
+        return line + "."
+    if not cap:
+        return line + f" · витрачено цього місяця ${used:.2f}."
+    left = max(cap - used, 0)
+    more = int(left // cost) if cost > 0 else None
+    return (line + f"\nЗалишок: <b>${left:.2f}</b> з ${cap:.2f}"
+            + (f" — вистачить ще приблизно на <b>{more}</b> таких" if more is not None else "")
+            + (f" до {end[8:10]}.{end[5:7]}" if end else " до кінця місяця") + ".")
 
 
 async def apify_run(actor, payload, timeout=240):
@@ -1131,6 +1157,16 @@ async def apify_run(actor, payload, timeout=240):
             data = d.json() if d.status_code < 400 else []
             rows = [row for row in (data if isinstance(data, list) else []) if isinstance(row, dict)]
     log.warning("Apify %s: стан %s · %s · рядків %d", actor, status, msg[:300], len(rows))
+    spent = APIFY_SPENT.get()
+    if spent is not None and run.get("id"):
+        try:  # вартість запуску Apify дораховує за кілька секунд після завершення
+            await asyncio.sleep(3)
+            async with httpx.AsyncClient(timeout=15, trust_env=False) as c2:
+                rr = await c2.get(f"https://api.apify.com/v2/actor-runs/{run['id']}", params={"token": token})
+            spent.append(float(((rr.json() or {}).get("data") or {}).get("usageTotalUsd") or run.get("usageTotalUsd") or 0))
+        except Exception as exc:  # noqa: BLE001
+            log.info("Apify вартість: %s", exc)
+            spent.append(float(run.get("usageTotalUsd") or 0))
     if rows:
         return rows
     low = msg.lower()

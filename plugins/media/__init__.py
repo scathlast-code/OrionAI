@@ -2318,7 +2318,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         status = await self._status(chat, self.gmsg.get(chat), f"🔎 Шукаю: <b>{esc(src)}</b>…")
         url = await M.resolve_share(url)
         with tempfile.TemporaryDirectory(prefix="orion-media-") as work:
-            items = await M.inspect_link(url, Path(work))
+            items = await self.inspect_paid(chat, url, Path(work))
         job = Job(secrets.token_hex(4), url, items[:QUICK_MAX])
         dq = self.pref(chat, "q", "ask")
         job.options.height = int(dq) if dq.isdigit() and dq != "0" else (0 if dq == "0" else 1080)
@@ -2619,7 +2619,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 await self.already(chat, old, self.cur_url.get(chat) or url, self.instr.get(chat))
                 return
             with tempfile.TemporaryDirectory(prefix="orion-media-") as work:
-                items = await M.inspect_link(url, Path(work))
+                items = await self.inspect_paid(chat, url, Path(work))
         except M.URLDenied as exc:
             self.bad_add(chat, self.cur_url.get(chat) or url, str(exc))
             await self._status(chat, status, f"⚠️ {esc(str(exc))}")
@@ -3588,6 +3588,27 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         except (JobError, ImportError) as exc:
             await self._status(chat, status, f"⚠️ Розпізнати не вдалося: {esc(str(exc)[:300])}", [[("« Медіа", self.cb())]])
 
+    async def inspect_paid(self, chat, url, work):
+        """Пошук медіа; якщо знадобився Apify — окремим тихим повідомленням: ціна, залишок, на скільки ще вистачить."""
+        tok = M.APIFY_SPENT.set([])
+        try:
+            items = await M.inspect_link(url, work)
+            costs = list(M.APIFY_SPENT.get() or [])
+        finally:
+            M.APIFY_SPENT.reset(tok)
+        if costs:
+            async def tell():  # після самого завантаження: чекаємо, поки файли дійдуть
+                for _ in range(240):
+                    await asyncio.sleep(2.5)
+                    if not self.busy(chat):
+                        break
+                try:
+                    await self.host.notify(chat, await M.apify_summary(costs), None)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._bg_soft(tell())
+        return items
+
     def start_inspect(self, chat, url):
         if self.busy(chat):
             return "⏳ Попереднє завдання ще триває", None
@@ -3597,7 +3618,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
     async def inspect(self, chat, url):
         url = await M.resolve_share(url)
         with tempfile.TemporaryDirectory(prefix="orion-media-") as work:
-            items = await M.inspect_link(url, Path(work))
+            items = await self.inspect_paid(chat, url, Path(work))
         self.jobs[chat] = Job(secrets.token_hex(4), url, items[:300])
         t, rows = self.job_screen(chat)
         await self.host.notify(chat, t, rows)
