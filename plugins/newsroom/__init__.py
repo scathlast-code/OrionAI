@@ -1066,6 +1066,22 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
     def desk_cb_list(self, back):
         return self.cb("Fl", back["origin"], back["ref"], "prio")
 
+    async def send_ru(self, chat, d):
+        """🔤 Стаття російською — окремим повідомленням (факти, імена й цифри без змін; посилання ті самі)."""
+        try:
+            tr, _m = await self.engine._json(
+                "Переклади новину російською мовою. Факти, імена, цифри, посилання й емодзі — без змін, назви українських населених пунктів — у "
+                "загальноприйнятій російській транслітерації. Відповідай ЛИШЕ JSON {\"headline\": \"…\", \"body\": \"…\"}.\n\n"
+                + json.dumps({"headline": d["headline"], "body": d["body"]}, ensure_ascii=False), "Ти — перекладач новин.", "🔤 Переклад RU")
+            head, body = str(tr.get("headline") or "").strip(), str(tr.get("body") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            log.info("RU translation failed: %s", exc)
+            head = body = ""
+        if not body:
+            return await self.host.notify(chat, "⚠️ Не вдалося перекласти російською — моделі зараз недоступні. Спробуйте ще раз.")
+        text = f"🔤 <b>Російською · #{d['id']}</b>\n\n<b>{esc(head)}</b>\n\n{linkify(body)}"
+        await self.host.notify(chat, text[:4096], [[("« Чернетка", self.cb("d", d["id"]))]])
+
     def card(self, did):
         d = self.store.draft(did)
         if not d:
@@ -1108,7 +1124,9 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         if ow:
             rows.append([(f"🗂 Тема вже була · {len(ow)}", self.cb("ow", i))])
             text = text[:3800] + f"\n\n🗂 <i>Ми вже писали на цю тему: {len(ow)} схожих, востаннє {datetime.fromtimestamp(max(r['at'] for r in ow)):%d.%m.%Y}.</i>"
-        rows.append([("🌐 Переклад", self.cb("tr", i)), ("⋯ Ще", self.cb("more", i)), ("« Чернетки", self.cb("ls", "new"))])
+        # 🔤 кожну написану статтю — одним дотиком російською (переклад приходить окремим повідомленням)
+        rows.append([("🔤 Російською", self.cb("trru", i)), ("🌐 Інші мови", self.cb("tr", i))])
+        rows.append([("⋯ Ще", self.cb("more", i)), ("« Чернетки", self.cb("ls", "new"))])
         back = self.store.get(f"draft_finds:{i}")
         if back and back.get("origin"):  # 🔙 до списку знайденого, з якого писали
             rows.append([("🔎 До знайденого списку", self.desk_cb_list(back))])
@@ -1442,6 +1460,12 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             self._bg(self._check(chat, int(x)))
             return "🔎 Звіряю…", ("🔎 <b>Звіряю з вебпошуком</b> — звіт додасться до чернетки й прийде окремим повідомленням.",
                                  [[("« Чернетка", self.cb("d", x))]])
+        if a == "trru":  # 🔤 переклад статті російською
+            d = self.store.draft(int(x))
+            if not d:
+                return "Чернетку не знайдено", None
+            self._bg(self.send_ru(chat, d))
+            return "🔤 Перекладаю…", None
         if a == "tr":  # 🌐 переклад чернетки будь-якою мовою (бот надішле переклад окремим повідомленням)
             d = self.store.draft(int(x))
             ts = self.host.extra.get("translate_screen")

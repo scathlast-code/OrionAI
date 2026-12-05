@@ -205,3 +205,16 @@ def test_monitoring_waits_for_owner_permission(tmp_path):
     assert p.store.item(iid)["status"] == "offered"
     assert p.queue is None or p.queue.empty()  # у роботу не поставлено
     assert calls == []  # ШІ не викликали
+
+
+def test_draft_card_has_russian_button_and_translates(tmp_path):
+    import asyncio as _a
+    host, bot, _ = make_host(tmp_path, lambda p, n: '{"headline":"Заголовок RU","body":"Текст по-русски https://greenpost.ua/a"}')
+    from plugins.newsroom import Plugin as News
+    p = News(host)
+    did = p.store.add_draft(0, {"headline": "Заголовок", "body": "Текст статті", "sources": []})
+    t, rows = p.card(did)
+    assert any(b[0] == "🔤 Російською" for r in rows for b in r)
+    _a.run(p.send_ru(1, p.store.draft(did)))
+    sent = str(bot.sent)
+    assert "Заголовок RU" in sent, sent[-500:]
