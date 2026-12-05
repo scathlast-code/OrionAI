@@ -16,6 +16,14 @@ html.gp-light{--bg:#ffffff;--card:color-mix(in srgb,#93D09B 16%,#ffffff);--txt:#
   --acc:#277055;--acct:#ffffff;--acx:#277055}
 html.gp-dark{--bg:#277055;--card:color-mix(in srgb,#ffffff 10%,#277055);--txt:#ffffff;--hint:color-mix(in srgb,#93D09B 75%,#ffffff);
   --acc:#93D09B;--acct:#277055;--acx:#93D09B}
+@font-face{font-family:Lora;src:url(/app/font/Lora-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:Lora;src:url(/app/font/Lora-Bold.ttf) format("truetype");font-weight:600 800;font-display:swap}
+@font-face{font-family:Lora;src:url(/app/font/Lora-BoldItalic.ttf) format("truetype");font-style:italic;font-weight:400 800;font-display:swap}
+button,input,textarea,select{font-family:inherit}
+code,pre{font-family:ui-monospace,Menlo,monospace}
+/* Lora всюди: часто жирний (назви, пункти, заголовки), іноді «рукописний» курсив (підказки, примітки, цитати) */
+.cell .lb,.foldh,.seg button,nav button,.badge,.card b,.card strong,.sec{font-weight:700}
+.card i,.card em,.bub i,.bub em,.rowhint,.cell small,.typing,blockquote{font-style:italic}
 .top h1{font-weight:700;color:var(--txt)}
 .sec{color:var(--acx);font-weight:650}
 .card a,.bub a{color:var(--acx)}
