@@ -466,3 +466,11 @@ def test_fake_site_smm_days_purged(tmp_path):
     titles = {r["title"] for r in p.obs_on(dt.date(2026, 12, 7))} | {r["title"] for r in p.obs_on(dt.date(2026, 12, 5))}
     assert "день сайту" not in titles and "день СММ" not in titles and "Всесвітній день ґрунтів" in titles
     assert [i["title"] for i in p.store.get("cplan_data")["2026-12-07"]] == ["Пост про ліс"]
+
+
+def test_same_topic_dedup():
+    from plugins.newsroom.observances import ObservancesUI as O
+    assert O.same_topic("Всесвітній день української хустки", "День української хустки")
+    assert O.same_topic("Всесвітній день ґрунтів", "Міжнародний день ґрунтів")
+    assert not O.same_topic("Міжнародний день волонтера", "Міжнародний день цивільної авіації")
+    assert not O.same_topic("День матері", "День матері-героїні")
