@@ -23,6 +23,7 @@ def test_panel_screens_and_settings(tmp_path):
         assert want in labels, labels
     _x, (t, rows) = asyncio.run(p.route(None, None, 1, ["vp", tok, "sl", "en"]))
     assert "English" in t and any(b[0] == "● 🇬🇧 English" for r in rows for b in r)
+    assert any(b[0].endswith("Російською") for r in rows for b in r)
     asyncio.run(p.route(None, None, 1, ["vp", tok, "sp", "t"]))
     asyncio.run(p.route(None, None, 1, ["vp", tok, "sf", "l"]))
     v = p._vids()[tok]
