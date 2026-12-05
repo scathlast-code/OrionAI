@@ -10272,7 +10272,7 @@ HUBS = {
         ("🔗 UTM-мітки", "m:utm", 0, "open"),
         ("📥 Збір текстів", "m:col", 0, "open"),
     ]),
-    "zap": ("📓 Записник", "Завдання й нотатки разом: що зробити (з датою — завдання) і що запам'ятати (без дати — нотатка).", [
+    "zap": ("📓 Записник", "", [  # пояснення не показуємо (є в «❔ Що це»)
         ("⏰ Завдання", "m:tl", 6, "all"),
         ("📝 Нотатки", "m:nt", 6, "all"),
     ]),
@@ -10538,7 +10538,7 @@ async def scr_hub(chat_id, key):
         SCREEN.set(f"m:hub:{key}")  # частини розділу не підміняють, що саме на екрані (інакше «Назад» плутався)
     set_pref(chat_id, "hub_ctx", {"key": key, "titles": [t for t in titles if t], "datas": [p[1] for p in parts]})
     HUB_LAST[chat_id] = secs
-    text = f"<b>{title}</b>\n<i>{intro}</i>\n\n" + "\n\n".join(blocks)
+    text = f"<b>{title}</b>\n" + (f"<i>{intro}</i>\n" if intro else "") + "\n" + "\n\n".join(blocks)
     import button_hints as _BH
     legend, met = [], set()
     for row in rows:
