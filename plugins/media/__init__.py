@@ -358,7 +358,7 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
         blobs, notes = [], []
         media = ctx.get("media")
         suf = Path(media).suffix.lower() if media else ""
-        see, hear = self.rel_on(chat, "see"), self.rel_on(chat, "hear")
+        see, hear = self.rel_on(chat, "see"), self.rel_on(chat, "hear") and not ctx.get("no_hear")  # власне відео людини — голос лише за командою
         if media and see:
             if suf in self.VIDEO_EXT:
                 blobs += await self._frames(media, 3 if not ctx.get("others") else 1)
@@ -382,11 +382,12 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
         ctx["_said"] = next((n for n in notes if n.startswith("Що говорять")), "")
         return img, "\n".join(notes), len(blobs)
 
-    async def scan_path(self, chat, path, caption=""):
+    async def scan_path(self, chat, path, caption="", shz=True):
         """⚠️ Перевірка файлу, який людина сама надіслала: російська мова, матюки, музика (авторські права).
-        Ті самі способи, що й для скачаного: кадри, мова у відео, текст підпису, написи на зображенні. -> множина небезпек."""
+        Ті самі способи, що й для скачаного: кадри, мова у відео, текст підпису, написи на зображенні. -> множина небезпек.
+        shz=False — власний файл людини: ні музику (Shazam), ні голос не слухаємо без її команди."""
         risks = set()
-        ctx = {"media": str(path)}
+        ctx = {"media": str(path)} if shz else {"media": str(path), "no_hear": True}
         img, notes, nimg = None, "", 0
         try:
             img, notes, nimg = await self.understand(chat, ctx)
@@ -408,7 +409,7 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
             q = await self.quality(path)
             if q:
                 risks.add("q:" + ", ".join(q))
-        if Path(path).suffix.lower() in self.VIDEO_EXT + self.AUD_EXT and self.rel_on(chat, "shz") and await self._has_audio(path):
+        if shz and Path(path).suffix.lower() in self.VIDEO_EXT + self.AUD_EXT and self.rel_on(chat, "shz") and await self._has_audio(path):
             got = await self._shazam(path)  # 🎧 відома пісня у звуці файлу
             if got:
                 risks.add("music")
@@ -467,7 +468,7 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
                 except Exception:  # noqa: BLE001
                     log.info("scan: файл не отримано", exc_info=True)
                     return
-                risks = await self.scan_path(chat, dest, cap)
+                risks = await self.scan_path(chat, dest, cap, shz=False)  # 🎵 музику у власних файлах людини шукаємо лише за командою
             if risks:
                 await self.host.bot().send_message(chat, esc(R.risks_line(risks)) + "\n<i>Перевірте перед публікацією.</i>",
                                                    parse_mode="HTML", reply_to_message_id=mid, disable_notification=True)
@@ -1911,6 +1912,11 @@ class Plugin(DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base)
         p = Pending(secrets.token_hex(4), file.file_id, safe_name(name), getattr(file, "file_size", None), msg.message_id, chat)
         self._bg(chat, self.inspect_file(chat, p))
         return True
+
+    async def open_file_tools(self, chat, file_id, name, size, mid):
+        """🎵 Інструменти для файлу людини (музика окремо, розпізнати, звук…) — коли людина сама попросила."""
+        p = Pending(secrets.token_hex(4), file_id, safe_name(name), size, mid, chat)
+        self._bg(chat, self.inspect_file(chat, p))
 
     async def on_document(self, update, ctx):
         """Файл із застосунку (там він приходить як документ) — та сама обробка, якщо ми на нього чекаємо."""
