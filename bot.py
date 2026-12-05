@@ -1871,6 +1871,24 @@ def has_images(messages):
 
 
 GEM_OUT = {}  # модель Gemini -> до коли вичерпано її денний ліміт (у кожної моделі Gemini свій ліміт)
+GEM_WHY = {}  # модель Gemini -> (чому щойно не відповіла — людською мовою, коли): для рядка «⚡ Основна … — …» під відповіддю
+
+
+def gem_why(status, body, model):
+    """Справжня причина відмови Gemini за кодом і текстом відповіді Google — замість загального «перевантажена»."""
+    low = (body or "").lower()
+    if status == 503 or "high demand" in low or "overloaded" in low or "unavailable" in low:
+        why = "сервери Google зараз перевантажені запитами саме до цієї моделі (код 503 «high demand») — це на боці Google, не в боті"
+    elif status == 429 and re.search(r"per ?day|perday|daily", low):
+        why = "денний ліміт безкоштовного ключа для цієї моделі вичерпано (код 429)"
+    elif status == 429:
+        why = "забагато запитів за хвилину на безкоштовному ключі (код 429) — за хвилину-дві мине"
+    elif status == 500:
+        why = "внутрішня помилка на сервері Google (код 500)"
+    else:
+        why = f"Google відповів помилкою (код {status})"
+    GEM_WHY[model] = (why, time.time())
+    return why
 
 
 def pacific_reset():
@@ -1952,8 +1970,9 @@ async def post_chat(client, p, messages, use_tools):
             if alt == p["model"]:
                 continue
             try:
+                why = gem_why(r.status_code, r.text[:600], p["model"])
                 msg, finish = await post_chat(client, {**p, "model": alt, "_alt": True}, messages, use_tools)
-                warn = f"⚡ {p['model']} {'— денний ліміт вичерпано' if r.status_code == 429 else 'перевантажена'} — відповіла {alt}"
+                warn = f"⚡ {p['model']} — {why}; відповіла {alt}"
                 WARN_EXTRA.set((WARN_EXTRA.get() or []) + [warn])
                 return msg, finish
             except ProviderError:
@@ -2355,6 +2374,8 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
                 if pid != "gemini" or e0.kind not in ("timeout", "overloaded") or main_m == GEMINI_FAST:
                     raise
                 progress_stage(f"⚡ Gemini ({main_m}) мовчить — пробую швидшу {GEMINI_FAST}…", 2, 3)
+                GEM_WHY[main_m] = ((f"не почала відповідати за {int(STREAM_IDLE if STREAMING else REQUEST_TIMEOUT)} с (думала надто довго)"
+                                    if e0.kind == "timeout" else gem_why(503, "", main_m)), time.time())
                 if CHAT.get() and CHAT.get() in LIVE:
                     LIVE[CHAT.get()]["model"] = GEMINI_FAST
                 try:
@@ -13171,13 +13192,30 @@ def addressed_model(text):
     return None, False
 
 
+def reserve_line(pid):
+    """🧰 Скільки всього запасних: моделі того самого сервісу (Gemini) і інші підключені сервіси."""
+    bits = []
+    if pid == "gemini":
+        alts = [m.strip() for m in env("GEMINI_FALLBACK_MODELS", "gemini-flash-lite-latest,gemini-2.5-flash-lite").split(",") if m.strip()]
+        alts = [m for m in dict.fromkeys(alts) if m != PROVIDERS[pid]["model"]]
+        live = [m for m in alts if GEM_OUT.get(m, 0) <= time.time()]
+        bits.append(f"у Gemini {len(alts)} ({', '.join(alts)})" + (f", доступних зараз {len(live)}" if len(live) != len(alts) else ""))
+    others = [PROVIDERS[k]["title"] for k in PROVIDERS if k != pid]
+    if others:
+        bits.append(f"інших сервісів {len(others)} ({', '.join(others[:8])}{'…' if len(others) > 8 else ''})")
+    return ("🧰 Запасних: " + "; ".join(bits)) if bits else ""
+
+
 def footer(pid, attempts, warnings):
     real = ACTUAL_BY_PID.get(pid) or PROVIDERS[pid]["model"]  # модель, що справді відповіла (може бути запасна)
     main = PROVIDERS[pid]["model"]
     lines = [f"{BADGE.get(pid, '🤖')} Відповіла: {PROVIDERS[pid]['title']} · {real}"]
     if real != main:  # відповіла запасна модель того самого сервісу — один рядок, чому
-        why = (f"денний ліміт вичерпано, оновиться о {hhmm(GEM_OUT[main])}" if GEM_OUT.get(main, 0) > time.time() else "перевантажена")
+        gw = GEM_WHY.get(main)
+        why = (f"денний ліміт вичерпано, оновиться о {hhmm(GEM_OUT[main])}" if GEM_OUT.get(main, 0) > time.time()
+               else gw[0] if gw and time.time() - gw[1] < 600 else "не відповіла (причину Google не повідомив)")
         lines.append(f"⚡ Основна {main} — {why}, тому відповіла запасна {real}")
+        lines.append(reserve_line(pid))
     lines += [attempt_line(p, i) for p, i in attempts]
     lines += [w for w in warnings if not (w.startswith("⚡") and ("відповіла" in w or "відповідає" in w))]
     if attempts:

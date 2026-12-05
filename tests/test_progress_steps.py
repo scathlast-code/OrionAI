@@ -46,6 +46,17 @@ def test_article_progress_shows_done_and_current_steps():
 def test_miniapp_keeps_brand_font_and_colours():
     """Захист від випадкового стирання: Lora підключено, фірмові кольори на місці."""
     html = (SRC.parent / "miniapp" / "index.html").read_text(encoding="utf-8")
-    assert html.count("@font-face{font-family:Lora") == 3 and "Lora,Georgia" in html
+    assert html.count("@font-face{font-family:Lora") == 3 and "16px/1.45 Lora}" in html and "Georgia" not in html
     for c in ("#277055", "#93D09B", "#ffffff"):
         assert c in html
+
+
+def test_gemini_fallback_reason_is_specific():
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "gem_why")
+    ns = {"re": re, "time": time, "GEM_WHY": {}}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(SRC), "exec"), ns)
+    assert "503" in ns["gem_why"](503, '{"error":{"message":"This model is currently experiencing high demand"}}', "m")
+    assert "за хвилину" in ns["gem_why"](429, "Resource exhausted", "m")
+    assert "денний" in ns["gem_why"](429, "quota per day exceeded", "m")
+    assert ns["GEM_WHY"]["m"][0].startswith("денний")
