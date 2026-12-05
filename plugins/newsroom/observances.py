@@ -1589,6 +1589,11 @@ class ObservancesUI:
                 w = w.replace("<!--wdet-->", "")
                 w = w.replace("</blockquote>", f"\n↗️ {link}</blockquote>", 1) if link and "</blockquote>" in w else w + (f"\n↗️ {link}" if link else "")
                 ws_ = w_short.replace("</blockquote>", f"\n↗️ {link}</blockquote>", 1) if link and "</blockquote>" in w_short else w_short
+                # тісно (Telegram читає лише ~100 посилань і виділень на повідомлення) — 3 дні без посилань на міста й джерела,
+                # але всі три дні; посилання — у «Погода детально»
+                ws_ = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", ws_, flags=re.S)
+                if link:
+                    ws_ = ws_.replace("↗️ " + re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", link), "↗️ " + link)
                 parts.append((w, ws_, 1))  # погода — одразу після днів, завжди всі 3 дні
             else:
                 if link and not any("відкрити " in ln for ln in lines[-1:]):
@@ -1599,7 +1604,9 @@ class ObservancesUI:
                 if key == "days":  # усі дні, що відзначаються сьогодні, і всі, що тривають, — повністю, але згорнутою цитатою
                     parts.append((full_, full_, 0))
                 else:
-                    parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>", 3))
+                    mon_ = key in ("alerts", "official", "world", "sci_ua", "sci_world", "nature", "space_ua", "space_world", "media")
+                    parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>",
+                                  6 if mon_ else 3))  # моніторинг — після днів, погоди й теми дня
         up = self.upcoming(chat, 30) if not only else []
         tail = ""
         if up:
