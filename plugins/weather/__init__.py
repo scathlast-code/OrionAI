@@ -535,8 +535,8 @@ class WeatherPlugin(Plugin):
         except Exception:  # noqa: BLE001
             pass
         short_w, det_w = await self.warn_block()
-        return html_cut("🌤 <b>Погода по всій Україні</b>" + (f" · {short_w}" if short_w else "") + "\n\n" + (det_w + "\n\n" if det_w else "")
-                        + body + (("\n\n" + co) if co else ""), 4000, verify_line(notes))
+        return html_cut("🌤 <b>Погода по всій Україні</b>" + (f" · {short_w}" if short_w else "") + "\n\n"
+                        + body + ("\n\n" + det_w if det_w else "") + (("\n\n" + co) if co else ""), 4000, verify_line(notes))
 
     async def send_morning(self, only=None):
         """Ранковий звіт кожному, хто його хоче, — у його час (only — список, кому саме зараз)."""
@@ -604,7 +604,7 @@ class WeatherPlugin(Plugin):
             return (f"🌤 <b>Погода</b>\n\n⚠️ Не вдалося отримати прогноз: {esc(type(exc).__name__)}. Спробуйте за хвилину.",
                     [[("🔄 Оновити прогноз", self.cb())]] + src_rows())
         short_w, det_w = await self.warn_block()
-        text = "🌤 <b>Погода по всій Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n\n" + (det_w + "\n\n" if det_w else "") + body
+        text = "🌤 <b>Погода по всій Україні · 3 дні</b>" + (f" · {short_w}" if short_w else "") + "\n\n" + body + ("\n\n" + det_w if det_w else "")
         text += ("\n\n📍 <b>Ваші міста</b>\n" + mine) if mine else "\n\n📍 Додайте свої міста — «➕ Місто»."
         try:
             co = await self.countries_text(chat, days=3, notes=notes)
