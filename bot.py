@@ -2045,8 +2045,8 @@ async def post_chat(client, p, messages, use_tools):
     if p["id"] in SMALL_CTX:
         budget, cap = SMALL_CTX[p["id"]]
         messages, dropped = compact_messages(messages, budget - (6000 if use_tools else 0))
-        if dropped and not any(w.startswith("✂️") for w in (WARN_EXTRA.get() or [])):
-            WARN_EXTRA.set((WARN_EXTRA.get() or []) + [f"✂️ {p['title']} приймає лише короткі запити — з цієї розмови вона бачить "
+        if dropped and not any(w.startswith("🗜") for w in (WARN_EXTRA.get() or [])):
+            WARN_EXTRA.set((WARN_EXTRA.get() or []) + [f"🗜 {p['title']} приймає лише короткі запити — з цієї розмови вона бачить "
                                                        f"останні повідомлення, а {dropped} старіших не вмістились. Для довгих розмов краще Gemini."])
         o = {**o, "max_tokens": min(int(o.get("max_tokens", MAX_TOKENS)), cap)}
     if p["id"] == "gemini" and not p.get("_alt") and GEM_OUT.get(p["model"], 0) > time.time():
@@ -2256,6 +2256,27 @@ def low_limit_warnings(pid):
         if left < lim[1] * 0.1 and warn_once(pid, "low:est"):
             out.append(f"⚠️ {PROVIDERS[pid]['title']}: за оцінкою лишилось ≈{max(left, 0)} запитів {'сьогодні' if lim[0] == 'day' else 'цього місяця'}.")
     return out
+
+
+ERR_FIX = {  # що робити, коли модель не змогла
+    "auth": "ключ недійсний — замініть його в Railway (змінна {key})", "forbidden": "сервіс не пускає з цим ключем — перевірте ключ або тариф у кабінеті {site}",
+    "region": "сервіс не працює в регіоні сервера — нічого не вдієш, відповідатимуть інші", "payment": "потрібна оплата або скінчились кредити — поповніть у {site} або лишайте інші моделі",
+    "model": "сервіс змінив назву моделі — я оновлю; поки відповідають інші", "rate_minute": "забагато запитів за хвилину — минеться за хвилину-дві",
+    "rate_day": "денний ліміт вичерпано — оновиться о {reset}; до того відповідатимуть інші", "rate_month": "місячний ліміт вичерпано — оновиться 1-го числа",
+    "rate": "ліміт запитів вичерпано — зачекайте трохи", "overloaded": "сервер сервісу перевантажений — зазвичай минає за кілька хвилин",
+    "timeout": "задовго думала — зазвичай минає; для довгих завдань краще Gemini", "network": "немає зв'язку із сервісом — зазвичай минає саме",
+    "bad_request": "запит завеликий або незрозумілий для неї — для довгих розмов і фото краще Gemini", "bad_response": "повернула незрозумілу відповідь — збій сервісу, спробуйте пізніше",
+    "empty": "повернула порожню відповідь — збій сервісу, спробуйте пізніше", "paused": "на паузі після збою — спробує знову о {reset}"}
+
+
+def why_fix(pid, info):
+    """«чому не змогла — що робити» одним рядком."""
+    kind = (info or {}).get("kind", "")
+    p = PROVIDERS.get(pid) or CATALOG.get(pid) or {}
+    until = (info or {}).get("until") or paused_until(pid) or 0
+    reset = hhmm(pacific_reset()) if pid == "gemini" and kind == "rate_day" else (hhmm(until) if until else "пізніше")
+    fix = ERR_FIX.get(kind, "збій — спробуйте пізніше").format(key=p.get("key_env", "ключ"), site=p.get("site", "кабінеті сервісу"), reset=reset)
+    return fix
 
 
 ERR_SHORT = {"auth": "ключ недійсний", "region": "недоступна в регіоні", "payment": "потрібна оплата", "forbidden": "доступ заборонено",
@@ -2547,7 +2568,7 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
             elif k == 1 and STICKY.get(CHAT.get(), {}).get("ok") != pid:
                 STICKY.pop(CHAT.get(), None)
         attempts = [a for a in attempts if a[0] != pid]
-        partial = any(w.startswith("✂️") for w in warnings)
+        partial = any(w.startswith("✂️ Відповідь обірвалася") for w in warnings)
         journal_update(jid, status="partial" if partial else "done", provider=pid, result=text[:8000],
                        attempts="\n".join(attempt_line(p, i) for p, i in attempts) or None)
         LAST_JOURNAL.set(jid)
@@ -13991,7 +14012,13 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
         why = why or (f"на паузі до {hhmm(pu)}" if pu else "не відповіла")
         if preferred == "gemini" and any(t > time.time() for t in GEM_OUT.values()):
             why = f"денний ліміт вичерпано, оновиться о {hhmm(pacific_reset())}"
-        NOTE_SWITCH[chat_id] = f"↪️ {PROVIDERS[preferred]['title']} зараз не може ({why}) — відповідає {PROVIDERS.get(pid, {}).get('title', pid)}."
+        info_ = next((a[1] for a in attempts if a[0] == preferred), {"kind": "paused"} if pu else {})
+        NOTE_SWITCH[chat_id] = (f"↪️ {PROVIDERS[preferred]['title']} не змогла: {why_fix(preferred, info_) if info_ else why}. "
+                                f"Відповідає {PROVIDERS.get(pid, {}).get('title', pid)}.")
+    elif [a for a in attempts if a[0] in PROVIDERS and a[0] != pid and a[1].get("kind") != "paused"]:  # «Авто»: хтось перед нею не зміг — чому і що робити
+        bad_ = [a for a in attempts if a[0] in PROVIDERS and a[0] != pid and a[1].get("kind") != "paused"]
+        NOTE_SWITCH[chat_id] = "↪️ " + "; ".join(f"{PROVIDERS[a[0]]['title']} не змогла: {why_fix(a[0], a[1])}" for a in bad_[:3]) + \
+            f". Відповідає {PROVIDERS.get(pid, {}).get('title', pid)}."
     else:
         NOTE_SWITCH.pop(chat_id, None)
     aid = save_message(chat_id, "assistant", ((NOTE_SWITCH[chat_id] + "\n\n") if chat_id in NOTE_SWITCH else "") + text, provider=pid, dialog_id=did)
@@ -14011,9 +14038,19 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     elif skipped:  # відповідає не та модель, що мала б — кажемо про це одразу, над відповіддю
         top += f"↪️ Відповідає {PROVIDERS.get(pid, {}).get('title', pid)} — {', '.join(skipped)} не відповіла\n\n"
     body = text
-    if jid and any(w.startswith("✂️") for w in warnings):
+    if jid and any(w.startswith("✂️ Відповідь обірвалася") for w in warnings):
         await send_long(ctx.bot, chat_id, demarkdown(body), head=top, foot=foot, html=md_html(body))
-        await ctx.bot.send_message(chat_id, "✂️ Відповідь обірвалася.", reply_markup=kb([[("▶️ Продовжити · 🔁 Авто", f"m:jrun:{jid}:auto")], [("📒 Інша модель…", f"m:j:{jid}")]]))
+        # ✂️ відповідь сягнула межі довжини — без зайвих питань: одразу дописує далі (в «Авто», за потреби інша модель)
+        await ctx.bot.send_message(chat_id, f"✂️ {PROVIDERS.get(pid, {}).get('title', pid)} уперлася в межу довжини однієї відповіді — продовжую з того самого місця…",
+                                   disable_notification=True)
+
+        async def go_more(jid_=jid):
+            try:
+                async with Progress(ctx.bot, chat_id, "Продовжую відповідь"):
+                    await journal_run(update, ctx, jid_, "auto")
+            except Exception:  # noqa: BLE001
+                log.info("автопродовження не вдалося", exc_info=True)
+        asyncio.get_running_loop().create_task(go_more())
     else:
         await send_long(ctx.bot, chat_id, demarkdown(body), head=top, foot=foot, html=md_html(body))
     await send_media(ctx.bot, chat_id, MEDIA.get())
