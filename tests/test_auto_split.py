@@ -38,6 +38,13 @@ def test_split_and_sort():
     f = bot.folder_get(d["folder_id"])
     assert f["name"].startswith("🗂 ") and "борщ" in d["title"]
     assert bot.auto_split(U) is None  # нова розмова порожня — не чіпаємо
+    # продовжили стару й знову замовкли — дата в назві не дублюється
+    bot.set_pref(U, "dialog", did)
+    with bot.closing(bot.db()) as con, con:
+        con.execute("INSERT INTO messages(chat_id, role, text, ts, dialog_id) VALUES(?,?,?,?,?)", (U, "user", "ще", old + 60, did))
+    assert bot.auto_split(U)
+    assert bot.dialog_get(did)["title"].count(" · ") == 1
+    bot.set_pref(U, "dialog", new)
     # свіжа розмова не згортається
     with bot.closing(bot.db()) as con, con:
         for role in ("user", "assistant"):

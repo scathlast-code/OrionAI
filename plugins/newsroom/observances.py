@@ -1508,7 +1508,7 @@ class ObservancesUI:
                     lvl[i] = stage
         return head + "".join("\n" + steps[i][lvl[i]] for i in range(len(full)) if lvl[i] >= 0) + tail
 
-    def obs_home(self, chat=None, open_="", weather="", only=None):
+    def obs_home(self, chat=None, open_="", weather="", only=None, limit=3900):
         """Зведення дня: дні й погода першими, далі згорнуті списки; ✍️ теми, 📝 списки й ⚙️ меню — «гармоніками».
         Джерело кожного рядка — гіперпосиланням одразу після нього."""
         d = self.today()
@@ -1546,10 +1546,8 @@ class ObservancesUI:
                 body = [ln for ln in lines if "відкрити " not in ln and not ln.startswith("… ще")]
                 short = body[:2] + ([f"… ще {len(body) - 2} · {link}"] if len(body) > 2 and link else [f"↗️ {link}"] if link else [])
                 full_ = f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(lines) + "</blockquote>"
-                if key == "days":  # усі дні, що відзначаються сьогодні, і всі, що тривають, — завжди повністю, НЕ згорнуто
-                    # (згорнута цитата в Telegram показує лише перші ~3 рядки — і решта тем «зникала»)
-                    days_q = f"<b>{title}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
-                    parts.append((days_q, days_q, 0))
+                if key == "days":  # усі дні, що відзначаються сьогодні, і всі, що тривають, — повністю, але згорнутою цитатою
+                    parts.append((full_, full_, 0))
                 else:
                     parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>", 3))
         up = self.upcoming(chat, 30) if not only else []
@@ -1572,7 +1570,7 @@ class ObservancesUI:
                  f" · ⏰ {hm if on else 'вимк.'}</i>")
         notes.cur = []
         if only:
-            return self.fit(head, parts, ""), []
+            return self.fit(head, parts, "", limit=limit), []
         text = self.fit(head, parts, tail)
         open_ = open_ or ""
         t_open, m_open, l_open = "t" in open_, "m" in open_, "l" in open_
@@ -1648,7 +1646,7 @@ class ObservancesUI:
             self.store.set("obs_verify", cache)
             await asyncio.sleep(0.5)
 
-    async def obs_digest(self, chat, only=None):
+    async def obs_digest(self, chat, only=None, limit=3900):
         """Ранкове зведення: як головний екран, але з погодою одразу після днів і з довантаженими прикметами/порадами."""
         d = self.today()
         wx_text = ""
@@ -1674,7 +1672,7 @@ class ObservancesUI:
         await self.ensure_garden(d)
         self.verify_bg(d)  # перевірка джерелами — у фоні, щоб зведення відкривалось одразу
         self.extras_bg(d)  # традиції, астрономія, астрологія — теж у фоні
-        return self.obs_home(chat, weather=wx_text, only=only)
+        return self.obs_home(chat, weather=wx_text, only=only, limit=limit)
 
     def verify_bg(self, d):
         t = getattr(self, "_verify_task", None)

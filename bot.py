@@ -689,10 +689,25 @@ def auto_split(chat_id, now=None):
     title = d["title"]
     if title in ("Нова розмова", "", None) and first_q:
         title = short_q(re.sub(r"^\W+", "", str(first_q)), 40) or title
+    if not re.match(r"^\d\d\.\d\d · ", title or ""):  # дату — один раз, навіть якщо розмову продовжували й вона згорнулась удруге
+        title = f"{time.strftime('%d.%m', m)} · {title}"
     with closing(db()) as con, con:
-        con.execute("UPDATE dialogs SET folder_id=COALESCE(folder_id, ?), title=? WHERE id=?",
-                    (fid, f"{time.strftime('%d.%m', m)} · {title}"[:60], did))
+        con.execute("UPDATE dialogs SET folder_id=COALESCE(folder_id, ?), title=? WHERE id=?", (fid, title[:60], did))
     return dialog_create(chat_id)
+
+
+async def split_notice(msg, chat_id):
+    """🗂 Згорнути давню розмову перед новим повідомленням (текст, фото, голосове) і сказати про це одним рядком. → True, якщо згорнуто."""
+    old_did = current_dialog(chat_id)
+    if not auto_split(chat_id):
+        return False
+    fo = folder_get((dialog_get(old_did) or {}).get("folder_id")) or {}
+    try:
+        await msg.reply_text(f"🗂 Попередню розмову згорнуто в теку «{fo.get('name', '')}».",
+                             reply_markup=kb([[("▶️ Продовжити її", f"m:dsw:{old_did}"), ("🗂 Теки", "m:dl")]]))
+    except Exception:  # noqa: BLE001
+        log.info("сповіщення про згортання розмови", exc_info=True)
+    return True
 
 
 def folder_create(chat_id, name):
@@ -10226,6 +10241,8 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(body, parse_mode=ParseMode.HTML, reply_markup=kb(rows[:1]))
     c = get_choice(chat_id)
     ask_text = text if langguard_ru(text) is False else f"{VOICE_NOTE}\n{text}"  # чужа мова в голосовому — матеріал, відповідь українською
+    if msg.reply_to_message is None:
+        await split_notice(msg, chat_id)
     reply = await answer(update, ctx, ask_text, "🎙 " + text, None if c == "auto" else c)
     if reply and p.get("voice_reply", True):
         await speak(ctx.bot, chat_id, reply)
@@ -13340,8 +13357,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     news_ = PLUGINS.get("news")
     if news_ and is_admin_id(chat_id) and hasattr(news_, "obs_digest"):
         try:
-            short, _r = await news_.obs_digest(chat_id, only=("days", "wx"))
-            if short and len(text) + len(short) < 3900:
+            # усе зведення дня (дні, погода, прикмети, городникам, небо, традиції) — згорнутими цитатами, у межах одного повідомлення
+            room = 3900 - len(html_lib.unescape(re.sub(r"<[^>]+>", "", text))) - 10
+            short, _r = await news_.obs_digest(chat_id, only=("days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan"), limit=room)
+            if short:
                 text += "\n\n🌅 " + short
         except Exception:  # noqa: BLE001
             log.exception("/start: коротке зведення дня")
@@ -14240,17 +14259,14 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             {"type": "text", "text": caption},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
         ]
+        if msg.reply_to_message is None:
+            await split_notice(msg, chat_id)
         await answer(update, ctx, content, f"[фото] {caption}", preferred)
     else:
         text = msg.text
         quote = APP_REPLY.pop(chat_id, None)
         r = msg.reply_to_message
-        if r is None and not quote:  # 🗂 давня розмова — у теку місяця, нове питання — з чистого аркуша
-            old_did = current_dialog(chat_id)
-            if auto_split(chat_id):
-                fo = folder_get((dialog_get(old_did) or {}).get("folder_id")) or {}
-                await msg.reply_text(f"🗂 Попередню розмову згорнуто в теку «{fo.get('name', '')}».",
-                                     reply_markup=kb([[("▶️ Продовжити її", f"m:dsw:{old_did}"), ("🗂 Теки", "m:dl")]]))
+        split_ = r is None and not quote and await split_notice(msg, chat_id)  # 🗂 давня розмова — у теку, нове — з чистого аркуша
         if quote is None and r is not None and (r.text or r.caption):
             quote = (r.text or r.caption)
         if quote and BRANCH_RE.match(text):  # «🌿 …» у відповідь на повідомлення — продовжити з нього в новій розмові
@@ -14267,7 +14283,7 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 set_pref(chat_id, "dialog", rd)
                 await msg.reply_text(f"🧵 Продовжую тему «{short_q(dialog_name(rd), 40)}».",
                                      reply_markup=kb([[(f"↩️ Ні, у «{short_q(dialog_name(prev), 22)}»", f"m:dsw:{prev}")]]))
-        elif r is None and prefs(chat_id).get("topic_auto", True):
+        elif r is None and not split_ and prefs(chat_id).get("topic_auto", True):  # щойно згорнули — не повертати туди ж
             md, _sc = topic_match(chat_id, text)
             if md:
                 prev = current_dialog(chat_id)
