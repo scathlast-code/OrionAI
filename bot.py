@@ -1988,8 +1988,39 @@ def reasoning_for(p):
     return None if v in ("", "off", "default") else v
 
 
+# Моделі з малим безкоштовним вікном: GitHub Models (~8 тис. токенів на запит), Groq (8 тис. токенів за хвилину).
+# Повний запит бота (правила, контекст екрана, історія) їм завеликий — і вони мовчать. Тож шлемо стислий: початок правил і свіжі повідомлення.
+SMALL_CTX = {"github": (14000, 2000), "groq": (11000, 1500)}  # pid -> (символів на весь запит, max_tokens)
+
+
+def compact_messages(messages, budget):
+    """Стиснути розмову під малу модель: системні правила — до третини бюджету, далі найсвіжіші повідомлення, що вміщаються."""
+    def ln(m):
+        c = m.get("content")
+        return len(c) if isinstance(c, str) else len(json.dumps(c, ensure_ascii=False)) if c else 0
+    sys_ = [dict(m) for m in messages if m.get("role") == "system"][:1]
+    if sys_ and isinstance(sys_[0].get("content"), str) and len(sys_[0]["content"]) > budget // 3:
+        sys_[0]["content"] = sys_[0]["content"][: budget // 3] + "\n…"
+    left = budget - sum(ln(m) for m in sys_)
+    rest = [m for m in messages if m.get("role") != "system"]
+    keep = []
+    for m in reversed(rest):
+        if keep and ln(m) > left:
+            break
+        keep.append(m)
+        left -= ln(m)
+    keep.reverse()
+    while keep and keep[0].get("role") == "tool":  # відповідь інструмента без запиту — модель її відкине
+        keep.pop(0)
+    return sys_ + keep
+
+
 async def post_chat(client, p, messages, use_tools):
     o = OPTS.get() or {}
+    if p["id"] in SMALL_CTX:
+        budget, cap = SMALL_CTX[p["id"]]
+        messages = compact_messages(messages, budget - (6000 if use_tools else 0))
+        o = {**o, "max_tokens": min(int(o.get("max_tokens", MAX_TOKENS)), cap)}
     if p["id"] == "gemini" and not p.get("_alt") and GEM_OUT.get(p["model"], 0) > time.time():
         live = gemini_models(p)
         if live:  # основна модель вичерпала денний ліміт — одразу запасна, без зайвого запиту
@@ -2074,12 +2105,14 @@ NO_STREAM = set()  # сервіси, що не вміють потокові в�
 
 async def read_stream(r, prog, p):
     """Читає відповідь частинами (SSE): текст одразу показуємо в «Думаю…», виклики інструментів збираємо."""
-    text, calls, finish = "", {}, None
+    text, calls, finish, last = "", {}, None, ""
     try:
         async for line in r.aiter_lines():
             if not line.startswith("data:"):
+                last = line.strip() or last
                 continue
             data = line[5:].strip()
+            last = data or last
             if data == "[DONE]":
                 break
             try:
@@ -2113,7 +2146,9 @@ async def read_stream(r, prog, p):
         msg["tool_calls"] = [{**c, "id": c["id"] or f"call_{k}"} for k, c in sorted(calls.items())]
         prog.partial = ""  # це був лише виклик інструмента — чекаємо справжню відповідь
     elif not text:
-        raise ProviderError("bad_response", "порожня відповідь")
+        if re.search(r"tokens?_limit|too large|maximum context|context length|413", last, re.I):
+            raise ProviderError("bad_request", "запит завеликий для цієї моделі: " + last[:200])
+        raise ProviderError("bad_response", "порожня відповідь" + (f": {last[:200]}" if last and last != "[DONE]" else ""))
     return msg, finish
 
 
@@ -2121,6 +2156,10 @@ async def ask_provider(p, messages):
     """Розмова з одним сервісом, включно з інструментами. Повертає (текст, попередження)."""
     pid, warnings = p["id"], []
     WARN_EXTRA.set([])
+    if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+        # хто саме відповідає (обрану модель могла замінити запасна) — щоб не називалась чужим іменем
+        messages = [{**messages[0], "content": messages[0]["content"] + f"\n\nЗараз відповідаєш ти — {p['title']} ({p['model']}). "
+                     "Якщо питають, яка ти модель, називай саме її, а не обрану людиною чи згадану в розмові."}] + list(messages[1:])
     if pid in NO_IMAGES and has_images(messages):
         messages = strip_images(messages)
         warnings.append("🖼 Модель не бачить фото, отримала лише підпис. Для фото оберіть Gemini.")
@@ -2410,7 +2449,7 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
         order = ([preferred] if preferred in PROVIDERS else []) + [p for p in AUTO_ORDER if p != preferred]
     order = [p for p in order if p not in exclude] or order
     st = STICKY.get(CHAT.get())
-    if st and st["until"] > time.time() and fallback and st["ok"] in order:
+    if st and st["until"] > time.time() and fallback and st["ok"] in order and (preferred not in PROVIDERS or preferred in st["bad"]):
         # модель щойно не відповіла, а інша відповіла — наступні 10 хв питаємо одразу ту, що працює, без повторних спроб «мовчуна»
         order = [st["ok"]] + [p for p in order if p != st["ok"] and p not in st["bad"]] + [p for p in order if p in st["bad"] and p != st["ok"]]
     pu = paused_until(preferred) if preferred in PROVIDERS and not (st and st["until"] > time.time() and preferred in st["bad"]) else None

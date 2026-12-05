@@ -32,3 +32,18 @@ def test_paging_not_in_history():
     L.shown(1, "m:list:8")
     uilayout.PAGING.reset(tok)
     assert L.back(1) == "m:a"
+
+
+def test_compact_messages_small_models():
+    import os
+    env = dict(os.environ)
+    try:
+        os.environ.setdefault("MANAGER_DB_PATH", "/tmp/_t_m.db")
+        import bot as B
+        msgs = [{"role": "system", "content": "п" * 20000}] + [{"role": "user" if i % 2 else "assistant", "content": "т" * 3000} for i in range(10)]
+        out = B.compact_messages(msgs, 14000)
+        total = sum(len(m["content"]) for m in out)
+        assert out[0]["role"] == "system" and total <= 14000 + 10 and out[-1] == msgs[-1]
+    finally:
+        os.environ.clear()
+        os.environ.update(env)
