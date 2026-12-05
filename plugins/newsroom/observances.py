@@ -513,7 +513,7 @@ class ObservancesUI:
             if len(line) == 3:
                 rows.append(line)
                 line = []
-        rows.append([(f"◀️ {year - 1}", self.cb("obcm", year - 1)), ("Сьогодні", self.cb("obcp")), (f"{year + 1} ▶️", self.cb("obcm", year + 1))])
+        rows.append([(f"◀️ {year - 1}", self.cb("obcm", year - 1)), ("Поточний місяць", self.cb("obcp")), (f"{year + 1} ▶️", self.cb("obcm", year + 1))])
         have = sorted({k[:7] for k in data})
         lines = [f"📆 <b>Контент-план · {year}</b>", "Оберіть місяць. ✍️N — скільки тем у плані на цей місяць.",
                  (f"У таблиці є місяці: {MONTHS[int(have[0][5:]) - 1].lower()} {have[0][:4]} — {MONTHS[int(have[-1][5:]) - 1].lower()} {have[-1][:4]}."
@@ -839,6 +839,8 @@ class ObservancesUI:
             src = notes.mark(it.get("url"), _src_label(it.get("url"))) if str(it.get("url") or "").startswith("http") else \
                 (" · <i>ваш запис</i>" if it.get("owner") else "")
         text = DB.clean_text(re.sub(r"\s*\([^)]*[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af][^)]*\)", "", it["text"]))  # ієрогліфи в дужках — геть
+        if text.count("[") != text.count("]"):  # уламки посилань «]», «[» з вікі-розмітки — геть (як у DX.tidy)
+            text = re.sub(r"\s{2,}", " ", text.replace("[", " ").replace("]", " ")).strip(" ,;:")
         emo = (DB.topic_emoji(text) + " " if it.get("cat") in ("born", "died", "history", "discover")
                else DB.lore_emoji(text, "🌿" if it.get("cat") == "lore" else "🪔") + " " if it.get("cat") in ("lore", "trad") else "")
         body = esc(text)

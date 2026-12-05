@@ -345,3 +345,10 @@ def test_topics_of_day_keep_every_section_when_days_are_long(tmp_path):
     t, _rows = p.obs_home()
     for cat in ("astro", "astrol", "trad"):
         assert DB.CATS[cat][0] in t, cat
+
+
+def test_slogans_button_opens_screen(tmp_path):
+    p, _sent = news(tmp_path)
+    toast, (text, rows) = asyncio.run(p.route(None, None, 1, ["slg"]))
+    assert "Гасла" in text or "гасл" in text.lower()
+    assert any("slg" in d for r in rows for _t, d in r)

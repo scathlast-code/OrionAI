@@ -1892,7 +1892,11 @@ class Community:
         if a == "prm":
             self.x("DELETE FROM cm_permits WHERE cid=? AND user_id=? AND rule=?", (cid, extra, P[6] if len(P) > 6 else "*"))
             return "Дозвіл забрано", self.scr_requests(cid)
-        if a == "lv":
+        if a == "lv":  # 🚪 вихід — лише після підтвердження: один випадковий дотик не має виводити бота з чату
+            return None, (f"🚪 <b>Вивести бота з «{esc(c.get('title') or c['chat_id'])}»?</b>\n\n"
+                          "Бот вийде з чату й перестане його читати. Повернути можна, лише знову додавши бота в чат.",
+                          [[("🚪 Так, вийти", f"m:cm:lvok:{cid}")], [("« Назад", f"m:cm:c:{cid}")]])
+        if a == "lvok":
             if c["platform"] == "tg":
                 try:
                     await self.bot.leave_chat(int(c["chat_id"]))
