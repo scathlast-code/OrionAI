@@ -223,16 +223,6 @@ CATALOG = {
         "models_url": "developers.cloudflare.com/workers-ai/models",
         "limit": None,
     },
-    "github": {  # GitHub Models — та сама підписка, що й Copilot: безкоштовно з будь-яким акаунтом GitHub, ліміт на кожну модель
-        "title": "GPT-4.1",
-        "base_url": "https://models.github.ai/inference",
-        "key_env": "GITHUB_MODELS_TOKEN",
-        "model": "openai/gpt-4.1",
-        "free": True,
-        "site": "github.com/settings/personal-access-tokens",
-        "models_url": "github.com/marketplace?type=models",
-        "limit": ("day", 50),
-    },
     "cohere": {
         "title": "Cohere",
         "base_url": "https://api.cohere.ai/compatibility/v1",
@@ -255,7 +245,7 @@ CATALOG = {
     },
 }
 
-DEFAULT_ORDER = "gemini,github,groq,mistral,nvidia,ollama_cloud,openrouter,cloudflare,cohere,ollama_local"
+DEFAULT_ORDER = "gemini,groq,mistral,nvidia,ollama_cloud,openrouter,cloudflare,cohere,ollama_local"
 
 
 def _kv_soft(key):
@@ -1995,39 +1985,39 @@ SMALL_CTX = {"github": (14000, 2000), "groq": (11000, 1500)}  # pid -> (симв
 
 
 def compact_messages(messages, budget):
-    """Стиснути розмову під малу модель: системні правила — до третини бюджету, далі найсвіжіші повідомлення, що вміщаються."""
+    """Стиснути розмову під малу модель: правила — до третини бюджету; кожне довге повідомлення (напр. з результатами пошуку) —
+    вкорочене; далі найсвіжіші повідомлення, що вміщаються, але щонайменше 4 останні. → (повідомлення, скільки старих не вмістилось)."""
     def ln(m):
         c = m.get("content")
         return len(c) if isinstance(c, str) else len(json.dumps(c, ensure_ascii=False)) if c else 0
-    sys_ = [dict(m) for m in messages if m.get("role") == "system"][:1]
-    if sys_ and isinstance(sys_[0].get("content"), str) and len(sys_[0]["content"]) > budget // 3:
-        sys_[0]["content"] = sys_[0]["content"][: budget // 3] + "\n…"
+
+    def cut(m, n):
+        c = m.get("content")
+        return {**m, "content": c[:n] + "\n…"} if isinstance(c, str) and len(c) > n else m
+    sys_ = [cut(m, budget // 3) for m in messages if m.get("role") == "system"][:1]
     left = budget - sum(ln(m) for m in sys_)
     rest = [m for m in messages if m.get("role") != "system"]
     keep = []
-    for m in reversed(rest):
-        if keep and ln(m) > left:
+    for k, m in enumerate(reversed(rest)):
+        m = cut(m, max(800, left // 2) if k else max(1500, int(left * 0.6)))  # останнє — найбільше місця, старші — коротше
+        if k >= 4 and ln(m) > left:
             break
         keep.append(m)
         left -= ln(m)
     keep.reverse()
     while keep and keep[0].get("role") == "tool":  # відповідь інструмента без запиту — модель її відкине
         keep.pop(0)
-    return sys_ + keep
-
-
-def auth_headers(p):
-    h = {"Authorization": f"Bearer {p['key']}"}
-    if p["id"] == "github":  # GitHub Models просить свої заголовки
-        h.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-    return h
+    return sys_ + keep, len(rest) - len(keep)
 
 
 async def post_chat(client, p, messages, use_tools):
     o = OPTS.get() or {}
     if p["id"] in SMALL_CTX:
         budget, cap = SMALL_CTX[p["id"]]
-        messages = compact_messages(messages, budget - (6000 if use_tools else 0))
+        messages, dropped = compact_messages(messages, budget - (6000 if use_tools else 0))
+        if dropped and not any(w.startswith("✂️") for w in (WARN_EXTRA.get() or [])):
+            WARN_EXTRA.set((WARN_EXTRA.get() or []) + [f"✂️ {p['title']} приймає лише короткі запити — з цієї розмови вона бачить "
+                                                       f"останні повідомлення, а {dropped} старіших не вмістились. Для довгих розмов краще Gemini."])
         o = {**o, "max_tokens": min(int(o.get("max_tokens", MAX_TOKENS)), cap)}
     if p["id"] == "gemini" and not p.get("_alt") and GEM_OUT.get(p["model"], 0) > time.time():
         live = gemini_models(p)

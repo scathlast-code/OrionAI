@@ -41,9 +41,11 @@ def test_compact_messages_small_models():
         os.environ.setdefault("MANAGER_DB_PATH", "/tmp/_t_m.db")
         import bot as B
         msgs = [{"role": "system", "content": "п" * 20000}] + [{"role": "user" if i % 2 else "assistant", "content": "т" * 3000} for i in range(10)]
-        out = B.compact_messages(msgs, 14000)
-        total = sum(len(m["content"]) for m in out)
-        assert out[0]["role"] == "system" and total <= 14000 + 10 and out[-1] == msgs[-1]
+        out, dropped = B.compact_messages(msgs, 14000)
+        assert out[0]["role"] == "system" and len(out) >= 5 and dropped > 0
+        huge = msgs[:3] + [{"role": "user", "content": "ш" * 50000}]
+        out2, _ = B.compact_messages(huge, 14000)
+        assert len(out2) == 4 and sum(len(m["content"]) for m in out2) < 20000  # історія лишилась, довге — вкорочене
     finally:
         os.environ.clear()
         os.environ.update(env)
