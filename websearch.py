@@ -35,6 +35,16 @@ NO_FACT = re.compile(
     r'```|def\s|class\s|import\s|function\s|SELECT\s', re.I)
 
 
+ABOUT_BOT = re.compile(r'(?i)(?:^|[\s,.;:!?«"(])(?:ти|тебе|тобі|твій|твоя|твої|бот\w*|модел\w*|ліміт\w*|кнопк\w*|меню|розділ\w*|'
+                       r'налаштуван\w*|застосунк\w*|мініапп?|груку?|джеміні|gemini|groq|cohere|openrouter)(?=$|[\s,.;:!?»")])')
+ENCYC = re.compile(r'(?i)що\s+таке|хто\s+(?:такий|така|такі|це\s+(?:був|була)|був|була)|історі[яї]|біографі|визначенн|що\s+означає|походженн')
+
+
+def wants_encyclopedia(message):
+    """Енциклопедії — лише для довідкових питань (що таке, хто такий, історія), не для новин чи розмов."""
+    return isinstance(message, str) and bool(ENCYC.search(message[:500]))
+
+
 def explicit_search(message):
     return isinstance(message, str) and bool(TRIGGER.search(message[:1500]))
 
@@ -46,7 +56,7 @@ def wants_search(message):
     m = message[:1500].strip()
     if TRIGGER.search(m):
         return True
-    return len(m) >= 12 and not NO_FACT.search(m) and bool(FACT.search(m))
+    return len(m) >= 12 and not NO_FACT.search(m) and not ABOUT_BOT.search(m) and bool(FACT.search(m))  # питання про самого бота — без пошуку
 
 
 def _items(rows):

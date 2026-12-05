@@ -2012,6 +2012,26 @@ def compact_messages(messages, budget):
     return sys_ + keep, len(rest) - len(keep)
 
 
+IMG_WORDS = re.compile(r"(?i)намалю|згенеру|малюн|картин|зображ|фото|аватар|обкладинк|логотип|picture|image|draw")
+MUSIC_WORDS = re.compile(r"(?i)музик|пісн|мелоді|трек|music|song")
+
+
+def tools_for_words(words):
+    """Інструменти лише ті, що стосуються запиту: малювати й складати музику — коли про це просять, а не на просте питання (зайві токени й дії)."""
+    if not isinstance(words, str):
+        return list(TOOLS)  # невідомо, що писала людина (службовий запит) — як раніше
+    w = words
+    out = []
+    for t in TOOLS:
+        n = t["function"]["name"]
+        if n == "generate_image" and not IMG_WORDS.search(w):
+            continue
+        if n == "generate_music" and not MUSIC_WORDS.search(w):
+            continue
+        out.append(t)
+    return out
+
+
 def auth_headers(p):
     return {"Authorization": f"Bearer {p['key']}"}
 
@@ -2038,7 +2058,7 @@ async def post_chat(client, p, messages, use_tools):
         body["temperature"] = o["temperature"]
     if use_tools:
         own = CHAT.get() is None or is_admin_id(CHAT.get())  # Canva підключена до акаунта власника — лише для нього
-        body["tools"] = TOOLS + ((await canva.openai_tools()) + (SVC_TOOLS if any(SVC.connected(x) for x in SERVICES) else []) if own else [])
+        body["tools"] = tools_for_words(USER_WORDS.get()) + ((await canva.openai_tools()) + (SVC_TOOLS if any(SVC.connected(x) for x in SERVICES) else []) if own else [])
     prog = PROGRESS.get()
     stream = bool(prog) and STREAMING and p["id"] not in NO_STREAM and not IN_BRIDGE
     if stream:
@@ -2430,8 +2450,12 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
     # that reject OpenAI tool-calling (e.g. some OpenRouter free models).
     own = USER_WORDS.get()  # шукаємо в інтернеті лише за словами людини, а не за описом розділу чи цитатою (інакше шукав зайве)
     if websearch.wants_search(own if own is not None else user_content):
-        progress_stage("🌐 Шукаю актуальні джерела в інтернеті й енциклопедіях…", 1, 3)
-        (found, web_error), enc = await asyncio.gather(websearch.search(user_content), websearch.encyclopedia(own if own is not None else user_content))
+        progress_stage("🌐 Шукаю актуальні джерела в інтернеті…", 1, 3)
+        q_ = own if own is not None else user_content
+        if websearch.wants_encyclopedia(q_):  # 📚 енциклопедії — лише на «що таке / хто такий / історія…», не на кожне питання
+            (found, web_error), enc = await asyncio.gather(websearch.search(user_content), websearch.encyclopedia(q_))
+        else:
+            (found, web_error), enc = await websearch.search(user_content), ""
         if enc:  # 📚 Вікіпедія, ЕСУ, ЕІУ, Britannica — для звірки фактів поруч із вебпошуком
             found = (found + "\n\n" if found else "") + enc
         if found:
@@ -2480,6 +2504,7 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
                        + (", далі — інша модель)" if k < len(cands) else ")") + (f" · спроба {k} з {len(cands)}" if k > 1 else ""), 2, 3)
         if CHAT.get():
             LIVE[CHAT.get()] = {"title": PROVIDERS[pid]["title"], "model": PROVIDERS[pid]["model"], "t0": time.time(),
+                                "pid": pid, "auto": bool(fallback and preferred not in PROVIDERS),
                                 "limit": limit, "try": k, "of": len(cands),
                                 "prev": (PROVIDERS[prev[-1][0]]["title"] + " — " + ERR_SHORT.get(prev[-1][1]["kind"], prev[-1][1]["kind"])) if prev else ""}
         try:
