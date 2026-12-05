@@ -709,6 +709,11 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
             try:
                 if self.on():
                     await self.check_sources()
+                try:  # 📡 огляд джерел оновлюється сам раз на 30 хв, а не лише коли хтось відкрив зведення
+                    from plugins.weather import official as OF
+                    OF.refresh_bg(getattr(self.host, "ask_ai", None))
+                except Exception:  # noqa: BLE001
+                    log.info("огляд джерел: фонове оновлення", exc_info=True)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
