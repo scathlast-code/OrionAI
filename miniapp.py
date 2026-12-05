@@ -275,6 +275,7 @@ def history(B, uid, limit=40):
         {"id": k, "title": f"{B.BADGE.get(k, '🤖')} {v['title']}", "on": ch == k} for k, v in B.PROVIDERS.items()]
     return {"dialog": title, "limits": B.limits_brief(short=True), "models": models, "avatars": B.avatars(uid), "did": did, "folder": f["name"] if f else "",
             "reply": (B.APP_REPLY.get(uid) or "")[:300],
+            "usage": {k: B.usage_line(k) for k in {r["provider"] for r in rows if r["provider"]} if k in B.PROVIDERS},  # 📊 під останньою відповіддю кожної моделі
             "messages": [{"id": r["id"], "role": r["role"], "text": r["text"][:6000], "provider": r["provider"] or "", "ts": r["ts"]} for r in rows[::-1]]}
 
 
