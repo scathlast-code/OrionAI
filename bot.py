@@ -11,6 +11,7 @@ Telegram-бот з кількома безкоштовними ШІ одноча
 """
 
 import asyncio
+import sleepgate  # 😴 фонова робота спить разом із ботом
 import base64
 import contextvars
 import secrets
@@ -8216,6 +8217,7 @@ async def premium_loop():
     """⭐ Кожному — у його день і час — питання «чи є зараз Telegram Premium?» (розклад кожен ставить сам)."""
     await asyncio.sleep(90)
     while True:
+        await sleepgate.wait()
         try:
             if tg_app and NODE.active:
                 now = datetime.now(TZ)
@@ -8328,6 +8330,7 @@ async def sysn_loop():
     """🛰 Раз на 15 хв: нове від GitHub/Railway; важливе (вхід, оплата, збій) — одразу власнику; настав час «нагадати пізніше» — нагадати."""
     await asyncio.sleep(150)
     while True:
+        await sleepgate.wait()
         try:
             if tg_app and NODE.active:
                 before = {x["id"] for x in SYSN.all()}
@@ -8353,6 +8356,7 @@ async def pay_loop():
     import calendar as _cal
     await asyncio.sleep(120)
     while True:
+        await sleepgate.wait()
         try:
             if tg_app and NODE.active:
                 now = datetime.now(TZ)
@@ -9190,6 +9194,7 @@ LAST_ACTIVITY = {"t": time.time(), "sleep_sent": False}
 def note_activity():
     """Щось відбулося (повідомлення, команда, пробудження). Якщо головному боту вже казали «сплю» — скажемо, що прокинулись."""
     LAST_ACTIVITY["t"] = time.time()
+    sleepgate.touch()  # 😴 фонова робота — ще кілька хвилин
     try:
         NODE.touch()  # 🛰 резервні сервери копіюють базу лише після роботи бота
     except NameError:
@@ -9243,8 +9248,13 @@ def on_hub_plan(p):
 
 
 def bot_wake_times():
-    """Години пробудження: свої + години перевірок головного бота (щоб бути на зв'язку, коли він перевіряє)."""
-    out = list(NODE.wake_times())
+    """Години пробудження: свої + години перевірок головного бота (щоб бути на зв'язку, коли він перевіряє)
+    + потрібні плагінам (ранкове зведення, ранковий прогноз, щоденні повідомлення в чати)."""
+    out = list(NODE.wake_times() or parse_wake("кожні 2 год"))  # 😴 за замовчуванням — кожні 2 год (06.12)
+    try:
+        out += [{"t": t, "d": []} for t in PLUGINS.wakes()[0]]
+    except Exception:  # noqa: BLE001
+        pass
     hs = NODE.get("hub_sched") or {}
     if NODE.get("wake_hub", True):
         if hs.get("times"):
@@ -9346,6 +9356,7 @@ async def cmd_feedback28(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def task_worker():
     """Раз на TASK_CHECK_EVERY секунд (і одразу після запуску чи пробудження): завдання, копії, спільноти, кластер."""
     while True:
+        await sleepgate.wait()  # 😴 у режимі сну — лише після пробудження
         await worker_pass()
         await asyncio.sleep(TASK_CHECK_EVERY)
 
@@ -9433,6 +9444,8 @@ NODE = Node(os.path.dirname(os.path.abspath(DB_PATH)) or ".", DB_PATH, TZ)
 NODE.extras = lambda: BK.extra_dbs()  # резервні сервери копіюють не лише основну базу, а й бази плагінів, UTM, статистики
 DEFAULT_MODE = "sleep" if TG_WEBHOOK else "always"
 HOOK_ON = {"on": False}
+# 😴 ворота сну: фонова робота спить разом із ботом — лише коли повідомлення справді йдуть через вебхук
+sleepgate.set_mode(lambda: NODE.mode(DEFAULT_MODE) if HOOK_ON["on"] else "always")
 if NODE.get("hub_url") and NODE.get("hub_key"):  # адресу головного бота змінили з меню — вона важливіша за змінні
     hub.configure(NODE.get("hub_url"), NODE.get("hub_key"))
 hub.peer_plan = NODE.get("hub_plan")
@@ -9537,6 +9550,10 @@ def scheduled_task_times():
     for t in tasks_open():
         if t["status"] == "scheduled" and t.get("run_at") and time.time() < t["run_at"] < horizon:
             out.append((t["id"], datetime.fromtimestamp(t["run_at"], TZ)))
+    try:  # 😴 одноразові пробудження плагінів (заплановане повідомлення в чат тощо)
+        out += [(k, d) for k, d in PLUGINS.wakes()[1] if time.time() < d.timestamp() < horizon]
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -9583,6 +9600,11 @@ def scr_runmode(chat_id):
         lines.append("На Railway: <b>Settings → Deploy → Serverless — вимкнено</b> (у цьому режимі бот і так не засне).")
     else:
         lines.append("На Railway: <b>Settings → Deploy → Serverless — увімкнено</b>, інакше бот не засинатиме й гроші витрачатимуться весь час.")
+    if mode != "always" and HOOK_ON["on"]:  # 😴 фонова робота (моніторинг, контент-план, погода…) — лише після пробудження
+        lf = sleepgate.left()
+        lines.append(f"😴 Моніторинг, контент-план, погода та інша фонова робота йдуть {sleepgate.WINDOW // 60} хв після пробудження "
+                     "чи вашої дії, далі чекають — тоді через 10 хв тиші Railway присипляє бот."
+                     + (f" Зараз ще {lf // 60} хв {lf % 60} с." if lf else " Зараз — чекають пробудження."))
     if mode == "timer":
         nxt = NODE.next_wakes()
         lines.append(f"\n⏰ Будильник: {esc(NODE.wake_text())}" + (f" · найближче: {nxt[0].strftime('%d.%m %H:%M')}" if nxt else ""))
@@ -10283,7 +10305,7 @@ def scr_wake(chat_id):
                      f"<code>{esc(wake_url() or 'спершу Generate Domain у Railway')}</code>")
     rows = [[(f"✖️ {x['t']}" + (f" {','.join(RUN_WEEK[d] for d in x['d'])}" if x.get("d") else ""), f"m:rwdel:{i}")] for i, x in enumerate(w)]
     rows.append([("➕ Додати час", "m:rwadd")])
-    rows.append([("🌅 9:00 і 19:00", "m:rwp:2"), ("🕕 Кожні 6 год", "m:rwp:6")])
+    rows.append([("🕑 Кожні 2 год", "m:rwp:h2"), ("🌅 9:00 і 19:00", "m:rwp:2"), ("🕕 Кожні 6 год", "m:rwp:6")])
     rows.append([(("✅" if NODE.get("wake_tasks", True) else "▫️") + " До завдань", "m:rwt")] + ([("🔄 Синхронізувати", "m:rwsync")] if NODE.cron_key() else []))
     if hub.ready:
         rows.append([(("✅" if NODE.get("wake_hub", True) else "▫️") + " На перевірки головного бота", "m:rwh")])
@@ -12500,7 +12522,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             await sync_wakes()
         screen = scr_wake(chat_id)
     elif a == "rwp":
-        NODE.set("wake", parse_wake("9:00, 19:00") if arg == "2" else parse_wake("кожні 6 год"))
+        NODE.set("wake", parse_wake({"2": "9:00, 19:00", "h2": "кожні 2 год"}.get(arg, "кожні 6 год")))
         await sync_wakes()
         toast, screen = "Будильник задано", scr_wake(chat_id)
     elif a == "rwh":
@@ -16070,7 +16092,12 @@ async def main():
             when = await lifeboat_restore(tg_app.bot)
             log.info("🛟 рятувальна копія: %s", f"відновлено дані від {when}" if when else "не знадобилась або недоступна")
         await apply_receiving()
+        if not NODE.get("wake_default_v1"):  # 😴 будильник за замовчуванням — кожні 2 год (06.12; змінюється в «⏰ Будильник»)
+            if not NODE.get("wake"):
+                NODE.set("wake", parse_wake("кожні 2 год"))
+            NODE.set("wake_default_v1", 1)
         BACKGROUND.add(asyncio.create_task(task_worker()))
+        BACKGROUND.add(asyncio.create_task(sleepgate.watch()))  # 😴 роз'єднати постійні з'єднання, коли бот засинає
         # forget_strangers() більше не викликаємо: власник вирішив зберігати все (крім номерів карток)
         _register_state()
         n_state = RSTATE.load()

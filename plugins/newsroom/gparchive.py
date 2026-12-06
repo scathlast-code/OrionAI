@@ -165,6 +165,7 @@ class GPArchiveUI:
         except Exception:  # noqa: BLE001
             log.exception("GreenPost days import failed")
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 await self.gp_sync()
             except Exception as exc:  # noqa: BLE001

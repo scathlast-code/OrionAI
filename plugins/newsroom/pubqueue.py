@@ -291,6 +291,7 @@ class QueueUI:
     async def _pq_loop(self):
         await asyncio.sleep(35)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on():
                     await self.pq_tick()

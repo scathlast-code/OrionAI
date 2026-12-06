@@ -344,6 +344,7 @@ class GreetUI:
         """Щохвилини: за день — підготувати й надіслати на затвердження; у свій час — надіслати затверджене."""
         await asyncio.sleep(60)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 c = self.gq()
                 now = dt.datetime.now(self.tz())

@@ -260,6 +260,7 @@ class WeekStatsUI:
     async def _ws_loop(self):
         await asyncio.sleep(150)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 now = dt.datetime.now(self.host.tz) if self.host.tz else dt.datetime.now()
                 wk = now.strftime("%G-W%V")

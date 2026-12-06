@@ -102,6 +102,24 @@ class Plugin(GreetUI, Base):
         return not args or args[0] in self.VIEWS
     REPORT_URL = "https://docs.google.com/presentation/d/1akz9pZoUv576-nLXmIJ-4nQBHTElNLcP/edit"
 
+    def wake_times(self):
+        """😴 Щоденні заплановані повідомлення в чати."""
+        from sleepgate import before
+        try:
+            with closing(self.db()) as con:
+                return sorted({before(r["hm"], 1) for r in con.execute("SELECT hm FROM posts WHERE on_=1 AND mode='daily' AND hm<>''")})
+        except Exception:  # noqa: BLE001
+            return []
+
+    def wake_at(self):
+        """😴 Одноразові заплановані повідомлення в чати."""
+        try:
+            with closing(self.db()) as con:
+                rows = [dict(r) for r in con.execute("SELECT id, at FROM posts WHERE on_=1 AND mode='once' AND at>?", (time.time(),))]
+            return [(f"post{r['id']}", dt.datetime.fromtimestamp(r["at"] - 60, self.tz())) for r in rows[:20]]
+        except Exception:  # noqa: BLE001
+            return []
+
     def __init__(self, host):
         super().__init__(host)
         self.db_path = self.dir / "editorial.db"
@@ -1014,6 +1032,7 @@ class Plugin(GreetUI, Base):
 
     async def posts_loop(self):
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             await asyncio.sleep(30)
             try:
                 now = dt.datetime.now(self.tz())
@@ -1102,6 +1121,7 @@ class Plugin(GreetUI, Base):
     async def report_watch(self):
         await asyncio.sleep(120)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 ch = await self.report_fetch()
                 auto = await self.rep_autofill()
