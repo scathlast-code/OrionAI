@@ -244,3 +244,14 @@ def test_foreign_titles_translated_with_outlet_flag():
     assert posts[0]["uk"].startswith("Трамп") and "uk" not in posts[1] and "uk" not in posts[2]
     ls = O.lines(posts)
     assert "🇺🇸 Трамп" in ls[0] and "🇩🇪" not in ls[1] and "🇺" not in ls[2].split("·")[0]
+
+
+def test_line_places_and_wrapping():
+    from plugins.weather import warnings as W
+    wv = {"src": "УкрГМЦ", "level": 1, "icons": ["🌊"], "event": "Високі хвилі", "desc": "Висота хвиль до 1.0 м", "areas": ["Одеська область", "Миколаївська область", "Херсонська область"],
+          "onset": 0, "expires": 0, "wind": ""}
+    wd = {"src": "УкрГМЦ", "level": 1, "icons": ["🌬️"], "event": "Сильний вітер", "desc": "", "areas": ["Запорізька область"], "onset": 0, "expires": 0, "wind": "15–20 м/с"}
+    air = W.parse_air([{"hourly": {"european_aqi": [61]}}], ["Київ"])
+    out = W.word_line([wv, wd] + air)
+    assert "хвилі 1.0 м: Одеська, Миколаївська +1" in out and "Запорізька" in out and "повітря погане: 🟠 Київ 61" in out
+    assert 1 < len(out.split("\n")) <= 3 and "💨 повітря" in out
