@@ -306,8 +306,9 @@ class ObservancesUI:
         import websearch
         key = f"dayx:{d.isoformat()}"
         c = self.store.get(key) or {}
-        if c.get("trad_folk") != 1:  # 06.12: звичаї шукались до державного дня (ЗСУ) — перешукуємо лише народні
-            c.update(trad=[], trad_h=0, trad_v=0, trad_folk=1)
+        if c.get("trad_folk") != 2:  # 06.12: звичаї шукались до державного дня (ЗСУ) і без відбору — перешукуємо лише давні народні
+            c.update(trad=[], trad_h=0, trad_v=0, trad_folk=2)
+            self.purge_auto_trad()
             if c.get("done"):
                 c["trad_h"] = 0
         if c.get("trad"):
@@ -340,7 +341,8 @@ class ObservancesUI:
             try:
                 c["trad"] = await self.adapt_tips(c["trad"], MONTHS_NOM[tday.month - 1], kind="trad", topic=c["trad_name"], limit=8)
             except Exception:  # noqa: BLE001
-                log.info("традиції: пояснення не вдалося", exc_info=True)
+                log.info("традиції: відбір не вдався", exc_info=True)
+                c["trad"] = []  # без відбору ШІ сирі уривки не показуємо
             c["trad_v"] = 2
         if time.time() - (c.get("aurora_t") or 0) > 3 * 3600:
             async def get(url):
@@ -1272,7 +1274,17 @@ class ObservancesUI:
     FOLK_RE = re.compile(r"(?i)святого|святої|святих|свят[аеоі]\b|Різдв|Водохрещ|Хрещенн|Миколая|Андрія|Катерини|Варвари|Покров|Спас|Купал|"
                          r"Великд|Трійц|Зелені свята|Благовіщ|Стрітенн|Введенн|Масниц|Колодій|Маковія|Святвечір|Щедрий|Василя|Юрія|"
                          r"Іллі|Петра і Павла|Михайла|Дмитра|Параскеви|Семена|Пророка|Апостол|Богородиц|Вознесенн|Преображ|Здвиженн|Утятин|Обжинк")
-    MODERN_RE = re.compile(r"(?i)військов|захисник|ЗСУ|Збройн|бійц|ветеран|волонтер|президент|уряд|дрон|фронт|окупант")
+    MODERN_RE = re.compile(r"(?i)військов|захисник|ЗСУ|Збройн|бійц|ветеран|волонтер|президент|уряд|дрон|фронт|окупант|хвилин\w* мовчанн|"
+                           r"за кордоном|діаспор|школ|квест|майстер-?клас|флешмоб|онлайн|меню залежить")
+
+    def purge_auto_trad(self):
+        """🧹 Раз: прибрати з «Звичаїв» усе, що бот сам додав із сайтів без відбору (лишаються ваші й додані вручну)."""
+        if self.store.get("trad_purged_v1"):
+            return
+        self._oinit()
+        with closing(self.store.db()) as con, con:
+            con.execute("DELETE FROM daybook WHERE cat='trad' AND owner=0 AND COALESCE(url,'')<>''")
+        self.store.set("trad_purged_v1", 1)
 
     def folk_holiday_of(self, d):
         """🪔 До якого НАРОДНОГО чи церковного свята звичаї цього дня (Миколая, Андрія, Купала…), а не до нових державних днів."""
@@ -1381,9 +1393,9 @@ class ObservancesUI:
         if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
             x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)
                          and not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]  # 🪔 лише давні народні звичаї
-        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 1):
+        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 2):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
-        if notes is not None and x.get("trad"):  # 🪔 традиції з джерел (якщо в списку дня їх ще немає)
+        if notes is not None and x.get("trad") and x.get("trad_v") == 2:  # 🪔 давні звичаї з джерел, відібрані ШІ
             same = x.get("trad_day") == d.isoformat()
             tday = dt.date.fromisoformat(x["trad_day"]) if x.get("trad_day") else d
             body = [
@@ -1933,10 +1945,14 @@ class ObservancesUI:
         не вдалося — охайний уривок."""
         src = "\n".join(f"{i}. {it['text']}" for i, it in enumerate(items, 1))
         if kind == "trad":
-            prompt = ("Ось уривки з українських сайтів про народні традиції" + (f" свята «{topic}»" if topic else "") + f" ({mon}). "
-                      "Для КОЖНОГО уривку напиши один рядок у форматі «N. Що роблять або чого не роблять — чому так заведено "
-                      "(якщо пояснення є в уривку)». До 200 символів, українською, своїми словами, без Markdown. ЛИШЕ факти з уривку. "
-                      "Якщо уривок не про традицію або повторює попередній — «N. —».\n\n" + src)
+            prompt = ("Ось уривки з українських сайтів" + (f" про свято «{topic}»" if topic else "") + f" ({mon}). Залиш ЛИШЕ ті, де описано "
+                      "конкретний ДАВНІЙ НАРОДНИЙ звичай, що передається з покоління в покоління: що саме люди роблять чи чого не роблять "
+                      "цього дня (обряди, заборони, страви з обрядовим значенням, подарунки, ворожіння тощо). "
+                      "Для такого уривку — один рядок «N. Що роблять — чому так заведено (якщо пояснення є в уривку)», до 200 символів, "
+                      "українською, своїми словами, без Markdown, ЛИШЕ факти з уривку. "
+                      "Для ВСІХ інших — «N. —»: сучасні заходи й вшанування (хвилина мовчання, військові, школи, квести, громади, діаспора, "
+                      "українці за кордоном), загальні фрази («зі святом пов'язані звичаї», «меню залежить від регіону»), прикмети про погоду, "
+                      "повтори вже сказаного.\n\n" + src)
         else:
             prompt = ("Ось уривки з українських сайтів про роботи в саду й на городі (" + mon + "). Для КОЖНОГО уривку напиши один рядок "
                       "у форматі «N. Коротка назва дії — пояснення: що саме зробити, навіщо й коли (якщо це є в уривку)». "
@@ -1951,7 +1967,7 @@ class ObservancesUI:
         out = []
         for i, it in enumerate(items, 1):
             line = re.sub(r"[*_#`]", "", got.get(str(i), "")).strip()
-            if line in ("—", "-"):
+            if line in ("—", "-") or (kind == "trad" and not line):  # 🪔 звичаї — лише підтверджені ШІ, сирих уривків не показуємо
                 continue
             if line and " — " in line:
                 head, _, tail = line.partition(" — ")
@@ -1988,7 +2004,7 @@ class ObservancesUI:
                 x = self.store.get(f"dayx:{d.isoformat()}") or {}
                 if not x.get("done") or (not x.get("trad") and not x.get("trad_h")):
                     self.extras_bg(d)  # ще не шукали (чи не шукали за назвою свята) — шукаємо у фоні
-                if x.get("trad") and x.get("trad_day") == d.isoformat():
+                if x.get("trad") and x.get("trad_day") == d.isoformat() and x.get("trad_v") == 2:  # лише відібрані ШІ давні звичаї
                     for it in x["trad"]:
                         self.db_add(md, "trad", (it["head"] + " — " + it["text"]) if it.get("head") else it["text"], it.get("url", ""))
             items = [(it["id"], self.db_line(it, notes)) for it in self.db_items(md, cat, chat)]
