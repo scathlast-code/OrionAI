@@ -18,6 +18,13 @@ class URLDenied(JobError):
     pass
 
 
+class URLRisk(URLDenied):
+    """⚠️ Ресурс Росії, Білорусі, Китаю чи Ірану — качаємо лише після «▶️ Продовжити» людини."""
+    def __init__(self, country, host):
+        super().__init__(f"Це ресурс: {country} ({host}). Завантажити — лише після вашого підтвердження.")
+        self.country, self.host = country, host
+
+
 def safe_name(value, default="файл"):
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name).strip(" .")

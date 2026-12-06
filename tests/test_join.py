@@ -112,22 +112,26 @@ def test_mem_warning_only_for_big(monkeypatch):
     assert asyncio.run(maker.mem_warning(["b"], (1080, 1920))) == ""
 
 
-def test_ru_video_hosts_switch():
-    """06.12: VK, OK, Rutube — качаємо, якщо ввімкнено; решта .ru — ні."""
+def test_risky_sites_need_confirm():
+    """06.12: Росія, Білорусь, Китай, Іран — перед кожним завантаженням питаємо; після «▶️ Продовжити» — качаємо."""
     import asyncio
     from plugins.media import media as M
-    from plugins.media.common import URLDenied
+    from plugins.media.common import URLRisk, URLDenied
+    assert M.risk_country("vk.com") == "🇷🇺 Росія" and M.risk_country("www.bilibili.com") == "🇨🇳 Китай"
+    assert M.risk_country("aparat.com") == "🇮🇷 Іран" and M.risk_country("news.tut.by") == "🇧🇾 Білорусь"
+    assert M.risk_country("youtube.com") == "" and M.risk_country("yandex.kz") == "🇷🇺 Росія"
     M.RU_DL["on"] = True
-    assert M.ru_allowed("vk.com") and M.ru_allowed("m.vk.com") and M.ru_allowed("rutube.ru") and not M.ru_allowed("yandex.ru")
     try:
-        asyncio.run(M.check_url("https://yandex.ru/video/1"))
-        raise AssertionError("yandex мав бути заблокований")
-    except URLDenied:
-        pass
+        asyncio.run(M.check_url("https://rutube.ru/video/1/"))
+        raise AssertionError("має спитати")
+    except URLRisk as e:
+        assert "Росія" in e.country
     M.RU_DL["on"] = False
     try:
-        asyncio.run(M.check_url("https://rutube.ru/video/1"))
-        raise AssertionError("вимкнено — мав бути відказ")
-    except URLDenied as e:
-        assert "можна ввімкнути" in str(e)
+        asyncio.run(M.check_url("https://rutube.ru/video/1/"))
+        raise AssertionError("вимкнено — відмова")
+    except URLRisk:
+        raise AssertionError("вимкнено — не питати, а відмовити")
+    except URLDenied:
+        pass
     M.RU_DL["on"] = True

@@ -31,9 +31,13 @@ def test_same_media_detects_wrong_video():
 
 
 def test_aggressor_sites_denied():
-    for u in ("https://vk.com/video1_2", "https://rutube.ru/video/1/", "https://ok.ru/video/1"):
-        with pytest.raises(M.URLDenied):
-            asyncio.run(M.check_url(u))
+    """06.12: VK, OK, Rutube — лише коли власник вимкнув їх у «⬇️ Завантажити»; інші ресурси агресора — завжди ні."""
+    for on in (False, True):  # вимкнено — відмова; увімкнено — попередження з вибором (теж без завантаження)
+        M.RU_DL["on"] = on
+        for u in ("https://vk.com/video1_2", "https://rutube.ru/video/1/", "https://ok.ru/video/1", "https://yandex.ru/video/1"):
+            with pytest.raises(M.URLDenied):
+                asyncio.run(M.check_url(u))
+    M.RU_DL["on"] = True
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg")
