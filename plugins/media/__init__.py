@@ -142,6 +142,12 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
     summary = ("Завантаження відео, фото, аудіо й тексту дописів за посиланням із YouTube, Instagram, TikTok, Facebook, "
                "Threads, X, Telegram, Reddit, Vimeo та сотень інших сайтів: якість, MP3, GIF, без звуку, озвучка, субтитри, "
                "таймкоди, запис ефіру, ZIP. А також звіт і очищення метаданих власних файлів.")
+    def is_view(self, args):
+        """✂️ Монтаж і 🔗 склейка: екран — лише без дії; «зшити», «обрізати», «підняти» — дії, «Назад» їх не повторює."""
+        if args and args[0] in ("mt", "jn") and len(args) > 1 and args[1] not in ("ord",):
+            return False
+        return not args or args[0] in self.VIEWS
+
     VIEWS = {"ck", "tools", "help", "arc", "arcl", "rls", "utg", "gra", "grl", "pend", "bad", "ted", "fnd", "av", "cov", "mt", "mkv"}
     # екрани, які «◀️ Назад» може відкрити знову; решта кнопок — дії (завантаження, пошук за посиланням, накладання…)
     REPLAY = VIEWS | {"dq", "cap", "tpl", "tpm", "tpe", "tel", "tea", "cookies"}
@@ -1506,6 +1512,16 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             else:
                 self._bg(chat, self.sep_go(chat, job, a[-1] if a != "osv" else "v"))
             return "⬇️ Починаю", (self.live_screen(chat) if self.in_app() else None)
+        if a == "jn":  # 🔗 склеїти останні відео (свої й скачані)
+            if not x:
+                return None, self.join_screen(chat)
+            if x == "clr":
+                self.__dict__.setdefault("_recent_v", {})[chat] = []
+                return "🧹 Набір очищено — надсилайте чи скачуйте нові відео", None
+            if self.busy(chat):
+                return "⏳ Ще виконую попереднє", None
+            self._bg(chat, self.join_recent(chat, x))
+            return ("✂️ Переношу в монтаж…" if x == "mt" else "🔗 Беру відео й склеюю…"), None
         if a == "stulogo":  # 🏷 лого GreenPost на всіх результатах студії
             self.set_pref(chat, "studio_logo", not self.pref(chat, "studio_logo", False))
             return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), None
@@ -1750,6 +1766,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
     async def on_text(self, update, ctx, chat, key, data, text):
         if key == "mtcut":  # ✂️ фрагмент
             return self.mt_cut_text(chat, text)
+        if key == "mttrim":  # ✂️ обрізка відео в списку перед склейкою
+            return self.mt_trim_text(chat, int(data or 0), text)
         if key == "mtocr":  # 🔤 кадр для тексту
             return self.mt_ocr_text(chat, data, text)
         if key == "mttxt":  # 📝 текст зі звуку
@@ -4122,6 +4140,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         rows = [[("⚙️ Доналаштувати й завантажити ще" if quick else "📋 До набору", self.cb("opt" if quick else "menu", job.token))], [("« Медіа", self.cb())]]
         if sent and quick:  # 🎬 студія: безпечна версія, субтитри, короткі ролики — для відео з допису
             try:
+                vis_, _a_, imgs_ = self.parts(job)
+                if len(vis_) - len(imgs_) > 0:  # 🔗 скачане відео — теж у «Склеїти останні»
+                    self.recent_add(chat, job=job.token, name=(getattr(job, "title", "") or str(job.url))[:50])
+                    rows[:0] = self.join_row(chat)
                 rows[:0] = self.studio_rows(job, locals().get("post_risks") or ())
             except Exception:  # noqa: BLE001
                 log.info("studio rows", exc_info=True)
