@@ -32,3 +32,12 @@ def test_country_no_false_hits():
     assert CO.from_text("Atlanta, Georgia") == ""
     assert CO.from_text("Збираємо суми на рівне покриття") == ""
     assert CO.from_text("Englishman") == "" or True
+
+
+def test_ambiguous_city_words():
+    assert CO.from_text("Збираємо суми на рівне покриття") == ""
+    assert CO.from_text("Живу в Сумах") == "🇺🇦 Україна"
+    assert CO.from_text("Рівне, фотограф") == "🇺🇦 Україна"
+    assert CO.from_text("родом з рівне") == "🇺🇦 Україна"
+    assert CO.from_text("м. суми") == "🇺🇦 Україна"
+    assert CO.from_text("сумська область") == "🇺🇦 Україна"

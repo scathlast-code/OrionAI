@@ -306,20 +306,23 @@ class ObservancesUI:
         import websearch
         key = f"dayx:{d.isoformat()}"
         c = self.store.get(key) or {}
-        if c.get("trad_folk") != 3:  # 06.12: звичаї шукались до державного дня (ЗСУ) і без відбору — перешукуємо лише давні народні
-            c.update(trad=[], trad_h=0, trad_v=0, trad_folk=3)
+        if c.get("trad_folk") != 4:  # 06.12: звичаї шукались до державного дня (ЗСУ) і без відбору — перешукуємо лише давні народні
+            c.update(trad=[], trad_h=0, trad_v=0, trad_folk=4)
             self.purge_auto_trad()
             if c.get("done"):
                 c["trad_h"] = 0
         if c.get("trad"):
             c["trad"] = [it for it in c["trad"] if not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]
+        if c.get("done") and not c.get("trad") and c.get("trad_h") and time.time() - (c.get("trad_t") or 0) > 3 * 3600:
+            c["trad_h"] = 0  # 🪔 порожньо — через 3 год шукаємо знову (джерела за день наповнюються)
         if c.get("done") and not c.get("trad") and not c.get("trad_h"):  # 🪔 звичаїв не знайшлось — ще раз, уже за назвою свята
-            c["trad_h"] = 1
+            c["trad_h"], c["trad_t"] = 1, time.time()
             hol = self.folk_holiday_of(d)
-            if hol:
-                trad = await X.traditions(websearch.search_items, d, hol)
-                if trad:
-                    c.update(trad=trad, trad_day=d.isoformat(), trad_v=0)
+            trad = await X.traditions(websearch.search_items, d, hol)
+            log.info("звичаї %s: свято «%s», кандидатів %d (з Вікіпедії %d)", d, hol, len(trad),
+                     sum(1 for t in trad if t.get("host") == "Вікіпедія"))
+            if trad:
+                c.update(trad=trad, trad_day=d.isoformat(), trad_v=0)
         if not c.get("done"):
             trad, tday = await X.traditions(websearch.search_items, d, self.folk_holiday_of(d)), d
             c["trad_h"] = 1
@@ -338,11 +341,14 @@ class ObservancesUI:
         if c.get("trad") and c.get("trad_v") != 2:  # 🪔 пояснюємо: до якого свята, що роблять і чому
             tday = dt.date.fromisoformat(c["trad_day"]) if c.get("trad_day") else d
             c["trad_name"] = self.folk_holiday_of(tday)
+            n0 = len(c["trad"])
             try:
-                c["trad"] = await self.adapt_tips(c["trad"], MONTHS_NOM[tday.month - 1], kind="trad", topic=c["trad_name"], limit=8)
+                c["trad"] = await self.adapt_tips(c["trad"], MONTHS_NOM[tday.month - 1], kind="trad", topic=c["trad_name"], limit=10)
             except Exception:  # noqa: BLE001
                 log.info("традиції: відбір не вдався", exc_info=True)
                 c["trad"] = []  # без відбору ШІ сирі уривки не показуємо
+            log.info("звичаї %s: ШІ відібрав %d з %d", tday, len(c["trad"]), n0)
+            c["trad_t"] = time.time()
             c["trad_v"] = 2
         if time.time() - (c.get("aurora_t") or 0) > 3 * 3600:
             async def get(url):
@@ -1393,9 +1399,9 @@ class ObservancesUI:
         if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
             x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)
                          and not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]  # 🪔 лише давні народні звичаї
-        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 3):
+        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 4):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
-        if notes is not None and x.get("trad") and x.get("trad_v") == 2 and x.get("trad_folk") == 3:  # 🪔 давні звичаї з джерел, відібрані ШІ
+        if notes is not None and x.get("trad") and x.get("trad_v") == 2 and x.get("trad_folk") == 4:  # 🪔 давні звичаї з джерел, відібрані ШІ
             same = x.get("trad_day") == d.isoformat()
             tday = dt.date.fromisoformat(x["trad_day"]) if x.get("trad_day") else d
             body = [
@@ -2010,9 +2016,9 @@ class ObservancesUI:
         else:
             if cat == "trad":  # 🪔 традиції, знайдені для зведення, — і в цьому списку (з джерелом; можна правити)
                 x = self.store.get(f"dayx:{d.isoformat()}") or {}
-                if not x.get("done") or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 3:
+                if not x.get("done") or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 4:
                     self.extras_bg(d)  # ще не шукали (чи не шукали за назвою свята) — шукаємо у фоні
-                if x.get("trad") and x.get("trad_day") == d.isoformat() and x.get("trad_v") == 2 and x.get("trad_folk") == 3:  # лише відібрані ШІ давні звичаї
+                if x.get("trad") and x.get("trad_day") == d.isoformat() and x.get("trad_v") == 2 and x.get("trad_folk") == 4:  # лише відібрані ШІ давні звичаї
                     for it in x["trad"]:
                         self.db_add(md, "trad", (it["head"] + " — " + it["text"]) if it.get("head") else it["text"], it.get("url", ""))
             items = [(it["id"], self.db_line(it, notes)) for it in self.db_items(md, cat, chat)]
