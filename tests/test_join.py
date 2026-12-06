@@ -74,3 +74,21 @@ def test_join_takes_older_downloaded_posts(tmp_path):
     finally:
         maker._probe = old
     assert got == ["a", "b", "c"] and sent == ["seq"]
+
+
+def test_old_post_buttons_still_work(tmp_path):
+    """06.12: кнопки під давно скачаним файлом (лого, монтаж…) — саме щодо нього, і після перезапуску бота."""
+    from types import SimpleNamespace
+    from plugins.media import _Jobs, Job
+    p = _p()
+    p.jobs = _Jobs()
+    old, new = Job("aaa", "u1", []), Job("bbb", "u2", [])
+    p.jobs[1] = old
+    p.jobs[1] = new
+    assert p.job_by(1, "aaa") is old and p.job_by(1, "bbb") is new
+    assert p.job_by(2, "aaa") is None  # чужий чат — ні
+    p.jobs.save(tmp_path / "j.pkl")
+    again = _Jobs()
+    again.load(tmp_path / "j.pkl")
+    assert again.find(1, "aaa").url == "u1"
+    _ = SimpleNamespace

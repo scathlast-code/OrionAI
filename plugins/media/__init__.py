@@ -133,6 +133,56 @@ class SkipItem(Exception):
     """Людина натиснула «⏭ Пропустити» — цей файл/допис пропускаємо, решта йде далі."""
 
 
+
+class _Jobs(dict):
+    """Поточний допис чату + реєстр недавніх дописів за токеном (кнопки під давно скачаним файлом — саме щодо нього).
+    Реєстр переживає перезапуск бота (файл у теці плагіна)."""
+    KEEP = 60
+
+    def __init__(self):
+        super().__init__()
+        self.by_tok = {}  # токен -> (чат, допис)
+
+    def __setitem__(self, chat, job):
+        super().__setitem__(chat, job)
+        tok = getattr(job, "token", None)
+        if tok:
+            self.by_tok.pop(tok, None)
+            self.by_tok[tok] = (chat, job)
+            while len(self.by_tok) > self.KEEP:
+                self.by_tok.pop(next(iter(self.by_tok)))
+            if getattr(self, "path", None):  # одразу на диск (у фоні) — на випадок аварійного перезапуску
+                import threading
+                threading.Thread(target=self.save, args=(self.path,), daemon=True).start()
+
+    def find(self, chat, tok):
+        got = self.by_tok.get(str(tok))
+        return got[1] if got and got[0] == chat else None
+
+    def save(self, path):
+        import pickle
+        keep = {}
+        for tok, (chat, job) in list(self.by_tok.items()):
+            try:
+                pickle.dumps(job)
+                keep[tok] = (chat, job)
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            tmp = Path(f"{path}.{os.getpid()}.{id(keep)}.tmp")
+            tmp.write_bytes(pickle.dumps(keep))
+            os.replace(tmp, path)
+        except Exception:  # noqa: BLE001
+            log.info("медіа: не зберіг дописи", exc_info=True)
+
+    def load(self, path):
+        import pickle
+        self.path = path
+        try:
+            self.by_tok.update(pickle.loads(Path(path).read_bytes()))  # noqa: S301 — власний файл бота
+        except Exception:  # noqa: BLE001
+            pass
+
 class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
@@ -163,7 +213,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         super().__init__(host)
         M.COOKIES_DIR = self.dir / "cookies"
         M.COOKIES_DIR.mkdir(exist_ok=True)
-        self.jobs: dict[int, Job] = {}
+        self.jobs: dict[int, Job] = _Jobs()  # 🔁 і давні дописи лишаються доступні за токеном — кнопки під старим файлом працюють
+        self.jobs.load(self.dir / "jobs.pkl")
+        import atexit
+        atexit.register(self.jobs.save, self.dir / "jobs.pkl")  # оновлення бота — дописи не губляться
         self.pending: dict[int, Pending] = {}
         self.armed: dict[int, str] = {}       # чат -> "clean" | "cookie:<сайт>": чекаємо файл
         self.tasks: dict[int, asyncio.Task] = {}
@@ -1464,8 +1517,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             e = lst[int(x) - 1]
             return self.start_quick(chat, e["url"], e.get("instr")) or "🔎 Шукаю…", None
         if a == "plater":  # 📌 не качати зараз — у список збережених
-            job = self.jobs.get(chat)
-            job = job if job and str(job.token) == str(x) else None
+            job = self.job_by(chat, str(x))
             url = getattr(job, "url", "") if job else ""
             if not url:
                 return "Посилання не знайдено", None
@@ -1783,8 +1835,12 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 g.setdefault("cancelled", []).append(i)
             return f"✖️ №{i + 1} скасовано — решта йде далі", self.group_queue(chat)
         if a == "snd":  # 🔁 людина погодилась повторити завантаження зі звуком
-            job = self.jobs.get(chat)
-            if not job or job.token != x:
+            job = self.job_by(chat, x)
+            if job and self.jobs.get(chat) is not job:  # повернулись до давнішого допису — він знову поточний
+                if self.busy(chat):
+                    return "⏳ Зараз качаю інше — натисніть ще раз, щойно закінчу", None
+                self.jobs[chat] = job
+            if not job:
                 return "Це завантаження вже застаріло — надішліть посилання ще раз", None
             if self.busy(chat):
                 return "⏳ Ще завантажую — дочекайтесь", None
@@ -1801,8 +1857,12 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 return "Скасовано", None
             self._bg(chat, self.clean_file(chat, p))
             return "🧽 Очищаю копію…", None
-        job = self.jobs.get(chat)
-        if not job or job.token != x:
+        job = self.job_by(chat, x)
+        if job and self.jobs.get(chat) is not job:  # повернулись до давнішого допису — він знову поточний
+            if self.busy(chat):
+                return "⏳ Зараз качаю інше — натисніть ще раз, щойно закінчу", None
+            self.jobs[chat] = job
+        if not job:
             return "Це меню застаріло — надішліть посилання ще раз", self.home(chat)
         o = job.options
         if a == "menu":
@@ -1935,8 +1995,12 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 return "Не бачу посилання", ("⚠️ Потрібне посилання, що починається з https://", [[("✖️ Скасувати", "m:cancel")]])
             toast = self.start_quick(chat, m[0].rstrip(").,]»"), R.parse_instr(text))
             return toast, (self.live_screen(chat) if self.in_app() else None)
-        job = self.jobs.get(chat)
-        if not job or job.token != data:
+        job = self.job_by(chat, data)
+        if job and self.jobs.get(chat) is not job:  # повернулись до давнішого допису — він знову поточний
+            if self.busy(chat):
+                return "⏳ Зараз качаю інше — натисніть ще раз, щойно закінчу", None
+            self.jobs[chat] = job
+        if not job:
             return "Меню застаріло", self.home(chat)
         o = job.options
         try:
@@ -3582,6 +3646,9 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         job = self.jobs.get(chat)
         if job and job.token == tok:
             return job
+        old = self.jobs.find(chat, tok) if hasattr(self.jobs, "find") else None
+        if old is not None:  # давніший допис цього чату — кнопка під ним діє саме на нього
+            return old
         return getattr(self, "jobs_extra", {}).get(tok)  # окремий файл допису (дії «🗣 чистий звук» тощо)
 
     async def fmt_go(self, chat, job, nums, **opts):
