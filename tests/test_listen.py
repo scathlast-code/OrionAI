@@ -13,7 +13,7 @@ def test_music_segments_and_lines():
     txt = Plugin.music_lines(p, "done", segs, 115)
     assert "0:00–0:40 A — Song1" in txt and "1:00–1:40 B — Song2" in txt and "1:40–1:55" in txt
     assert Plugin.music_lines(p, "done", [], 30).strip() == "🎵 Відео без музики"
-    assert "невідома" in Plugin.music_lines(p, "unknown", [], 30)
+    assert Plugin.music_lines(p, "unknown", [], 30) == ""  # перервано — про музику нічого не стверджуємо
     assert "без музики" in Plugin.music_lines(p, "skip", [], 30)
     whole = Plugin.music_lines(p, "done", [{"artist": "A", "title": "S", "a": 0, "b": 30}], 30)
     assert "–" not in whole.split("A — S")[0][-6:]  # пісня на все відео — без хронометражу

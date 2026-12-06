@@ -105,7 +105,8 @@ class VidPanelUI:
         rows = [[("🗣 Розшифрувати голос", c("stt")), ("🔤 Субтитри ▸", c("sub"))],
                 [("🎵 Музика з відео ▸", c("mus")), ("🔊 Увесь звук", c("aud"))],
                 [("🔇 Без звуку", c("mute")), ("🔁 Інший формат ▸", c("fmt"))],
-                [("🏷 Лого GreenPost", c("logo")), ("✍️ Текст і лого ▸", self.cb("capj", v["job"]) if v.get("job") else self.cb("capu", tok))]]
+                [("🏷 Лого GreenPost", c("logo")), ("⏱ " + self.logo_secs_label(v["chat"]), self.cb("stulogot"))],
+                [("✍️ Текст і лого ▸", self.cb("capj", v["job"]) if v.get("job") else self.cb("capu", tok))]]
         if v.get("job"):  # 📥 скачане — ще й можливості студії
             j = v["job"]
             rows += [[("✂️ Короткі ролики", self.cb("stu", j, "clips")), ("🛡 Без музики й водяних знаків", self.cb("stu", j, "safe"))],
@@ -277,7 +278,7 @@ class VidPanelUI:
                     await say("накладаю лого…")
                     out = work / f"{stem} · GreenPost.mp4"
                     await self._brand(src, out, self.brand_start(chat))
-                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost" + (" (перші 3 с)" if self.brand_start(chat) else "")))
+                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost · " + self.logo_secs_label(chat)))
                 elif act == "fmt":
                     await say("перетворюю…")
                     out = work / f"{stem}.{arg}"

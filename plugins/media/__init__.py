@@ -424,6 +424,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                     if re.search(r"\{.*\}", ans or "", re.S):
                         risks |= R.parse_risks(ans) - {"music"}  # ШІ звуку не чує — про музику судить лише Shazam
                         seen_t = R.parse_seen(ans)
+                        R.verify_ru(risks, caption, seen_t, notes)
                         if R.swear_hits(seen_t):
                             risks.add("swear")
                         if seen_t and R.guess_lang(seen_t) == "ru":
@@ -641,8 +642,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         esc = self._esc
         if state == "skip":
             return "\n🎵 Відео без музики (слухання пропущено)"
-        if state == "unknown":
-            base = "\n🎵 Наявність музики невідома" + (" — слухання перервано" if segs else "")
+        if state == "unknown":  # слухання перервано: про музику нічого не стверджуємо — лише те, що встигли почути
+            if not segs:
+                return ""
+            base = "\n🎵 До перерви почуто:"
         elif state == "fail":
             return "\n🎵 Наявність музики невідома (не вдалося перевірити звук)"
         elif not segs:
@@ -765,6 +768,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         self._about[chat] = about
                     risks |= R.parse_risks(ans) - {"music"}  # ШІ звуку не чує — про музику судять лише Shazam і дані сайту
                     seen = R.parse_seen(ans)
+                    R.verify_ru(risks, body, seen, notes)
                     if seen:
                         self.__dict__.setdefault("_seen", {})[chat] = seen
                     if a_t or a_g or about:
@@ -1485,9 +1489,13 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "stulogo":  # 🏷 лого GreenPost на всіх результатах студії
             self.set_pref(chat, "studio_logo", not self.pref(chat, "studio_logo", False))
             return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), None
-        if a == "stulogot":  # ⏱ лого на відео: увесь час / лише перші 3 секунди
-            self.set_pref(chat, "studio_logo_start", not self.pref(chat, "studio_logo_start", True))
-            return ("⏱ Лого на відео: " + ("перші 3 с" if self.pref(chat, "studio_logo_start", True) else "увесь час")), None
+        if a == "stulogot":  # ⏱ лого на відео: 3 с → 5 с → 10 с → усе відео → 3 с; кнопка одразу показує нове значення
+            cur = self.brand_start(chat)
+            nxt = self.LOGO_SECS[(self.LOGO_SECS.index(cur) + 1) % len(self.LOGO_SECS)]
+            self.set_pref(chat, "logo_secs", nxt)
+            return ("⏱ Лого на відео: " + self.logo_secs_label(chat)), (
+                "🏷 <b>Лого GreenPost</b>\n\n⏱ На відео: <b>" + self.logo_secs_label(chat) + "</b> — натискайте, щоб змінити "
+                "(3 с → 5 с → 10 с → усе відео). За замовчанням — перші 3 с.", self.brand_rows(chat) + [[("« Медіа", self.cb())]])
         if a == "stu" and y == "mt":  # ✂️ скачане відео — у список монтажу (різати, зшивати, музика…)
             job = self.job_by(chat, x)
             if not job:
@@ -3806,7 +3814,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                                                            stop=lambda: (self.__dict__.get("_shz_stop") or {}).get(chat, False))
                             cur["listen"] = False
                             segs = scan["segs"]
-                            st = "unknown" if scan["stopped"] else ("fail" if not scan["checked"] else "done")
+                            stopped = scan["stopped"] or (self.__dict__.get("_shz_stop") or {}).get(chat, False)  # «⏭ перервати» — навіть наприкінці
+                            st = "unknown" if stopped else ("fail" if not scan["checked"] else "done")
                             job.__dict__.update(music_state=st, music_segs=segs, music_dur=scan["dur"])
                             detected = (segs[0]["artist"], segs[0]["title"]) if segs else None
                             if detected:

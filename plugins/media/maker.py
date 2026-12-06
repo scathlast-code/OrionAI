@@ -463,7 +463,7 @@ class MontageUI:
         if v and any(f["kind"] == "subs" for f in s["files"]):
             rows.append([("💬 Накласти свої субтитри на відео", self.cb("mt", "sub"))])
         if v:
-            rows.append([("🏷 Лого GreenPost на відео", self.cb("mt", "logo"))])
+            rows.append([("🏷 Лого на відео", self.cb("mt", "logo")), ("⏱ " + self.logo_secs_label(chat), self.cb("stulogot"))])
             short = {"916b": "📱 9:16 з тлом", "916c": "✂️ 9:16 обрізка", "11": "⬛ 1:1", "169": "🖥 16:9"}
             fr = [(short[k], self.cb("mt", "frm", k)) for k in FRAME_TITLES]
             rows += [fr[:2], fr[2:]]
@@ -620,7 +620,7 @@ class MontageUI:
         except ValueError:
             raise RuntimeError("не вдалося прочитати розмір відео")
         out = Path(v["path"]).with_name("logo.mp4")
-        start_only = bool(self.pref(chat, "studio_logo_start", True))
+        start_only = self.brand_start(chat)  # ⏱ 3 с за замовчанням, або як обрано в «⏱ Лого на відео»
         await _ff("-i", v["path"], "-i", str(LOGO), "-filter_complex", logo_filter(w, h, start_only=start_only),
                   "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", str(out), timeout=1200)
         await self.mt_send(chat, out, "video", f"🏷 Лого GreenPost на «{v['name']}»")
