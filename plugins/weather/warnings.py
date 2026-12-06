@@ -175,6 +175,46 @@ def parse_dei(page: str, now: float | None = None) -> list[dict]:
 
 
 AQ_API = "https://air-quality-api.open-meteo.com/v1/air-quality"
+MARINE_API = "https://marine-api.open-meteo.com/v1/marine"
+SEA_POINTS = [("Одеса", 46.45, 30.85), ("Затока", 46.05, 30.55), ("Очаків", 46.55, 31.45)]  # трохи в морі, щоб модель мала хвилі
+
+
+def aq_dot(v):
+    """Колір якості повітря, як на моніторингових мапах (шкала EAQI): 🟢 добра · 🟡 помірна · 🟠 погана · 🔴 дуже погана · 🟣 надзвичайно погана."""
+    v = int(v or 0)
+    return "🟢" if v < 40 else "🟡" if v < 60 else "🟠" if v < 80 else "🔴" if v < 100 else "🟣"
+
+
+AQ_LEGEND = "🟢 до 40 — добре · 🟡 40–60 — помірно · 🟠 60–80 — погано · 🔴 80–100 — дуже погано · 🟣 понад 100 — надзвичайно погано"
+
+
+def parse_marine(data):
+    """Найвищі хвилі на добу біля узбережжя (Open-Meteo Marine), м — або None."""
+    rows = data if isinstance(data, list) else [data]
+    vals = [v for r in rows for v in (((r or {}).get("hourly") or {}).get("wave_height") or [])[:24] if isinstance(v, (int, float))]
+    return round(max(vals), 1) if vals else None
+
+
+async def fetch_wave(c):
+    try:
+        r = await c.get(MARINE_API, params={"latitude": ",".join(str(p[1]) for p in SEA_POINTS),
+                                            "longitude": ",".join(str(p[2]) for p in SEA_POINTS),
+                                            "hourly": "wave_height", "forecast_hours": 24, "timezone": "Europe/Kyiv"})
+        if r.status_code == 200:
+            return parse_marine(r.json())
+    except Exception as exc:  # noqa: BLE001
+        log.info("хвилі: %s", exc)
+    return None
+
+
+def add_wave_height(ws, h):
+    """🌊 у попередженні немає висоти — дописуємо прогнозну з Open-Meteo Marine (з позначкою, звідки)."""
+    if not h:
+        return ws
+    for w in ws:
+        if "🌊" in (w.get("icons") or []) and not amounts(w)["wave"] and not re.search(r"паводок|повін|підтоплен", (w.get("event") or "").lower()):
+            w["desc"] = ((w.get("desc") or "") + f" Висота хвиль до {h} м (прогноз Open-Meteo Marine біля Одеси).").strip()
+    return ws
 
 
 def parse_air(data, names, now=None):
@@ -228,6 +268,8 @@ async def fetch(now: float | None = None, points=None) -> list[dict]:
         except Exception as exc:  # noqa: BLE001
             log.info("ДСНС: %s", exc)
         air = await fetch_air(c, points) if points else []
+        if any("🌊" in (w.get("icons") or []) and not amounts(w)["wave"] for w in ugmc + dsns):
+            add_wave_height(ugmc + dsns, await fetch_wave(c))
     res = ugmc + dsns + air  # Держекоінспекція й інші органи — в окремому розділі «⚠️ Попередження» (official.py)
     _CACHE.update(t=time.time(), w=res)
     return res
@@ -319,6 +361,13 @@ def _phrase(w: dict) -> list[tuple[str, str]]:
             t = "шквальний вітер" if "шквал" in ev else ("штормовий вітер" if lvl >= 2 or "шторм" in ev else "сильний вітер")
         elif ic == "💨":
             t = "сильно забруднене повітря" if lvl >= 2 else "забруднене повітря"
+            if w.get("src") == "CAMS" and w.get("areas"):  # де саме — 2 найгірші міста з кольором, як на мапах; решта «+N»
+                pts = [re.match(r"(.+?)\s*\((\d+)\)", x) for x in w["areas"]]
+                pts = [(m.group(1), int(m.group(2))) for m in pts if m]
+                if pts:
+                    more = f" +{len(pts) - 2}" if len(pts) > 2 else ""
+                    out.append((ic, "повітря " + ", ".join(f"{aq_dot(v)} {n} {v}" for n, v in pts[:2]) + more))
+                    continue
         elif ic == "🌫️":
             t = "сильний туман" if lvl >= 2 or "сильн" in ev else "туман"
         elif ic == "❄️":
@@ -377,10 +426,13 @@ def detail_lines(ws: list[dict], esc=html.escape) -> list[str]:
         when = ""
         if w["onset"] or w["expires"]:
             when = f"{_hm(w['onset'])}–{_hm(w['expires'])}" if w["expires"] else f"з {_hm(w['onset'])}"
-        areas = ", ".join(w["areas"][:12]) + (f" і ще {len(w['areas']) - 12}" if len(w["areas"]) > 12 else "")
+        shown = w["areas"][:12]
+        if w["src"] == "CAMS":  # 🟢🟡🟠🔴🟣 біля кожного міста — як на мапах якості повітря
+            shown = [(lambda m: f"{aq_dot(m.group(2))} {x}" if m else x)(re.match(r".+?\((\d+)\)", x) and re.match(r"(.+?)\s*\((\d+)\)", x)) for x in shown]
+        areas = ", ".join(shown) + (f" і ще {len(w['areas']) - 12}" if len(w["areas"]) > 12 else "")
         label = {"ДСНС": "ДСНС", "CAMS": "Copernicus · SaveEcoBot", "ДЕІ": "Держекоінспекція"}.get(w["src"], "УкрГМЦ")
         src = f'<a href="{esc(w.get("url") or UGMC_WEB)}">{label}</a>'
         out.append(f"{LEVEL_ICON[w['level']]} {' '.join(w['icons'])} <b>{esc(w['event'] or 'Попередження')}</b>"
                    + (f" · {esc(when)}" if when else "") + (f"\n   📍 {esc(areas)}" if areas else "")
-                   + (f"\n   {esc(w['desc'][:300])}" if w["desc"] and w["desc"] != w["event"] else "") + f" · {src}")
+                   + (f"\n   {esc(AQ_LEGEND if w['src'] == 'CAMS' else w['desc'][:300])}" if w["desc"] and w["desc"] != w["event"] else "") + f" · {src}")
     return out
