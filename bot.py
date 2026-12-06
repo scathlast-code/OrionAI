@@ -12,6 +12,7 @@ Telegram-бот з кількома безкоштовними ШІ одноча
 
 import asyncio
 import sleepgate  # 😴 фонова робота спить разом із ботом
+import missed  # 📭 надіслане, поки бот був вимкнений
 import base64
 import contextvars
 import secrets
@@ -9655,6 +9656,82 @@ async def deactivate_node():
     await apply_receiving()
 
 
+MISSED_REPLAY: set = set()  # update_id, які людина попросила обробити — пропускаємо крізь 📭
+
+
+async def missed_guard(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """📭 Повідомлення, надіслане, поки сервер бота був вимкнений (не сон): зберігаємо, сам бот на нього не реагує;
+    за кілька секунд — одне коротке повідомлення людині з вибором «відповісти / показати / залишити»."""
+    if update.update_id in MISSED_REPLAY:
+        MISSED_REPLAY.discard(update.update_id)
+        return
+    if not missed.is_missed(update) or not is_allowed_id(getattr(update.effective_user, "id", 0)):
+        return
+    chat = update.effective_chat.id
+    missed.store(kv_get, kv_set, chat, update.to_dict())
+    old = missed._timers.get(chat)
+    if old and not old.done():
+        old.cancel()
+
+    async def later(chat=chat):
+        await asyncio.sleep(4)  # Telegram віддає пропущене пачкою — чекаємо, доки прийде все
+        items = missed.load(kv_get, chat)
+        if items:
+            try:
+                await ctx.bot.send_message(chat, missed.summary(items, TZ), disable_notification=True, reply_markup=kb([
+                    [("▶️ Відповісти на всі", "missed:go"), ("👀 Показати", "missed:show")], [("✖️ Залишити без відповіді", "missed:drop")]]))
+            except Exception:  # noqa: BLE001
+                log.info("missed summary", exc_info=True)
+    missed._timers[chat] = asyncio.get_running_loop().create_task(later())
+    from telegram.ext import ApplicationHandlerStop
+    raise ApplicationHandlerStop
+
+
+async def missed_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    chat = q.message.chat_id
+    act = q.data.split(":", 1)[1]
+    items = missed.load(kv_get, chat)
+    from telegram.ext import ApplicationHandlerStop
+    if not items:
+        await q.answer("Пропущених повідомлень уже немає")
+        raise ApplicationHandlerStop
+    if act == "drop":
+        missed.clear(kv_set, chat)
+        await q.answer("Залишено без відповіді")
+        try:
+            await q.edit_message_text(f"📭 {len(items)} повідомл., надісланих, поки бот був вимкнений, — залишено без відповіді.")
+        except Exception:  # noqa: BLE001
+            pass
+    elif act == "show":
+        await q.answer()
+        lines = []
+        for u in items[:30]:
+            m = u.get("message") or {}
+            t = m.get("text") or m.get("caption") or "📎 файл"
+            lines.append(f"🕒 {datetime.fromtimestamp(int(m.get('date') or 0), TZ).strftime('%d.%m %H:%M')} — {esc(str(t)[:300])}")
+        await ctx.bot.send_message(chat, "📭 <b>Надіслане, поки бот був вимкнений</b>\n\n" + "\n".join(lines)[:3800], parse_mode=ParseMode.HTML,
+                                   reply_markup=kb([[("▶️ Відповісти на всі", "missed:go"), ("✖️ Залишити", "missed:drop")]]))
+    elif act == "go":
+        missed.clear(kv_set, chat)
+        await q.answer(f"Відповідаю на {len(items)}…")
+        try:
+            await q.edit_message_text(f"▶️ Відповідаю на {len(items)} повідомл., надісланих, поки бот був вимкнений.")
+        except Exception:  # noqa: BLE001
+            pass
+
+        async def run(items=items):
+            for d in items:
+                try:
+                    u = Update.de_json(d, ctx.bot)
+                    MISSED_REPLAY.add(u.update_id)
+                    await tg_app.process_update(u)
+                except Exception:  # noqa: BLE001
+                    log.info("missed replay", exc_info=True)
+        asyncio.get_running_loop().create_task(run())
+    raise ApplicationHandlerStop
+
+
 async def notify_owner(text):
     if tg_app and owner_id() and NODE.active:
         try:
@@ -15223,6 +15300,8 @@ if TELEGRAM_TOKEN:
     from telegram.ext import TypeHandler
     from security_policy import telegram_guard
     from functools import partial
+    tg_app.add_handler(TypeHandler(Update, missed_guard), group=-102)  # 📭 надіслане, поки бот був вимкнений, — бачимо, але не реагуємо
+    tg_app.add_handler(CallbackQueryHandler(missed_button, pattern=r"^missed:"), group=-101)
     tg_app.add_handler(TypeHandler(Update, partial(telegram_guard, scope="orion")), group=-100)
     tg_app.add_handler(TypeHandler(Update, log_activity), group=-99)  # 🧾 журнал дій
     tg_app.add_handler(TypeHandler(Update, mute_guard), group=-98)  # 🔇 тиша для обмежених
