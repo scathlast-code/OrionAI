@@ -66,6 +66,7 @@ from uilayout import Layout, handle_editor, handle_editor_text
 from uilayout import SCOPE as L_SCOPE
 import help_texts as H
 import personal_memory as PM
+import personas as PS
 import media
 import websearch
 import browsertools
@@ -3995,10 +3996,41 @@ def scr_dialog(chat_id, did):
     rows += [
         [("✏️ Перейменувати", f"m:dren:{did}"), ("📁 У теку", f"m:dmv:{did}")],
         [("⏰ Завдання в цю розмову", f"m:tnew:{did}"), pin_button("d", did)],
+        [(persona_label("d", did), f"m:pers:d:{did}")],
         [("🗄 В архів", f"m:arc:d:{did}"), ("🗑 У кошик", f"m:trs:d:{did}")],
         [("« Розмови", "m:dl"), HOME],
     ]
     return text, rows
+
+
+def persona_label(kind, item_id):
+    pid = kv_get(f"pers:{kind}:{item_id}")
+    if kind == "d" and pid is None:
+        p = dialog_persona(item_id)
+        return f"🎭 {p['name']} (з теки)" if p else "🎭 Персонаж: немає"
+    owner = dialog_get(item_id) if kind == "d" else folder_get(item_id)
+    p = PS.find(pid, prefs(owner["chat_id"]).get("personas")) if pid and owner else None
+    return f"🎭 {p['name']}" if p else "🎭 Персонаж: немає"
+
+
+def scr_persona(chat_id, kind, item_id, note=""):
+    """🎭 Вибір персонажа для розмови (d) чи теки (f): готові для GreenPost + власні."""
+    mine = PS.own(prefs(chat_id).get("personas"))
+    cur = kv_get(f"pers:{kind}:{item_id}")
+    where = "цієї розмови" if kind == "d" else "усіх розмов цієї теки (якщо в розмові не обрано свого)"
+    lines = [f"<b>🎭 Персонаж для {where}</b>",
+             "Інструкція, за якою відповідає будь-яка модель — разом з «👤 Пам'яттю про мене». Без персонажа бот відповідає як завжди.", ""]
+    for p in PS.PRESETS + mine:
+        lines.append(f"{'✅' if p['id'] == cur else '•'} <b>{esc(p['name'])}</b> — {esc(p['desc'])}")
+    if note:
+        lines = [note, ""] + lines
+    btns = [(("✅ " if p["id"] == cur else "") + p["name"], f"m:perss:{kind}:{item_id}:{p['id']}") for p in PS.PRESETS + mine]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([(("✅ " if cur in (None, "0") else "") + "Без персонажа", f"m:perss:{kind}:{item_id}:0"), ("➕ Свій", f"m:persn:{kind}:{item_id}")])
+    if mine:
+        rows.append([(f"🗑 {p['name'][:14]}", f"m:persx:{kind}:{item_id}:{p['id']}") for p in mine][:3])
+    rows.append([("« Розмова" if kind == "d" else "« Тека", f"m:{'d' if kind == 'd' else 'f'}:{item_id}"), HOME])
+    return "\n".join(lines)[:4000], rows
 
 
 def scr_folder(chat_id, fid):
@@ -4014,6 +4046,7 @@ def scr_folder(chat_id, fid):
     rows += [
         [("➕ Розмова тут", f"m:dnew:{fid}"), ("➕ Завдання тут", f"m:tnewf:{fid}")],
         [("✏️ Перейменувати", f"m:fren:{fid}"), pin_button("f", fid)],
+        [(persona_label("f", fid), f"m:pers:f:{fid}")],
         [("🗄 Теку в архів", f"m:arc:f:{fid}"), ("🗑 Теку в кошик", f"m:trs:f:{fid}")],
         [("« Розмови", "m:dl"), HOME],
     ]
@@ -7067,9 +7100,23 @@ def summary_get(dialog_id):
     return (r["summary"], r["summary_upto"] or 0) if r else (None, 0)
 
 
+def dialog_persona(did):
+    """🎭 Персонаж розмови, а якщо свого немає — її теки. None — без персонажа (як раніше)."""
+    d = dialog_get(did) if did else None
+    if not d:
+        return None
+    pid = kv_get(f"pers:d:{did}")
+    if pid is None and d["folder_id"]:
+        pid = kv_get(f"pers:f:{d['folder_id']}")
+    return PS.find(pid, prefs(d["chat_id"]).get("personas")) if pid else None
+
+
 def project_context(dialog_id, first_loaded_id):
-    """Системна примітка для моделі: підсумок старої частини розмови + незавершені запити."""
+    """Системна примітка для моделі: персонаж, підсумок старої частини розмови + незавершені запити."""
     parts = []
+    pers = dialog_persona(dialog_id)
+    if pers:
+        parts.append(PS.prompt_for(pers))
     summary, _ = summary_get(dialog_id)
     with closing(db()) as con:
         older = con.execute("SELECT COUNT(*) FROM messages WHERE dialog_id=? AND id<? AND in_context=1", (dialog_id, first_loaded_id or 0)).fetchone()[0]
@@ -10592,7 +10639,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "me"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "me", "pers"}
 
 
 def is_view(data):
@@ -11877,6 +11924,26 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         screen = (t, r)
     elif a == "me":
         screen = await pmem_action(chat_id, parts)
+    elif a in ("pers", "perss", "persn", "persx") and len(parts) > 3 and parts[2] in ("d", "f") and parts[3].isdigit():
+        kind, iid = parts[2], int(parts[3])
+        owner_ok = (dialog_get(iid) if kind == "d" else folder_get(iid))
+        if not owner_ok or owner_ok["chat_id"] != chat_id:
+            screen = scr_dialogs(chat_id)
+        elif a == "perss" and len(parts) > 4:
+            kv_set(f"pers:{kind}:{iid}", parts[4] if (parts[4] != "0" or kind == "d") else None)  # «0» у розмові — свідомо без персонажа, навіть якщо в теки він є
+            p_ = PS.find(parts[4], prefs(chat_id).get("personas"))
+            toast = f"🎭 {p_['name']}" if p_ else "Без персонажа"
+            screen = scr_dialog(chat_id, iid) if kind == "d" else scr_folder(chat_id, iid)
+        elif a == "persn":
+            ask_input(chat_id, "persn", f"{kind}:{iid}")
+            screen = ("🎭 <b>Свій персонаж</b>\n\nПершим рядком — назва, далі — інструкція: хто він і як відповідає.\n"
+                      "Напр.:\n<code>Лісничий\nТи — досвідчений лісничий. Пояснюєш про ліс, посадки й догляд просто, з порадами на сезон.</code>",
+                      [CANCEL_ROW])
+        elif a == "persx" and len(parts) > 4:
+            set_pref(chat_id, "personas", [p for p in PS.own(prefs(chat_id).get("personas")) if p["id"] != parts[4]])
+            screen = scr_persona(chat_id, kind, iid, "🗑 Видалено")
+        else:
+            screen = scr_persona(chat_id, kind, iid)
     elif a == "set":
         apply_setting(chat_id, parts[2], parts[3] if len(parts) > 3 else None)
         screen = scr_create(chat_id) if len(parts) > 4 and parts[4] == "cr" else scr_settings(chat_id)
@@ -13383,6 +13450,18 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         if data not in PROVIDERS:
             return await reply("⚠️ Обрана модель більше не підключена.")
         return await answer(update, ctx, text, text, data)
+    if action == "persn":
+        kind, iid = data.split(":")
+        p = PS.parse_new(text)
+        if not p:
+            return await reply("⚠️ Потрібні назва першим рядком і інструкція далі (хоча б кілька слів).")
+        mine = PS.own(prefs(chat_id).get("personas"))
+        if len(mine) >= PS.MAX_OWN:
+            return await reply(f"⚠️ Власних персонажів уже {PS.MAX_OWN} — видаліть один, щоб додати новий.")
+        set_pref(chat_id, "personas", mine + [p])
+        kv_set(f"pers:{kind}:{iid}", p["id"])
+        t, r = scr_persona(chat_id, kind, int(iid), f"✅ Створено й обрано: {esc(p['name'])}")
+        return await reply_html(update, t, kb(r))
     if action == "pme":
         m = PM.norm(prefs(chat_id).get("pmem"))
         v = "" if text.strip() == "-" else re.sub(r"\s+", " ", text).strip()
