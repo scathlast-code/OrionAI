@@ -1124,12 +1124,17 @@ async def apify_left():
         d = (r.json() or {}).get("data") or {}
         used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
         cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
+        try:
+            SPEND_NOTE("apify", used, cap)
+        except Exception:  # noqa: BLE001
+            pass
         return (max(cap - used, 0), cap, ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]) if cap else None
     except Exception as exc:  # noqa: BLE001
         log.info("Apify баланс: %s", exc)
         return None
 
 
+SPEND_NOTE = lambda service, used, cap=None: None  # 💸 статистика витрат по місяцях — задає ядро бота  # noqa: E731
 RAILWAY_LINE = lambda: ""  # 🚂 рядок «скільки лишилось на Railway» — задає ядро бота  # noqa: E731
 
 
@@ -1161,6 +1166,10 @@ async def apify_summary(costs):
         used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
         cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
         end = ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
+        try:
+            SPEND_NOTE("apify", used, cap)
+        except Exception:  # noqa: BLE001
+            pass
     except Exception as exc:  # noqa: BLE001
         log.info("Apify баланс: %s", exc)
         return line + "." + _rw()
