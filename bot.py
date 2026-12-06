@@ -6058,8 +6058,37 @@ async def do_image(bot, chat_id, prompt):
     count_request("img:" + pid)
     skipped = "".join(f"\n⚠️ {media.IMAGE_PROVIDERS[p]['title']}: {x.kind}" for p, x in errors)
     await send_media(bot, chat_id, [("photo", data, f"🖼 {media.IMAGE_PROVIDERS[pid]['title']} · {short_q(prompt, 80)}{skipped}")])
-    await bot.send_message(chat_id, "Ще варіант?", reply_markup=kb([[("🔁 Ще раз", "m:again:image"), ("🎨 Створити", "m:cr")]]))
     LAST_PROMPT[(chat_id, "image")] = prompt
+    LAST_IMG[chat_id] = data  # 📄 «Оригінал файлом» — без стиснення Telegram
+    await bot.send_message(chat_id, f"Ще варіант?\n📝 <code>{esc(prompt[:700])}</code>", parse_mode=ParseMode.HTML,
+                           reply_markup=kb([[("🔁 Ще раз", "m:again:image"), ("✨ Розширити", "m:imgx:ext"), ("🔀 Перефразувати", "m:imgx:alt")],
+                                            [("📄 Оригінал файлом", "m:imgx:file"), ("🎨 Створити", "m:cr")]]))
+
+
+IMG_REWRITE = {
+    "ext": "Розшир цей опис картинки для генератора зображень: додай деталі сцени, світла, кольорів, ракурсу й стилю, "
+           "збережи задум. Англійською, одним абзацом до 70 слів, без пояснень:\n",
+    "alt": "Перефразуй цей опис картинки для генератора зображень інакше (інша композиція чи ракурс, той самий задум). "
+           "Англійською, одним абзацом до 50 слів, без пояснень:\n",
+}
+
+
+async def image_rewrite(bot, chat_id, how):
+    """✨/🔀 — ШІ переписує останній опис і одразу малює за новим (ідея з UDream, вбудована в наші «Ще раз» / «Створити»)."""
+    prompt = LAST_PROMPT.get((chat_id, "image"))
+    if not prompt:
+        return await bot.send_message(chat_id, "Немає попереднього опису — створіть картинку спочатку.", reply_markup=kb([[("🎨 Створити", "m:cr")]]))
+    OPTS.set({"max_tokens": 300, "temperature": 0.9 if how == "alt" else 0.5})
+    try:
+        text, *_ = await ask_llm([], IMG_REWRITE[how] + prompt)
+        new = re.sub(r"\s+", " ", (text or "").strip().strip('"«»')).strip()
+    except Exception as e:  # noqa: BLE001
+        new = ""
+        log.info("image_rewrite: %s", e)
+    if len(new) < 8:
+        await bot.send_message(chat_id, "⚠️ Жодна модель зараз не переписала опис — малюю за попереднім. Спробуйте «✨/🔀» ще раз за хвилину.")
+        return await do_image(bot, chat_id, prompt)
+    return await do_image(bot, chat_id, new[:900])
 
 
 async def do_music(bot, chat_id, prompt):
@@ -6115,6 +6144,7 @@ async def do_video(bot, chat_id, text):
 
 
 LAST_PROMPT = {}
+LAST_IMG = {}  # chat_id → байти останньої створеної картинки (одна на людину)
 
 
 async def do_canva_find(bot, chat_id, query):
@@ -11890,6 +11920,22 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             await q.answer("Генерую ще раз…")
             return await do_image(ctx.bot, chat_id, prompt)
         screen = scr_create(chat_id)
+    elif a == "imgx":
+        if arg == "file":
+            data_ = LAST_IMG.get(chat_id)
+            if not data_:
+                screen = ("📄 Оригінал уже недоступний (бот перезапускався). Створіть картинку ще раз.", [[("🔁 Ще раз", "m:again:image"), ("🎨 Створити", "m:cr")]])
+            else:
+                if q:
+                    await q.answer("Надсилаю файлом…")
+                return await ctx.bot.send_document(chat_id, InputFile(io.BytesIO(data_), filename=f"orionai-{int(time.time())}.png"),
+                                                   caption="📄 Оригінал без стиснення")
+        elif arg in IMG_REWRITE:
+            if q:
+                await q.answer("✨ Розширюю опис…" if arg == "ext" else "🔀 Перефразовую…")
+            return await image_rewrite(ctx.bot, chat_id, arg)
+        else:
+            screen = scr_create(chat_id)
     elif a == "canva":
         screen = scr_canva(chat_id)
     elif a == "canvaout":
