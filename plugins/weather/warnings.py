@@ -185,6 +185,25 @@ def aq_dot(v):
     return "🟢" if v < 40 else "🟡" if v < 60 else "🟠" if v < 80 else "🔴" if v < 100 else "🟣"
 
 
+def aq_word(v):
+    v = int(v or 0)
+    return "добре" if v < 40 else "помірне" if v < 60 else "погане" if v < 80 else "дуже погане" if v < 100 else "надзвичайно погане"
+
+
+def short_area(a):
+    """«Одеська область» → «Одеська», «Морський порт Одеса» → «Одеса» — щоб місця вміщались у рядок."""
+    a = re.sub(r"(?i)\b(?:область|обл\.?|морський порт|порт|акваторія|узбережжя|м\.)\s*", "", a or "").strip(" ,.-")
+    return a
+
+
+def places(w, n=2):
+    """📍 Де саме — з попередження УкрГМЦ (2 місця, решта «+N»)."""
+    if w.get("src") != "УкрГМЦ" or not w.get("areas"):
+        return ""
+    ns = list(dict.fromkeys(short_area(a) for a in w["areas"] if short_area(a)))
+    return (": " + ", ".join(ns[:n]) + (f" +{len(ns) - n}" if len(ns) > n else "")) if ns else ""
+
+
 AQ_LEGEND = "🟢 до 40 — добре · 🟡 40–60 — помірно · 🟠 60–80 — погано · 🔴 80–100 — дуже погано · 🟣 понад 100 — надзвичайно погано"
 
 
@@ -195,10 +214,17 @@ def parse_marine(data):
     return round(max(vals), 1) if vals else None
 
 
-async def fetch_wave(c):
+AREA_SEA = {"одес": (46.45, 30.85), "чорномор": (46.25, 30.70), "ізмаїл": (45.30, 29.70), "дунай": (45.30, 29.70), "миколаї": (46.55, 31.45),
+            "очак": (46.55, 31.45), "херсон": (46.10, 32.10), "азов": (46.60, 36.50), "запоріз": (46.60, 36.50), "бердян": (46.60, 36.50),
+            "маріуп": (46.95, 37.60), "крим": (44.40, 33.90)}
+
+
+async def fetch_wave(c, areas=()):
+    """Висота хвиль саме там, де УкрГМЦ попереджає (за назвами місць); не впізнали місце — біля Одеси й Миколаєва."""
+    pts = list(dict.fromkeys(xy for a in areas for k, xy in AREA_SEA.items() if k in (a or "").lower())) or [(p[1], p[2]) for p in SEA_POINTS]
     try:
-        r = await c.get(MARINE_API, params={"latitude": ",".join(str(p[1]) for p in SEA_POINTS),
-                                            "longitude": ",".join(str(p[2]) for p in SEA_POINTS),
+        r = await c.get(MARINE_API, params={"latitude": ",".join(str(p[0]) for p in pts),
+                                            "longitude": ",".join(str(p[1]) for p in pts),
                                             "hourly": "wave_height", "forecast_hours": 24, "timezone": "Europe/Kyiv"})
         if r.status_code == 200:
             return parse_marine(r.json())
@@ -213,7 +239,7 @@ def add_wave_height(ws, h):
         return ws
     for w in ws:
         if "🌊" in (w.get("icons") or []) and not amounts(w)["wave"] and not re.search(r"паводок|повін|підтоплен", (w.get("event") or "").lower()):
-            w["desc"] = ((w.get("desc") or "") + f" Висота хвиль до {h} м (прогноз Open-Meteo Marine біля Одеси).").strip()
+            w["desc"] = ((w.get("desc") or "") + f" Висота хвиль до {h} м (прогноз Open-Meteo Marine для місць із попередження).").strip()
     return ws
 
 
@@ -268,8 +294,9 @@ async def fetch(now: float | None = None, points=None) -> list[dict]:
         except Exception as exc:  # noqa: BLE001
             log.info("ДСНС: %s", exc)
         air = await fetch_air(c, points) if points else []
-        if any("🌊" in (w.get("icons") or []) and not amounts(w)["wave"] for w in ugmc + dsns):
-            add_wave_height(ugmc + dsns, await fetch_wave(c))
+        wv = [w for w in ugmc if "🌊" in (w.get("icons") or []) and not amounts(w)["wave"]]
+        for w in wv:  # окремо для кожного попередження — для його місць
+            add_wave_height([w], await fetch_wave(c, w.get("areas") or []))
     res = ugmc + dsns + air  # Держекоінспекція й інші органи — в окремому розділі «⚠️ Попередження» (official.py)
     _CACHE.update(t=time.time(), w=res)
     return res
@@ -366,7 +393,7 @@ def _phrase(w: dict) -> list[tuple[str, str]]:
                 pts = [(m.group(1), int(m.group(2))) for m in pts if m]
                 if pts:
                     more = f" +{len(pts) - 2}" if len(pts) > 2 else ""
-                    out.append((ic, "повітря " + ", ".join(f"{aq_dot(v)} {n} {v}" for n, v in pts[:2]) + more))
+                    out.append((ic, f"повітря {aq_word(max(v for _n, v in pts))}: " + ", ".join(f"{aq_dot(v)} {n} {v}" for n, v in pts[:2]) + more))
                     continue
         elif ic == "🌫️":
             t = "сильний туман" if lvl >= 2 or "сильн" in ev else "туман"
@@ -386,11 +413,11 @@ def _phrase(w: dict) -> list[tuple[str, str]]:
         if extra:  # є число — воно й показує силу: «хвилі 2–3 м», «вітер 15–20 м/с», «повітря · індекс 62»
             noun = {"🌊": "хвилі", "🌬️": "шквальний вітер" if "шквал" in t else "вітер", "💨": "повітря", "🌫️": "туман", "☔️": "злива"}.get(ic, t)
             t = f"{noun} {extra}" if ic != "💨" else f"{noun} · {extra} (погане)" if lvl < 2 else f"{noun} · {extra} (дуже погане)"
-        out.append((ic, t))
+        out.append((ic, t + places(w)))
     return out
 
 
-def word_line(ws: list[dict], now: float | None = None, width: int = 84) -> str:
+def word_line(ws: list[dict], now: float | None = None, width: int = 40, max_lines: int = 3) -> str:
     """Один рядок під «Погодою»: значок і що саме — «🌊 високі хвилі · 🌬️ сильний вітер · 💨 погана якість повітря».
     Лише те, що діє впродовж доби; найсильніше першим; не вміщається в рядок — решта як «+N»."""
     now = now or time.time()
@@ -405,14 +432,21 @@ def word_line(ws: list[dict], now: float | None = None, width: int = 84) -> str:
                 seen[ic] = len(items)
                 items.append(f"{ic} {t}".strip())
     vis = lambda x: len(x) + sum(1 for ch in x if ord(ch) > 0x2000)  # noqa: E731 — значок займає ~2 літери
-    line = ""
-    for k, it in enumerate(items):
-        cand = (line + " · " if line else "") + it
-        rest = len(items) - k - 1
-        if vis(cand + (f" +{rest}" if rest else "")) > width and line:
-            return line + f" +{len(items) - k}"
-        line = cand
-    return line
+    items = [it.replace(" ", "\u00a0", 1) for it in items]  # значок не відривається від свого тексту (💨 — на тому ж рядку, що «повітря»)
+    lines_, cur = [], ""
+    for k, it in enumerate(items):  # 2 рядки; третій — лише коли не вміщається
+        cand = (cur + " · " if cur else "") + it
+        if cur and vis(cand) > width:
+            lines_.append(cur)
+            cur = it
+            if len(lines_) >= max_lines:
+                lines_[-1] += f" +{len(items) - k}"
+                return "\n".join(lines_)
+        else:
+            cur = cand
+    if cur:
+        lines_.append(cur)
+    return "\n".join(lines_[:max_lines])
 
 
 def _hm(ts):
