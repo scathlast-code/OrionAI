@@ -209,3 +209,22 @@ def test_mon_screen(tmp_path):
     t2, _ = p.mon_section(1, "alerts")
     assert "спалах кору" in t2
     OF._STATE["posts"] = []
+
+
+def test_air_colors_and_places_in_line():
+    from plugins.weather import warnings as W
+    air = W.parse_air([{"hourly": {"european_aqi": [65]}}, {"hourly": {"european_aqi": [85]}}, {"hourly": {"european_aqi": [20]}},
+                       {"hourly": {"european_aqi": [70]}}], ["Київ", "Дніпро", "Львів", "Одеса"])
+    line = W.word_line(air)
+    assert "🔴 Дніпро 85" in line and "🟠 Одеса 70" in line and "+1" in line and "Львів" not in line
+    det = "\n".join(W.detail_lines(air))
+    assert "🟠 Київ (65)" in det and "🟢 до 40" in det
+    assert [W.aq_dot(v) for v in (10, 45, 65, 90, 120)] == ["🟢", "🟡", "🟠", "🔴", "🟣"]
+
+
+def test_wave_height_added_when_missing():
+    from plugins.weather import warnings as W
+    assert W.parse_marine([{"hourly": {"wave_height": [0.8, 2.34]}}, {"hourly": {"wave_height": [1.1]}}]) == 2.3
+    w = {"src": "УкрГМЦ", "level": 1, "icons": ["🌊"], "event": "Високі хвилі", "desc": "", "areas": [], "onset": 0, "expires": 0, "wind": ""}
+    W.add_wave_height([w], 2.3)
+    assert "хвилі 2.3 м" in W.word_line([w])

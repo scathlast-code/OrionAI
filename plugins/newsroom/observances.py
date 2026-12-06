@@ -305,8 +305,16 @@ class ObservancesUI:
         import websearch
         key = f"dayx:{d.isoformat()}"
         c = self.store.get(key) or {}
+        if c.get("done") and not c.get("trad") and not c.get("trad_h"):  # 🪔 звичаїв не знайшлось — ще раз, уже за назвою свята
+            c["trad_h"] = 1
+            hol = self.holiday_of(d)
+            if hol:
+                trad = await X.traditions(websearch.search_items, d, hol)
+                if trad:
+                    c.update(trad=trad, trad_day=d.isoformat(), trad_v=0)
         if not c.get("done"):
-            trad, tday = await X.traditions(websearch.search_items, d), d
+            trad, tday = await X.traditions(websearch.search_items, d, self.holiday_of(d)), d
+            c["trad_h"] = 1
             k = 1
             while not trad and k <= 5:  # на сьогодні нічого — найближчі дні (з позначкою «не на сьогодні»)
                 tday = d + dt.timedelta(days=k)
@@ -1330,7 +1338,7 @@ class ObservancesUI:
             x["astrol_fc"] = fc
         if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
             x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)]
-        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2)):
+        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h"))):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
         if notes is not None and x.get("trad"):  # 🪔 традиції з джерел (якщо в списку дня їх ще немає)
             same = x.get("trad_day") == d.isoformat()
@@ -1343,6 +1351,10 @@ class ObservancesUI:
             if not any(k == "trad" for k, _t, _l in out):
                 out.insert(1 if out and out[0][0] == "days" else 0, ("trad", head_, body))
                 cnt["trad"] = self._count_lines(body)
+        elif notes is not None and x.get("done") and not any(k == "trad" for k, _t, _l in out):  # 🪔 розділ є завжди — чесно, якщо порожньо
+            out.insert(1 if out and out[0][0] == "days" else 0,
+                       ("trad", DB.CATS["trad"][0], ["<i>Шукаю звичаї цього дня в джерелах — з'являться тут, щойно знайдуться.</i>"
+                                                     if not x.get("trad_h") else "<i>Джерела про звичаї цього дня нічого не дали.</i>"]))
         elif notes is not None and not x.get("done") and not any(k == "trad" for k, _t, _l in out):
             self.extras_bg(d)
         astro = [] if compact else DB.astro_lines(d, self.host.tz)
@@ -1405,7 +1417,7 @@ class ObservancesUI:
     JUMP = {  # ключ → (назва в «відкрити …», підпис кнопки)
         "days": ("Дні", "📅 Дні"), "up": ("Дні", "📅 Дні"), "wx": ("Погоду", "🌤 Погода"), "lore": ("Прикмети", "📜 Прикмети"),
         "garden": ("Сад-город", "🌱 Сад-город"), "astro": ("Астрономію", "🔭 Астрономія"), "astrol": ("Астрологію", "♈ Астрологія"),
-        "trad": ("Традиції", "🪔 Традиції"), "born": ("Народились", "🎂 Народились"), "died": ("Померли", "🕯 Померли"),
+        "trad": ("Звичаї та традиції", "🪔 Звичаї та традиції"), "born": ("Народились", "🎂 Народились"), "died": ("Померли", "🕯 Померли"),
         "history": ("Історію", "🏛 Історія"), "discover": ("Відкриття", "🔬 Відкриття"), "cplan": ("Контент-план", "📋 Контент-план"),
     }
 

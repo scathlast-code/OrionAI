@@ -121,9 +121,11 @@ async def collect(search_items, queries, keep, limit=10):
     return items
 
 
-async def traditions(search_items, d):
-    """Народні традиції саме цього дня (не прикмети «якщо…то»)."""
+async def traditions(search_items, d, holiday=""):
+    """Народні звичаї й традиції саме цього дня (не прикмети «якщо…то»); є свято — ще й звичаї цього свята."""
     q = [f"{d.day} {MONTHS_GEN[d.month - 1]} традиції звичаї", f"{d.day} {MONTHS_GEN[d.month - 1]} що можна і не можна робити"]
+    if holiday:
+        q = [f"{holiday} традиції звичаї", f"{holiday} що можна і не можна робити"] + q
     return await collect(search_items, q, lambda s: bool(TRAD_RE.search(s)) and not OMEN_RE.search(s), limit=8)
 
 
