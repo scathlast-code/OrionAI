@@ -663,11 +663,14 @@ class MontageUI:
         s = self.mt_state(chat)
         s["files"] = []
         tmp = Path(tempfile.mkdtemp(prefix="jn_"))
+        missed = []
         for i, r in enumerate(self.recent_list(chat)):
             try:
-                if r.get("job"):
-                    job = self.job_by(chat, r["job"])
+                if r.get("job"):  # 06.12: в self.jobs живе лише останній допис — тож тримаємо сам допис у списку
+                    job = r.get("jobref") or self.job_by(chat, r["job"])
                     if not job:
+                        missed.append(r.get("name") or "відео")
+                        log.info("join: допис %s уже недоступний", r.get("name"))
                         continue
                     (tmp / f"j{i}").mkdir(exist_ok=True)
                     path, _it = await self._studio_src(job, tmp / f"j{i}")
@@ -678,10 +681,15 @@ class MontageUI:
                 s["files"].append({"kind": "video", "path": str(path), "name": (r.get("name") or "відео")[:40], "dur": dur,
                                    **({"job": r["job"]} if r.get("job") else {"file_id": r.get("file_id"), "size": r.get("size", 0), "mid": r.get("mid")})})
             except Exception as exc:  # noqa: BLE001
+                missed.append(r.get("name") or "відео")
                 log.info("join: не взяв %s: %s", r.get("name"), exc)
         if len([f for f in s["files"] if f["kind"] == "video"]) < 2:
-            return await self.host.notify(chat, "⚠️ Вдалося взяти менше двох відео — склеювати нічого. Спробуйте ще раз чи додайте їх у Монтаж.",
+            why = ("\nНе вдалося взяти: " + "; ".join(esc(m[:40]) for m in missed[:4])) if missed else ""
+            return await self.host.notify(chat, "⚠️ Вдалося взяти менше двох відео — склеювати нічого." + why
+                                          + "\nПерешліть ці відео в ✂️ Монтаж — звідти склеїться напевно.",
                                           [[("✂️ Монтаж", self.cb("mt"))]])
+        if missed:
+            await self.host.notify(chat, "⚠️ Не взяв у склейку: " + "; ".join(esc(m[:40]) for m in missed[:4]) + ". Склеюю решту.")
         if how == "mt":  # 🔀 одразу — порядок і обрізка, звідти й склейка
             return await self.host.notify(chat, *self.mt_order_screen(chat, "✂️ Останні відео — у списку монтажу."))
         await self.mt_join(chat, how)
