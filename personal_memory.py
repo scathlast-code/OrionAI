@@ -67,6 +67,7 @@ def pick_facts(facts, query, limit=12):
 
 REMEMBER = re.compile(r"(?is)^\s*(?:будь\s+ласка,?\s*)?(?:запам['ʼ’]?ятай|запамʼятай|запомни|remember)\s*(?:,|:|—|-)?\s*(?:що\s+|что\s+|that\s+)?(.{3,})$")
 FORGET = re.compile(r"(?is)^\s*(?:будь\s+ласка,?\s*)?(?:забудь|забудь\s+про|forget)\s*(?:,|:|—|-)?\s*(?:про\s+|що\s+|о\s+|about\s+)?(.{2,})$")
+ABOUT_ME = re.compile(r"(?i)(?<![\w])(?:я|мене|мені|мною|мій|моя|моє|мої|мого|моєї|моїх|у мене|в мене|i|i'm|my|me)(?![\w])")
 RULE = re.compile(r"(?is)^\s*(?:завжди|ніколи|надалі|відтепер|з\s+цього\s+моменту)\b.{6,}$")
 
 
@@ -91,6 +92,8 @@ def learn(raw, text):
     r = REMEMBER.match(t)
     if r:
         fact = re.sub(r"\s+", " ", r.group(1)).strip(" .")[:FACT_MAX]
+        if not (RULE.match(fact) or ABOUT_ME.search(fact)):
+            return None, ""  # не про людину (номер, адреса, список) — це нотатка, її збереже модель у «📒 Записник»
         if RULE.match(fact) and len(m["rules"]) < MAX_RULES:
             if fact not in m["rules"]:
                 m["rules"].append(fact)

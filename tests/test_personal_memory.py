@@ -27,3 +27,8 @@ def test_prompt_block_picks_relevant_facts():
     facts = [f"факт номер {i} про різне" for i in range(30)] + ["улюблене дерево дуб"]
     blk = PM.prompt_block({"facts": facts, "core": "редактор"}, "яке дерево посадити")
     assert "дуб" in blk and "редактор" in blk and blk.count("•") <= 12
+
+
+def test_non_personal_remember_is_left_to_notes():
+    assert PM.learn(None, "запам'ятай номер квитанції 12345")[0] is None
+    assert PM.learn(None, "запам'ятай, що мій кіт — Мурчик")[0] is not None
