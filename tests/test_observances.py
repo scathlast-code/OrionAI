@@ -505,3 +505,9 @@ def test_combined_day_split_into_two_holidays():
     o = O.__new__(O)
     got = [r["title"] for r in o.dedupe_days([{"kind": "day", "title": "День святого Миколая та День Збройних Сил України", "id": 1}])]
     assert got == ["День святого Миколая", "День Збройних Сил України"]
+
+
+def test_folk_customs_only():
+    from plugins.newsroom.observances import ObservancesUI as O
+    assert O.FOLK_RE.search("День святого Миколая") and not O.FOLK_RE.search("День Збройних Сил України")
+    assert O.MODERN_RE.search("Серед військових усталився звичай") and not O.MODERN_RE.search("Діти кладуть під подушку подарунки")
