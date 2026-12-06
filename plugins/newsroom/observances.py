@@ -316,14 +316,18 @@ class ObservancesUI:
         if c.get("done") and not c.get("trad") and c.get("trad_h") and time.time() - (c.get("trad_t") or 0) > 3 * 3600:
             c["trad_h"] = 0  # 🪔 порожньо — через 3 год шукаємо знову (джерела за день наповнюються)
         if c.get("done") and not c.get("trad") and not c.get("trad_h"):  # 🪔 звичаїв не знайшлось — ще раз, уже за назвою свята
-            c["trad_h"], c["trad_t"] = 1, time.time()
+            c["trad_busy"] = time.time()  # поки шукаємо — показуємо «Шукаю…», а не «нічого не дали»
+            self.store.set(key, c)
             hol = self.folk_holiday_of(d)
             trad = await X.traditions(websearch.search_items, d, hol)
             log.info("звичаї %s: свято «%s», кандидатів %d (з Вікіпедії %d)", d, hol, len(trad),
                      sum(1 for t in trad if t.get("host") == "Вікіпедія"))
             if trad:
                 c.update(trad=trad, trad_day=d.isoformat(), trad_v=0)
+            c["trad_h"], c["trad_t"] = 1, time.time()
         if not c.get("done"):
+            c["trad_busy"] = time.time()
+            self.store.set(key, c)
             trad, tday = await X.traditions(websearch.search_items, d, self.folk_holiday_of(d)), d
             c["trad_h"] = 1
             k = 1
@@ -350,6 +354,7 @@ class ObservancesUI:
             log.info("звичаї %s: ШІ відібрав %d з %d", tday, len(c["trad"]), n0)
             c["trad_t"] = time.time()
             c["trad_v"] = 2
+        c.pop("trad_busy", None)  # пошук звичаїв завершено
         if time.time() - (c.get("aurora_t") or 0) > 3 * 3600:
             async def get(url):
                 async with httpx.AsyncClient(timeout=15) as cl:
@@ -363,6 +368,16 @@ class ObservancesUI:
             c["aurora_t"] = time.time()
         self.store.set(key, c)
         return c
+
+    @staticmethod
+    def trad_stale(x):
+        """🪔 Звичаїв не знайшлось понад 3 год тому — час шукати знову."""
+        return bool(x.get("done") and not x.get("trad") and x.get("trad_h") and time.time() - (x.get("trad_t") or 0) > 3 * 3600)
+
+    def trad_searching(self, x):
+        """🪔 Звичаї ще шукаються (чи от-от шукатимуться) — тоді «Шукаю…», а не «нічого не дали»."""
+        busy = x.get("trad_busy") and time.time() - x["trad_busy"] < 600
+        return bool(busy or not x.get("trad_h") or self.trad_stale(x) or (x.get("trad") and x.get("trad_v") != 2) or x.get("trad_folk") != 6)
 
     def extras_bg(self, d):
         t = getattr(self, "_extras_task", None)
@@ -1280,8 +1295,8 @@ class ObservancesUI:
     FOLK_RE = re.compile(r"(?i)святого|святої|святих|свят[аеоі]\b|Різдв|Водохрещ|Хрещенн|Миколая|Андрія|Катерини|Варвари|Покров|Спас|Купал|"
                          r"Великд|Трійц|Зелені свята|Благовіщ|Стрітенн|Введенн|Масниц|Колодій|Маковія|Святвечір|Щедрий|Василя|Юрія|"
                          r"Іллі|Петра і Павла|Михайла|Дмитра|Параскеви|Семена|Пророка|Апостол|Богородиц|Вознесенн|Преображ|Здвиженн|Утятин|Обжинк")
-    MODERN_RE = re.compile(r"(?i)військов|захисник|ЗСУ|Збройн|бійц|ветеран|волонтер|президент|уряд|дрон|фронт|окупант|хвилин\w* мовчанн|"
-                           r"за кордоном|діаспор|школ|квест|майстер-?клас|флешмоб|онлайн|меню залежить")
+    MODERN_RE = re.compile(r"(?i)військов|захисник|ЗСУ|Збройн|бійц|ветеран|волонтер|президент|\bуряд|\bдрон|\bфронт|окупант|хвилин\w* мовчанн|"
+                           r"за кордоном|діаспор|\bшкол|квест|майстер-?клас|флешмоб|онлайн|меню залежить")
 
     def purge_auto_trad(self):
         """🧹 Раз: прибрати з «Звичаїв» усе, що бот сам додав із сайтів без відбору (лишаються ваші й додані вручну)."""
@@ -1399,7 +1414,8 @@ class ObservancesUI:
         if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
             x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)
                          and not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]  # 🪔 лише давні народні звичаї
-        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 6):
+        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h"))
+                                                     or self.trad_stale(x) or x.get("trad_folk") != 6):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
         if notes is not None and x.get("trad") and x.get("trad_v") == 2 and x.get("trad_folk") == 6:  # 🪔 давні звичаї з джерел, відібрані ШІ
             same = x.get("trad_day") == d.isoformat()
@@ -1415,7 +1431,7 @@ class ObservancesUI:
         elif notes is not None and x.get("done") and not any(k == "trad" for k, _t, _l in out):  # 🪔 розділ є завжди — чесно, якщо порожньо
             out.insert(1 if out and out[0][0] == "days" else 0,
                        ("trad", DB.CATS["trad"][0], ["<i>Шукаю звичаї цього дня в джерелах — з'являться тут, щойно знайдуться.</i>"
-                                                     if not x.get("trad_h") else "<i>Джерела про звичаї цього дня нічого не дали.</i>"]))
+                                                     if self.trad_searching(x) else "<i>Джерела про звичаї цього дня нічого не дали.</i>"]))
         elif notes is not None and not x.get("done") and not any(k == "trad" for k, _t, _l in out):
             self.extras_bg(d)
         astro = [] if compact else DB.astro_lines(d, self.host.tz)
@@ -2033,7 +2049,7 @@ class ObservancesUI:
         else:
             if cat == "trad":  # 🪔 традиції, знайдені для зведення, — і в цьому списку (з джерелом; можна правити)
                 x = self.store.get(f"dayx:{d.isoformat()}") or {}
-                if not x.get("done") or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 6:
+                if not x.get("done") or (not x.get("trad") and not x.get("trad_h")) or self.trad_stale(x) or x.get("trad_folk") != 6:
                     self.extras_bg(d)  # ще не шукали (чи не шукали за назвою свята) — шукаємо у фоні
                 if x.get("trad") and x.get("trad_day") == d.isoformat() and x.get("trad_v") == 2 and x.get("trad_folk") == 6:  # лише відібрані ШІ давні звичаї
                     for it in x["trad"]:
