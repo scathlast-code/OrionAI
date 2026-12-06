@@ -4824,7 +4824,7 @@ def apply_setting(chat_id, key, val):
     elif key in ("length", "shape"):
         set_pref(chat_id, key, val)
     elif key in ("alerts", "footer", "btn_hints"):
-        set_pref(chat_id, key, not p[key])
+        set_pref(chat_id, key, not p.get(key, True))  # «Підказки» без збереженого значення — увімкнені (раніше KeyError)
     elif key == "reset":
         keep = p.get("dialog")
         kv_set(f"prefs:{chat_id}", json.dumps({"dialog": keep}))
