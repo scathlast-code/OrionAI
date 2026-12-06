@@ -8808,10 +8808,58 @@ async def _rw_refresh():
             if state and state != "ACTIVE":
                 bits.append(f"⚠️ рахунок: {state}")
             RW_CACHE["line"] = ("🚂 Railway: " + " · ".join(bits)) if bits else ""
+            if used is not None and inc - used <= 0.01:
+                await rw_alert(used, inc, (cu.get("billingPeriod") or {}).get("end") or "")
     except Exception:  # noqa: BLE001
         log.info("railway line", exc_info=True)
     finally:
         RW_CACHE["t"], RW_CACHE["busy"] = time.time(), False
+
+
+def rw_alert_text(used, inc, end_iso, mode):
+    """🚂 Тариф Railway вичерпано: коли бот вимкнеться, до котрої, чому і що зробити."""
+    until = ""
+    try:
+        until = datetime.fromisoformat(end_iso.replace("Z", "+00:00")).astimezone(TZ).strftime("%d.%m о %H:%M")
+    except ValueError:
+        pass
+    over = used - inc
+    sleep_tip = ("• Режим уже «⏰ Сон + будильник» — можна будити рідше (⚡ Режим роботи → ⏰ Будильник → «🕕 Кожні 6 год»)."
+                 if mode == "timer" else "• Увімкнути «⏰ Сон + будильник» (⚡ Режим роботи): бот працює лише кілька хвилин після пробудження — це в рази дешевше.")
+    return ("🚂 Railway: тариф на цей місяць вичерпано — лишилось $0.01 чи менше"
+            + (f" (перевищено на ${over:.2f})" if over > 0.01 else "") + ".\n\n"
+            f"Що буде: Railway найближчим часом зупинить бота — він не відповідатиме, моніторинг і розсилки стануть"
+            + (f" до {until} (Київ), коли почнеться новий період і з'явиться нова сума." if until else " до початку нового періоду.") + "\n\n"
+            f"Чому: за цей період бот використав ресурсів сервера на ${used:.2f}, а в тариф входить ${inc:.2f} "
+            "(найбільше — оперативна пам'ять, поки бот не спить).\n\n"
+            "Що можна зробити:\n"
+            "• Тариф Hobby ($5 на місяць, у них входить $5 використання) — Railway → Billing; бот одразу працюватиме далі.\n"
+            + sleep_tip + "\n"
+            "• Вимкнути службу cobalt, якщо скачування відео зараз не потрібне.\n"
+            "• Нічого не робити — бот сам запуститься з новим періодом; дані на диску збережуться.\n\n"
+            "Дані бота в безпеці: щоденна «🛟 Рятувальна копія» закріплена в цьому чаті.")
+
+
+async def rw_alert(used, inc, end_iso):
+    """Одне сповіщення за період, щойно лишилось ≤ $0.01."""
+    key = f"rw_alert:{end_iso[:10] or datetime.now(TZ).strftime('%Y-%m')}"
+    if kv_get(key):
+        return
+    kv_set(key, "1")
+    text = rw_alert_text(used, inc, end_iso, NODE.mode(DEFAULT_MODE))
+    for uid in dict.fromkeys([u for u in [owner_id(), *ENV_OWNERS] if u]):
+        try:
+            with notify.kind("system"):
+                await tg_app.bot.send_message(uid, text, reply_markup=kb([[("💳 Railway: баланс", "m:rwbal"), ("⚡ Режим роботи", "m:rm")]]))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def rw_check():
+    """Раз на 30 хв (коли бот не спить): оновити залишок Railway — і попередити, якщо вичерпано."""
+    if os.environ.get("RAILWAY_API_TOKEN") and tg_app and NODE.active and time.time() - RW_CACHE["t"] > 1800 and not RW_CACHE["busy"]:
+        RW_CACHE["busy"] = True
+        await _rw_refresh()
 
 
 def railway_line():
@@ -9455,6 +9503,10 @@ async def worker_pass(force_cluster=False):
                 await tg_app.bot.send_message(owner_id(), t_, parse_mode=ParseMode.HTML, reply_markup=kb(r_))
             except Exception:  # noqa: BLE001
                 pass
+        try:
+            await rw_check()  # 🚂 вичерпано тариф Railway — попередити
+        except Exception:  # noqa: BLE001
+            log.info("rw_check", exc_info=True)
         try:
             await hub_tick()
             await announce_recovered()
