@@ -865,6 +865,26 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 geos = []
         return (self.hist.learn("g", geos[:2]), "сторінка автора") if geos else ([], "")
 
+    async def author_country(self, who, alink, info=None):
+        """🌍 Країна автора з профілю: дані сайту (країна каналу, місце створення допису), налаштування й опис сторінки.
+        Запам'ятовується для автора; нічого не знайшли — "" (у підписі «без локації»)."""
+        from . import country as CO
+        key = R.norm_author(who) or alink
+        memo = self.__dict__.setdefault("_acountry", {})
+        if key and key in memo:
+            return memo[key]
+        got = CO.from_info(info)
+        if not got and alink:
+            try:
+                _u, page = await asyncio.wait_for(M._grab(alink + ("/about" if "youtube.com/" in alink and "/about" not in alink else ""),
+                                                          900_000), 12)
+                got = CO.from_page(page)
+            except Exception:  # noqa: BLE001
+                got = ""
+        if key:
+            memo[key] = got
+        return got
+
     async def author_lang(self, chat, who, alink):
         """Переважна мова автора: з його попередніх скачаних дописів, інакше — з опису його сторінки."""
         a = R.norm_author(who)
@@ -3908,9 +3928,15 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         na = f"\n🔇 Звук не скачався: {(info or {})['_no_audio']}" + (" — можна спробувати ще раз (кнопка нижче)"
                                                                                    if (info or {}).get("_audio_retry") else "")
                         rel_line, rel_len = esc(na) + rel_line, rel_len + len(na)
+                    if who and self.rel_on(chat, "a"):  # 🌍 країна автора з профілю — поруч із ніком
+                        try:
+                            ac = await self.author_country(who, link, info)
+                        except Exception:  # noqa: BLE001
+                            ac = ""
+                        who_html += f" {esc(ac)}" if ac else " · без локації"
                     tail = (f"\n\n👤 {who_html}" if who else "\n") + (f" · {esc(site)}" if site else "") \
                         + (f' · <a href="{esc(job.url)}">🔗 Допис</a>' if str(job.url).startswith("http") else "") + song_html + rel_line
-                    tail_len = len(f"\n\n👤 {who} · {site} · 🔗 Допис") + len(re.sub(r"<[^>]+>|&\w+;", "", song_html)) + rel_len
+                    tail_len = len(f"\n\n👤 {who} · {site} · 🔗 Допис") + len(re.sub(r"<[^>]+>|&\w+;", "", song_html)) + rel_len + 24  # + 🌍 країна автора
                     recorded = rel is None and not gx  # «без тегів» у групі — запис лише для позначки групи
                     first = True
                     for out in outs + tracks:
