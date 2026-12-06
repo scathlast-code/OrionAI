@@ -33,6 +33,9 @@ UA_CITIES = (r"київ|kyiv|kiev|киев|харків|kharkiv|харьков|�
              r"вінниц|vinnyts|полтав|poltava|кременчу|kremenchuk|черніг|chernihiv|sumy|житомир|zhytomyr|rivne|луцьк|lutsk|"
              r"тернопіл|ternopil|франківськ|frankivsk|ужгород|uzhhorod|чернівц|chernivtsi|хмельниц|khmelnytsk|черкас|cherkasy|"
              r"миколаїв|mykolaiv|херсон|kherson|кропивниц|kropyvnytsk|біла церква|кривий ріг|kryvyi|ірпін|irpin|буча|bucha")
+AMBIG_CITY = re.compile(r"(?<![\w-])(?:Суми|Сумах|Сумщин\w*|Рівне|Рівному|Рівненщин\w*)(?![\w-])|"
+                        r"(?i:(?<![\w-])(?:м\.|місто|міста|місті|з|зі|із)\s*(?:суми|сум|рівне|рівного)(?![\w-]))|"
+                        r"(?i:(?<![\w-])(?:сумськ|рівненськ)\w*)")
 _FLAG = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
 
 
@@ -53,6 +56,8 @@ def from_text(text):
         if re.search(rf"(?<![\w-])(?:{rx})", low):
             return f"{f} {n}"
     if re.search(rf"(?<![\w-])(?:{UA_CITIES})", low):
+        return "🇺🇦 Україна"
+    if re.search(AMBIG_CITY, t):  # «Суми», «Рівне» — місто, коли з великої літери чи з «м.», «місто», «з», «зі»; «суми грошей» — ні
         return "🇺🇦 Україна"
     return ""
 
