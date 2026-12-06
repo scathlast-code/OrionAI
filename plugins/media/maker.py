@@ -456,8 +456,12 @@ class MontageUI:
             rows.append([("🗣 Озвучка іншою мовою", self.cb("mt", "dub"))])
         if v or p:
             rows.append([("🔤 Текст із фото чи кадру", self.cb("mt", "ocr"))])
-        if len(v) >= 2 or len(a) >= 2:
-            rows.append([("🔗 Зшити по черзі", self.cb("mt", "join"))])
+        if len(v) >= 2:  # 🔗 варіанти склейки; перед нею — порядок і обрізка
+            rows.append([("🔀 Порядок і обрізка ▸", self.cb("mt", "ord"))])
+            jb = [(t, self.cb("mt", "join", k)) for k, t in self.JOIN_KINDS]
+            rows += [jb[i:i + 2] for i in range(0, len(jb), 2)]
+        elif len(a) >= 2:
+            rows.append([("🔗 Зшити аудіо по черзі", self.cb("mt", "join"))])
         if v and a:
             rows.append([("🎵 Свій звук поверх", self.cb("mt", "mix", "mix")), ("🎵 Свій звук замість", self.cb("mt", "mix", "rep"))])
         if v and any(f["kind"] == "subs" for f in s["files"]):
@@ -552,11 +556,13 @@ class MontageUI:
         await _ff(*args, str(out))
         await self.mt_send(chat, out, f["kind"], f"✂️ Фрагмент {a:g}–{b:g} с із «{f['name']}»")
 
-    async def mt_join(self, chat):
+    async def mt_join(self, chat, how="seq"):
         s = self.mt_state(chat)
         vids = [f for f in s["files"] if f["kind"] == "video"]
         auds = [f for f in s["files"] if f["kind"] == "audio"]
         base = Path(s["files"][0]["path"]).parent
+        if len(vids) >= 2 and how in ("fade", "side", "stack", "grid"):
+            return await self.mt_join_layout(chat, vids, base, how)
         if len(vids) >= 2:
             ins, fc = [], []
             for i, f in enumerate(vids):
@@ -576,6 +582,109 @@ class MontageUI:
             out = base / "joined.m4a"
             await _ff(*ins, "-filter_complex", fc, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", str(out))
             await self.mt_send(chat, out, "audio", f"🔗 Зшито аудіо: {len(auds)}")
+
+    async def mt_join_layout(self, chat, vids, base, how):
+        """🔗 Варіанти склейки: 🌫 з плавним переходом; ◫ поруч; ⬒ одне над одним; ▦ сіткою 2×2 (до 4)."""
+        ins, fc, has_a, durs = [], [], [], []
+        if how in ("side", "stack"):
+            vids = vids[:2]
+        elif how == "grid":
+            vids = vids[:4]
+        W, H = {"fade": (1280, 720), "side": (640, 720), "stack": (1080, 960), "grid": (960, 540)}[how]
+        for i, f in enumerate(vids):
+            d, _hv, ha = await _probe(f["path"])
+            durs.append(max(0.5, float(d or f.get("dur") or 1)))
+            has_a.append(ha)
+            ins += ["-i", f["path"]]
+            fc.append(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v{i}]")
+            fc.append(f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo[a{i}]" if ha else
+                      f"anullsrc=r=44100:cl=stereo,atrim=0:{durs[-1]}[a{i}]")
+        n = len(vids)
+        if how == "fade":
+            T = 0.6
+            prev, prev_a, off = "v0", "a0", 0.0
+            for i in range(1, n):
+                off += durs[i - 1] - T
+                fc.append(f"[{prev}][v{i}]xfade=transition=fade:duration={T}:offset={max(0.0, off):.2f}[x{i}]")
+                fc.append(f"[{prev_a}][a{i}]acrossfade=d={T}[y{i}]")
+                prev, prev_a = f"x{i}", f"y{i}"
+            vmap, amap, title = prev, prev_a, f"🌫 Склеєно з переходами: {n}"
+        else:
+            if how == "side":
+                fc.append("[v0][v1]hstack=inputs=2[vv]")
+            elif how == "stack":
+                fc.append("[v0][v1]vstack=inputs=2[vv]")
+            else:
+                for i in range(n, 4):  # сітка неповна — чорні клітинки
+                    fc.append(f"color=c=black:s={W}x{H}:r=30:d={max(durs):.2f},format=yuv420p[v{i}]")
+                fc.append("[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0:shortest=0[vv]")
+            fc.append("".join(f"[a{i}]" for i in range(n)) + f"amix=inputs={n}:duration=longest:dropout_transition=0[aa]")
+            vmap, amap = "vv", "aa"
+            title = {"side": "◫ Два відео поруч", "stack": "⬒ Одне над одним (9:16)", "grid": f"▦ Сітка 2×2 · відео: {n}"}[how]
+        out = base / f"joined_{how}.mp4"
+        extra = [] if how == "fade" else ["-shortest"] if how != "grid" else []
+        await _ff(*ins, "-filter_complex", ";".join(fc), "-map", f"[{vmap}]", "-map", f"[{amap}]", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "22", "-c:a", "aac", *extra, str(out), timeout=1800)
+        await self.mt_send(chat, out, "video", title)
+
+    # ---------------------------------------------------------------- 🔗 склейка кількох останніх відео (свої й скачані)
+    JOIN_KINDS = (("seq", "🔗 Підряд"), ("fade", "🌫 З переходами"), ("side", "◫ Два поруч"), ("stack", "⬒ Одне над одним"),
+                  ("grid", "▦ Сіткою 2×2"))
+
+    def recent_add(self, chat, **src):
+        """Запам'ятати відео, щойно надіслане людиною чи скачане ботом (для «🔗 Склеїти останні»)."""
+        import time as _t
+        lst = [r for r in self.__dict__.setdefault("_recent_v", {}).get(chat, []) if _t.time() - r["t"] < 1800]
+        lst.append(dict(src, t=_t.time()))
+        self._recent_v[chat] = lst[-8:]
+
+    def recent_list(self, chat):
+        import time as _t
+        return [r for r in self.__dict__.get("_recent_v", {}).get(chat, []) if _t.time() - r["t"] < 1800]
+
+    def join_row(self, chat):
+        n = len(self.recent_list(chat))
+        return [[(f"🔗 Склеїти останні {n} відео ▸", self.cb("jn"))]] if n >= 2 else []
+
+    def join_screen(self, chat):
+        rs = self.recent_list(chat)
+        lines = [f"🔗 <b>Склеїти останні {len(rs)} відео</b> — і ваші, і скачані (за останні 30 хв):"]
+        lines += [f"{i + 1}. {esc(r.get('name') or 'відео')[:50]}" for i, r in enumerate(rs)]
+        lines += ["", "Оберіть, як склеїти. «Поруч» і «одне над одним» — перші два; «сітка» — до 4. "
+                      "«🔀 Порядок і обрізка» — змінити порядок, обрізати чи вирізати частини перед склейкою."]
+        btns = [(t, self.cb("jn", k)) for k, t in self.JOIN_KINDS]
+        rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+        rows.append([("🔀 Порядок і обрізка", self.cb("jn", "mt")), ("🧹 Новий набір", self.cb("jn", "clr"))])
+        rows.append([("« Медіа", self.cb())])
+        return "\n".join(lines), rows
+
+    async def join_recent(self, chat, how):
+        """Беремо останні відео (свої — з Telegram, скачані — з джерела), кладемо в монтаж замість попереднього списку й склеюємо."""
+        s = self.mt_state(chat)
+        s["files"] = []
+        tmp = Path(tempfile.mkdtemp(prefix="jn_"))
+        for i, r in enumerate(self.recent_list(chat)):
+            try:
+                if r.get("job"):
+                    job = self.job_by(chat, r["job"])
+                    if not job:
+                        continue
+                    (tmp / f"j{i}").mkdir(exist_ok=True)
+                    path, _it = await self._studio_src(job, tmp / f"j{i}")
+                else:
+                    path = tmp / f"u{i}.mp4"
+                    await (await self.host.bot().get_file(r["file_id"])).download_to_drive(str(path))
+                dur = (await _probe(path))[0]
+                s["files"].append({"kind": "video", "path": str(path), "name": (r.get("name") or "відео")[:40], "dur": dur,
+                                   **({"job": r["job"]} if r.get("job") else {"file_id": r.get("file_id"), "size": r.get("size", 0), "mid": r.get("mid")})})
+            except Exception as exc:  # noqa: BLE001
+                log.info("join: не взяв %s: %s", r.get("name"), exc)
+        if len([f for f in s["files"] if f["kind"] == "video"]) < 2:
+            return await self.host.notify(chat, "⚠️ Вдалося взяти менше двох відео — склеювати нічого. Спробуйте ще раз чи додайте їх у Монтаж.",
+                                          [[("✂️ Монтаж", self.cb("mt"))]])
+        if how == "mt":  # 🔀 одразу — порядок і обрізка, звідти й склейка
+            return await self.host.notify(chat, *self.mt_order_screen(chat, "✂️ Останні відео — у списку монтажу."))
+        await self.mt_join(chat, how)
 
     async def mt_mix(self, chat, mode):
         s = self.mt_state(chat)
@@ -694,9 +803,26 @@ class MontageUI:
                 return "Спершу надішліть відео", self.mt_screen(chat)
             self.mt_run(chat, self.mt_frame(chat, y), "Формат кадру")
             return "📐 Переробляю кадр…", self.mt_screen(chat, f"{FRAME_TITLES[y]} — результат прийде окремим повідомленням.")
+        elif x == "ord":
+            return None, self.mt_order_screen(chat)
+        elif x == "up" and y is not None and str(y).isdigit():
+            i = int(y)
+            vids = [k for k, f in enumerate(s["files"]) if f["kind"] == "video"]
+            if i in vids and vids.index(i) > 0:
+                j = vids[vids.index(i) - 1]
+                s["files"][i], s["files"][j] = s["files"][j], s["files"][i]
+            return "⬆️ Переставлено", self.mt_order_screen(chat)
+        elif x == "trim" and y is not None and str(y).isdigit() and int(y) < len(s["files"]):
+            f = s["files"][int(y)]
+            self.ask(chat, "mttrim", int(y))
+            return None, (f"✂️ <b>Обрізати «{esc(f['name'])}»</b> ({_mmss(f.get('dur') or 0)})\n\n"
+                          "• залишити шматок: <code>0:05-0:20</code> (кілька: <code>0:00-0:10, 0:30-0:45</code>)\n"
+                          "• вирізати частину: <code>без 0:10-0:15</code> (кілька: <code>без 0:10-0:15, 1:00-1:05</code>)",
+                          [[("« Порядок і обрізка", self.cb("mt", "ord"))]])
         elif x == "join":
-            self.mt_run(chat, self.mt_join(chat), "Зшивання")
-            return "🔗 Зшиваю…", self.mt_screen(chat, "🔗 Зшиваю по черзі — результат прийде окремим повідомленням.")
+            how = y if y in dict(self.JOIN_KINDS) else "seq"
+            self.mt_run(chat, self.mt_join(chat, how), "Склейка")
+            return "🔗 Склеюю…", self.mt_screen(chat, f"{dict(self.JOIN_KINDS)[how]} — результат прийде окремим повідомленням.")
         elif x == "mix":
             self.mt_run(chat, self.mt_mix(chat, y), "Музика")
             return "🎵 Додаю музику…", self.mt_screen(chat, "🎵 Готове відео прийде окремим повідомленням.")
@@ -707,6 +833,79 @@ class MontageUI:
             await self.host.bot().send_document(chat, io.BytesIO(img), filename="collage.jpg", caption="🧩 Колаж файлом, без стиснення")
             return "🧩 Готово", None
         return None, self.mt_screen(chat)
+
+    def mt_order_screen(self, chat, note=""):
+        """🔀 Порядок відео для склейки (⬆️ — на місце вище) і обрізка кожного (✂️) — прямо в списку, до склейки."""
+        s = self.mt_state(chat)
+        vids = [i for i, f in enumerate(s["files"]) if f["kind"] == "video"]
+        lines = ([note, ""] if note else []) + ["🔀 <b>Порядок і обрізка</b> — склеюватиметься саме в такому порядку:"]
+        for n, i in enumerate(vids, 1):
+            f = s["files"][i]
+            lines.append(f"{n}. {esc(f['name'])} · {_mmss(f.get('dur') or 0)}" + (" ✂️" if f.get("trimmed") else ""))
+        lines += ["", "⬆️ — підняти відео на місце вище. ✂️ — обрізати: залишити шматок чи вирізати частину."]
+        btns = []
+        for n, i in enumerate(vids, 1):
+            if n > 1:
+                btns.append((f"⬆️ {n}", self.cb("mt", "up", i)))
+            btns.append((f"✂️ {n}", self.cb("mt", "trim", i)))
+        rows = [btns[k:k + 4] for k in range(0, len(btns), 4)]
+        jb = [(t, self.cb("mt", "join", k)) for k, t in self.JOIN_KINDS]
+        rows += [jb[k:k + 2] for k in range(0, len(jb), 2)]
+        rows.append([("« Монтаж", self.cb("mt"))])
+        return "\n".join(lines)[:4000], rows
+
+    async def mt_trim(self, chat, idx, keep):
+        """✂️ Обрізка відео в самому списку: лишаємо шматки keep [(від, до)…] і склеюємо їх; файл у списку замінюється."""
+        s = self.mt_state(chat)
+        f = s["files"][idx]
+        ins, fc = [], []
+        _d, _hv, ha = await _probe(f["path"])
+        for k, (a, b) in enumerate(keep):
+            ins += ["-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", f["path"]]
+            fc.append(f"[{k}:v]setpts=PTS-STARTPTS[v{k}]")
+            fc.append(f"[{k}:a]asetpts=PTS-STARTPTS[a{k}]" if ha else f"anullsrc=r=44100:cl=stereo,atrim=0:{b - a:.2f}[a{k}]")
+        fc.append("".join(f"[v{k}][a{k}]" for k in range(len(keep))) + f"concat=n={len(keep)}:v=1:a=1[v][a]")
+        out = Path(f["path"]).with_name(f"trim{secrets_tag()}.mp4")
+        await _ff(*ins, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "20", "-c:a", "aac", str(out), timeout=1200)
+        f.update(path=str(out), dur=(await _probe(out))[0], trimmed=True)
+        f.pop("file_id", None)  # обрізане — уже інший файл; панель «усі дії» відкривається з оригіналу, тож прибираємо
+        await self.host.notify(chat, *self.mt_order_screen(chat, f"✂️ «{f['name']}» обрізано: тепер {_mmss(f['dur'])}."))
+
+    def mt_trim_text(self, chat, idx, text):
+        """«0:05-0:20» — залишити шматок (кілька через кому); «без 0:10-0:15» — вирізати частину (кілька через кому)."""
+        import re as _re
+        s = self.mt_state(chat)
+        if not (0 <= idx < len(s["files"])) or s["files"][idx]["kind"] != "video":
+            return "Відео вже немає в списку", self.mt_screen(chat)
+        dur = float(s["files"][idx].get("dur") or 0)
+        t = (text or "").strip().lower()
+        cut = t.startswith(("без", "-", "вирізати", "прибрати"))
+        rng = []
+        for a, b in _re.findall(r"([\d:.,]+)\s*[-–—]\s*([\d:.,]+)", _re.sub(r"^(без|вирізати|прибрати|-)\s*", "", t)):
+            pa, pb = parse_time(a), parse_time(b)
+            if pa is not None and pb is not None and pb > pa:
+                rng.append((pa, min(pb, dur) if dur else pb))
+        rng = sorted(r for r in rng if not dur or r[0] < dur)
+        if not rng:
+            self.ask(chat, "mttrim", idx)
+            return "Формат: 0:05-0:20 (залишити) або «без 0:10-0:15» (вирізати); кілька — через кому", None
+        if cut:
+            keep, pos = [], 0.0
+            for a, b in rng:
+                if a > pos:
+                    keep.append((pos, a))
+                pos = max(pos, b)
+            if dur and pos < dur:
+                keep.append((pos, dur))
+        else:
+            keep = rng
+        keep = [(a, b) for a, b in keep if b - a >= 0.3]
+        if not keep:
+            self.ask(chat, "mttrim", idx)
+            return "Після обрізки нічого не лишається — перевірте час", None
+        self.mt_run(chat, self.mt_trim(chat, idx, keep), "Обрізка")
+        return "✂️ Обрізаю…", self.mt_order_screen(chat, "✂️ Обрізаю — список оновиться, коли буде готово.")
 
     def mt_cut_text(self, chat, text):
         import re as _re
@@ -727,6 +926,11 @@ class MontageUI:
             return f"Файл триває лише {int(dur)} с", None
         self.mt_run(chat, self.mt_cut(chat, idx, a, min(b, dur) if dur else b), "Фрагмент")
         return "✂️ Вирізаю…", self.mt_screen(chat, "✂️ Фрагмент прийде окремим повідомленням.")
+
+
+def secrets_tag():
+    import secrets
+    return secrets.token_hex(3)
 
 
 def _mmss(t):

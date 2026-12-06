@@ -90,6 +90,7 @@ class VidPanelUI:
     async def vid_panel(self, chat, file_id, name, size, mid):
         """Людина скинула відео — показуємо, що можна з ним зробити. Самі нічого не запускаємо."""
         tok = self.vid_new(chat, file_id, name, size, mid)
+        self.recent_add(chat, file_id=file_id, name=name, size=size, mid=mid)  # 🔗 для «Склеїти останні»
         t, rows = self.vid_screen(tok)
         await self.host.notify(chat, t, rows)
         return tok
@@ -113,6 +114,8 @@ class VidPanelUI:
                      [("🧽 Прибрати чи замінити тексти", self.cb("capt", j))]]
         if v.get("mt"):
             rows.append([("« Монтаж", self.cb("mt"))])
+        else:
+            rows += self.join_row(v["chat"])
         return text, rows
 
     def vid_sub_screen(self, tok):
