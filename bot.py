@@ -65,6 +65,7 @@ import uilayout
 from uilayout import Layout, handle_editor, handle_editor_text
 from uilayout import SCOPE as L_SCOPE
 import help_texts as H
+import personal_memory as PM
 import media
 import websearch
 import browsertools
@@ -1971,6 +1972,7 @@ def gemini_models(p):
 
 
 WARN_EXTRA = contextvars.ContextVar("warn_extra", default=None)
+PMEM_NOTE = contextvars.ContextVar("pmem_note", default="")  # 👤 «запам'ятав/забув» — рядком під відповіддю, без окремого повідомлення
 ACTUAL_MODEL = contextvars.ContextVar("actual_model", default="")
 ACTUAL_BY_PID = {}  # сервіс -> модель, що відповіла останньою (основна чи запасна)  # попередження з глибини виклику (заміна моделі тощо)
 NO_REASONING = set()  # моделі, які не приймають reasoning_effort — більше не надсилаємо
@@ -2188,7 +2190,7 @@ async def read_stream(r, prog, p):
 async def ask_provider(p, messages):
     """Розмова з одним сервісом, включно з інструментами. Повертає (текст, попередження)."""
     pid, warnings = p["id"], []
-    WARN_EXTRA.set([])
+    WARN_EXTRA.set([PMEM_NOTE.get()] if PMEM_NOTE.get() else [])
     if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
         # хто саме відповідає (обрану модель могла замінити запасна) — щоб не називалась чужим іменем
         messages = [{**messages[0], "content": messages[0]["content"] + f"\n\nЗараз відповідаєш ти — {p['title']} ({p['model']}). "
@@ -2450,6 +2452,9 @@ async def _ask_llm(history, user_content, preferred=None, fallback=True, exclude
     MEDIA.set([])
     progress_stage("📚 Збираю контекст діалогу й пам'ять проєкту…", 1, 3)
     hint = (OPTS.get() or {}).get("hint")
+    pmem = PM.prompt_block((OPTS.get() or {}).get("pmem"), user_content if isinstance(user_content, str) else "")
+    if pmem:  # 👤 пам'ять про людину — для будь-якої моделі, у боті й у міні-застосунку
+        hint = (hint + "\n\n" if hint else "") + pmem
     extra = "\n\n".join(m["content"] for m in history if m["role"] == "system")  # пам'ять проєкту — в одне системне повідомлення
     history = [m for m in history if m["role"] != "system"]
     _now = now()
@@ -4684,6 +4689,7 @@ def scr_settings(chat_id):
         "📏 <b>Довжина відповідей</b> — коротко, звичайно чи докладно.\n"
         "🖼 <b>Формат картинок</b> — квадрат, вертикаль чи горизонталь для створених зображень.\n"
         "🧾 <b>Підпис моделі</b> — внизу відповіді видно, яка модель відповіла.\n"
+        "👤 <b>Пам'ять про мене</b> — що всі моделі знають про вас у кожній розмові (ядро, фокус, правила, факти).\n"
         "🏭 <b>Скинути</b> — повернути всі ці налаштування до початкових (розмови не зникають)."
     )
     rows = [
@@ -4696,13 +4702,79 @@ def scr_settings(chat_id):
             ("🔔 Сповіщення", "m:ntf"),
             (("🧾 " if p["footer"] else "▫️ ") + "Підпис моделі", "m:set:footer:toggle"),
         ],
-        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказки", "m:set:btn_hints:toggle")],
+        [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказки", "m:set:btn_hints:toggle"),
+         (("👤 " if PM.norm(p.get("pmem"))["on"] else "▫️ ") + "Пам'ять про мене", "m:me")],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
         *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
         [("🏭 Скинути", "m:fr"), ("ℹ️", "help:g:settings")],
     ]
     return text, rows
+
+
+def scr_pmem(chat_id):
+    """👤 Пам'ять про мене: доповнює «🧠 Пам'ять розмови» — те, що бачить кожна модель у боті й міні-застосунку."""
+    m = PM.norm(prefs(chat_id).get("pmem"))
+    lines = ["<b>👤 Пам'ять про мене</b>",
+             f"<i>{'Увімкнено' if m['on'] else 'Вимкнено — моделі її не бачать'} · {PM.size_line(m)}</i>", ""]
+    lines.append("🧱 <b>Ядро</b> (завжди в промпті): " + (esc(m["core"]) if m["core"] else "<i>порожньо</i>"))
+    lines.append("🎯 <b>Поточний фокус</b>: " + (esc(m["focus"]) if m["focus"] else "<i>порожньо</i>"))
+    lines.append(f"📐 <b>Правила</b> ({len(m['rules'])}/{PM.MAX_RULES}):" + ("" if m["rules"] else " <i>немає</i>"))
+    lines += [f"  {i + 1}. {esc(r)}" for i, r in enumerate(m["rules"])]
+    lines.append(f"📌 <b>Факти</b> ({len(m['facts'])}):" + ("" if m["facts"] else " <i>немає</i>"))
+    lines += [f"  {i + 1}. {esc(f)}" for i, f in enumerate(m["facts"][-15:], start=max(0, len(m["facts"]) - 15))]
+    lines += ["", "<i>Скажіть у розмові «запам'ятай, що …» чи «забудь про …» — бот сам додасть або прибере запис"
+              + ("" if m["learn"] else " (зараз вимкнено)") + ". «Завжди/ніколи …» потрапляє в правила.</i>"]
+    rows = [[("🧱 Ядро", "m:me:ed:core"), ("🎯 Фокус", "m:me:ed:focus")],
+            [("➕ Правило", "m:me:ed:rule"), ("➕ Факт", "m:me:ed:fact")]]
+    dels = [(f"✖️ П{i + 1}", f"m:me:rm:rule:{i}") for i in range(len(m["rules"]))] + \
+           [(f"✖️ Ф{i + 1}", f"m:me:rm:fact:{i}") for i in range(max(0, len(m["facts"]) - 6), len(m["facts"]))]
+    rows += [dels[i:i + 3] for i in range(0, len(dels), 3)]
+    if not PM.is_empty(m):
+        rows.append([("🗜 Стиснути (ШІ)", "m:me:zip"), ("🗑 Очистити", "m:me:clr")])
+    rows.append([(("✅ " if m["on"] else "▫️ ") + "Увімкнено", "m:me:on"), (("✅ " if m["learn"] else "▫️ ") + "Сам запам'ятовує", "m:me:learn")])
+    rows.append([("⬅️ Поведінка", "m:st"), HOME])
+    return "\n".join(lines)[:4000], rows
+
+
+async def pmem_action(chat_id, parts):
+    m = PM.norm(prefs(chat_id).get("pmem"))
+    op = parts[2] if len(parts) > 2 else ""
+    if op in ("on", "learn"):
+        m[op] = not m[op]
+    elif op == "ed" and len(parts) > 3:
+        ask_input(chat_id, "pme", parts[3])
+        cur = {"core": m["core"], "focus": m["focus"]}.get(parts[3], "")
+        what = {"core": "🧱 <b>Ядро</b> — коротко найголовніше про вас (до 400 симв.): хто ви, чим займаєтесь, як до вас звертатись.",
+                "focus": "🎯 <b>Поточний фокус</b> — над чим зараз працюєте (до 280 симв.).",
+                "rule": "📐 <b>Правило</b> — як вам відповідати, напр.: «завжди українською, без води».",
+                "fact": "📌 <b>Факт</b> про вас, який варто пам'ятати."}.get(parts[3], "")
+        return (what + (f"\n\nЗараз: <code>{esc(cur)}</code>\nНапишіть «-», щоб очистити." if cur else ""), [CANCEL_ROW])
+    elif op == "rm" and len(parts) > 4:
+        key = "rules" if parts[3] == "rule" else "facts"
+        i = int(parts[4]) if parts[4].isdigit() else -1
+        if 0 <= i < len(m[key]):
+            m[key].pop(i)
+    elif op == "clr":
+        return ("🗑 <b>Очистити всю «Пам'ять про мене»?</b>\nЯдро, фокус, правила й факти зникнуть. «🧠 Пам'ять розмови» й самі розмови лишаться.",
+                [[("🗑 Так, очистити", "m:me:clrok"), ("⬅️ Ні", "m:me")]])
+    elif op == "clrok":
+        m.update(core="", focus="", rules=[], facts=[])
+    elif op == "zip" and m["facts"]:
+        OPTS.set({"max_tokens": 900, "temperature": 0.2})
+        try:
+            text, *_ = await ask_llm([], "Стисни ці факти про людину: обʼєднай повтори, прибери застаріле й суперечливе (лиши новіше), "
+                                         "нічого не вигадуй. Поверни лише список, кожен факт окремим рядком, без нумерації:\n"
+                                         + "\n".join(m["facts"]))
+            new = [re.sub(r"^[\s•\-*\d.)]+", "", x).strip() for x in (text or "").splitlines()]
+            new = [x for x in new if len(x) > 2]
+            if new:
+                m["facts"] = new[:PM.MAX_FACTS]
+        except Exception as e:  # noqa: BLE001
+            t, r = scr_pmem(chat_id)
+            return (f"⚠️ Не вдалося стиснути: жодна модель зараз не відповіла ({esc(str(e))[:200]}). Пам'ять не змінено.\n\n" + t, r)
+    set_pref(chat_id, "pmem", m)
+    return scr_pmem(chat_id)
 
 
 def apply_setting(chat_id, key, val):
@@ -4726,7 +4798,8 @@ def use_prefs(chat_id):
     """Передає налаштування користувача (довжина, креативність) у виклики моделей."""
     p = prefs(chat_id)
     max_tokens, hint = LENGTHS.get(p["length"], LENGTHS["normal"])
-    OPTS.set({"max_tokens": max_tokens, "temperature": p["temp"], "hint": hint})
+    OPTS.set({"max_tokens": max_tokens, "temperature": p["temp"], "hint": hint, "pmem": p.get("pmem")})
+    PMEM_NOTE.set("")
 
 
 # ---------------------------------------------------------------- архів і кошик (екрани)
@@ -10489,7 +10562,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "me"}
 
 
 def is_view(data):
@@ -10503,6 +10576,8 @@ def is_view(data):
         return PLUGINS.is_view(parts[2:])
     if len(parts) > 2 and parts[1] == "grp":
         return f"g:{parts[2]}" in L.screen_groups
+    if len(parts) > 2 and parts[1] == "me":
+        return False  # 👤 m:me — екран; m:me:… — зміни, їх не повторюємо кнопкою «Назад»
     return len(parts) > 1 and parts[1] in VIEW_ACTIONS
 
 
@@ -11770,6 +11845,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
             r.insert(-1, [(("⚠️ " if prefs(chat_id)["alerts"] else "▫️ ") + "Окремо про збої моделей", "m:ntf:al")])
         r.append([("⬅️", "m:st"), HOME])
         screen = (t, r)
+    elif a == "me":
+        screen = await pmem_action(chat_id, parts)
     elif a == "set":
         apply_setting(chat_id, parts[2], parts[3] if len(parts) > 3 else None)
         screen = scr_create(chat_id) if len(parts) > 4 and parts[4] == "cr" else scr_settings(chat_id)
@@ -13260,6 +13337,19 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
         if data not in PROVIDERS:
             return await reply("⚠️ Обрана модель більше не підключена.")
         return await answer(update, ctx, text, text, data)
+    if action == "pme":
+        m = PM.norm(prefs(chat_id).get("pmem"))
+        v = "" if text.strip() == "-" else re.sub(r"\s+", " ", text).strip()
+        if data in ("core", "focus"):
+            m[data] = v
+        elif v and data == "rule" and len(m["rules"]) >= PM.MAX_RULES:
+            t, r = scr_pmem(chat_id)
+            return await reply_html(update, f"⚠️ Правил уже {PM.MAX_RULES} — приберіть одне (✖️ П…), щоб додати нове.\n\n" + t, kb(r))
+        elif v:
+            m["rules" if data == "rule" else "facts"].append(v[:PM.FACT_MAX])
+        set_pref(chat_id, "pmem", m)
+        t, r = scr_pmem(chat_id)
+        return await reply_html(update, "✅ Збережено\n\n" + t, kb(r))
     if action == "dren":
         dialog_update(data, title=text[:60])
         t, r = scr_dialog(chat_id, data)
@@ -14004,6 +14094,11 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     did = did or current_dialog(chat_id)
     started = time.time()
     use_prefs(chat_id)
+    pm_new, pm_note = PM.learn(prefs(chat_id).get("pmem"), history_text)
+    if pm_new is not None:  # 👤 «запам'ятай … / забудь …» — у «Пам'ять про мене», а відповідь іде як звичайно
+        set_pref(chat_id, "pmem", pm_new)
+        use_prefs(chat_id)
+        PMEM_NOTE.set(pm_note)
     await ctx.bot.send_chat_action(chat_id, ChatAction.TYPING)
     msg_id = save_message(chat_id, "user", history_text, dialog_id=did)
     um = update.effective_message
