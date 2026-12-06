@@ -269,7 +269,7 @@ def test_traditions_explained_and_astrology_fallback(tmp_path):
     p, _sent = news(tmp_path)
     p.today = lambda: dt.date(2026, 11, 21)
     p.cplan_bg = p.holidays_bg = p.extras_bg = lambda *a: None
-    p.store.set("dayx:2026-11-21", {"done": 1, "trad_v": 2, "trad_folk": 6, "trad_day": "2026-11-21", "trad_name": "Введення в храм Пресвятої Богородиці",
+    p.store.set("dayx:2026-11-21", {"done": 1, "trad_v": 2, "trad_folk": 7, "trad_day": "2026-11-21", "trad_name": "Введення в храм Пресвятої Богородиці",
                                     "trad": [{"head": "Не сваряться", "text": "щоб рік минув у мирі.", "url": "https://a.ua/t", "host": "a.ua"}]})
     t, _r = p.obs_home()
     # без рядка «Свято: …» у традиціях (свято — лише в «Сьогодні відзначається»)
@@ -337,7 +337,7 @@ def test_topics_of_day_keep_every_section_when_days_are_long(tmp_path):
         p.obs_add(f"Всесвітній день номер {k} довгої назви для перевірки місця", "day", "12-05", "12-05", 1, "ваш запис",
                   f"https://example.org/day/{k}")
     u = "https://example.org/x"
-    p.store.set("dayx:2026-12-05", {"done": True, "trad_v": 2, "trad_folk": 6, "astrol_fc": [{"text": "Прогноз", "url": u, "host": "example.org"}],
+    p.store.set("dayx:2026-12-05", {"done": True, "trad_v": 2, "trad_folk": 7, "astrol_fc": [{"text": "Прогноз", "url": u, "host": "example.org"}],
                                     "trad": [{"text": "Варять узвар на свято", "url": u, "host": "example.org"}],
                                     "trad_day": "2026-12-05",
                                     "astro": [{"text": "Метеорний потік Геміниди", "date": "2026-12-14", "url": u, "host": "example.org"}],
@@ -362,7 +362,7 @@ def test_same_holiday_names_and_trad_and_horoscope_dupes(tmp_path):
     titles = [r["title"] for r in p.obs_on(dt.date(2026, 12, 24)) if r["kind"] == "day"]
     assert len([t for t in titles if "вечір" in t.lower() or "святвечір" in t.lower()]) == 1
     u = "https://example.org/x"
-    p.store.set("dayx:2026-12-24", {"done": True, "trad_v": 2, "trad_folk": 6, "trad_day": "2026-12-24",
+    p.store.set("dayx:2026-12-24", {"done": True, "trad_v": 2, "trad_folk": 7, "trad_day": "2026-12-24",
                                     "trad": [{"text": "Всесвітній день тварин", "url": u, "host": "e"}, {"text": "Готують кутю з маком", "url": u, "host": "e"}],
                                     "astrol_fc": [{"text": "Гороскоп на 24 грудня для всіх знаків", "url": u, "host": "a"},
                                                   {"text": "Гороскоп на 24 грудня для всіх знаків зодіаку від астролога", "url": u + "2", "host": "b"}]})
@@ -544,9 +544,16 @@ def test_trad_searching_not_empty_while_busy():
     import time
     from plugins.newsroom.observances import ObservancesUI as O
     o = O.__new__(O)
-    base = {"done": 1, "trad": [], "trad_h": 1, "trad_t": time.time(), "trad_folk": 6, "trad_v": 2}
+    base = {"done": 1, "trad": [], "trad_h": 1, "trad_t": time.time(), "trad_folk": 7, "trad_v": 2}
     assert not o.trad_searching(base)  # справді шукали й нічого — чесно «нічого не дали»
     assert o.trad_searching({**base, "trad_busy": time.time()})  # шукаємо саме зараз
     assert o.trad_searching({**base, "trad_h": 0})  # ще не шукали за назвою свята
     assert o.trad_searching({**base, "trad_t": time.time() - 4 * 3600}) and O.trad_stale({**base, "trad_t": time.time() - 4 * 3600})
     assert not O.MODERN_RE.search("Цього дня обряд колядування") and O.MODERN_RE.search("у школах проводять")
+
+
+def test_trad_not_narrowed_to_region():
+    """06.12: «діти на Правобережжі» — звичай загальноукраїнський, регіон не звужуємо."""
+    from plugins.newsroom.observances import ObservancesUI as O
+    t = "Цього дня українські діти на Правобережжі знаходять подарунки під подушкою."
+    assert O.REGION_CUT.sub("", t) == "Цього дня українські діти знаходять подарунки під подушкою."
