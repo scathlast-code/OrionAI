@@ -3682,19 +3682,31 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         finally:
             M.APIFY_SPENT.reset(tok)
             M.PROBE_USED.reset(tok2)
-        if costs or (used and note_free):
-            async def tell():  # після самого завантаження: чекаємо, поки файли дійдуть
-                for _ in range(240):
-                    await asyncio.sleep(2.5)
-                    if not self.busy(chat):
-                        break
-                try:
-                    await self.host.bot().send_message(chat, await (M.apify_summary(costs) if costs else M.free_summary(used)),
-                                                       parse_mode="HTML", disable_notification=True)
-                except Exception:  # noqa: BLE001
-                    pass
-            self._bg_soft(tell())
+        if costs or used:
+            # 💰/✅ витрати — у підписі самого скачаного файлу (див. cost_line); не дійшло до файлу за 15 хв — окремим тихим повідомленням
+            note = {"costs": costs, "used": used, "t": time.time()}
+            self.__dict__.setdefault("_cost_note", {})[chat] = note
+
+            async def fallback():
+                await asyncio.sleep(900)
+                if (self.__dict__.get("_cost_note") or {}).get(chat) is note and costs:
+                    self._cost_note.pop(chat, None)
+                    try:
+                        await self.host.bot().send_message(chat, await M.apify_summary(costs), parse_mode="HTML", disable_notification=True)
+                    except Exception:  # noqa: BLE001
+                        pass
+            self._bg_soft(fallback())
         return items
+
+    async def cost_line(self, chat):
+        """Рядок про витрати для підпису скачаного: «✅ Скачано без витрат · через …» або «💰 Apify: коштувало …» (один раз)."""
+        note = (self.__dict__.get("_cost_note") or {}).pop(chat, None)
+        if not note:
+            return ""
+        try:
+            return "\n" + await (M.apify_summary(note["costs"]) if note["costs"] else M.free_summary(note["used"]))
+        except Exception:  # noqa: BLE001
+            return ""
 
     def start_inspect(self, chat, url):
         if self.busy(chat):
@@ -3983,6 +3995,9 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         except Exception:  # noqa: BLE001
                             ac = ""
                         who_html += f" {esc(ac)}" if ac else " · без локації"
+                    cl = await self.cost_line(chat)  # 💰/✅ витрати — у цьому ж повідомленні, що й файл
+                    if cl:
+                        rel_line, rel_len = rel_line + cl, rel_len + len(re.sub(r"<[^>]+>", "", cl))
                     tail = (f"\n\n👤 {who_html}" if who else "\n") + (f" · {esc(site)}" if site else "") \
                         + (f' · <a href="{esc(job.url)}">🔗 Допис</a>' if str(job.url).startswith("http") else "") + song_html + rel_line
                     tail_len = len(f"\n\n👤 {who} · {site} · 🔗 Допис") + len(re.sub(r"<[^>]+>|&\w+;", "", song_html)) + rel_len + 24  # + 🌍 країна автора
