@@ -485,3 +485,23 @@ def test_digest_weather_keeps_three_days(tmp_path):
                                                 for i in range(6)]
     out = Observances.fit(Observances.__new__(Observances), "", parts, "")
     assert "Післязавтра" in out and "Завтра" in out
+
+
+def test_days_not_repeated_in_other_words():
+    from plugins.newsroom.observances import ObservancesUI as O
+    o = O.__new__(O)
+    rows = [{"kind": "day", "title": t, "id": i} for i, t in enumerate(
+        ["День Збройних Сил України", "День Святого Миколая та День Збройних Сил України", "День святого Миколая", "День воїнів",
+         "День українських воїнів", "Всесвітній день ґрунтів"])]
+    got = [r["title"] for r in o.dedupe_days([r for r in rows if True]) if True]
+    # «День воїнів» → _tkey зводить до ЗСУ лише в obs_on; тут перевіряємо комбіновані й same_topic
+    assert "День Святого Миколая та День Збройних Сил України" not in got
+    assert got.count("День святого Миколая") == 1 and "Всесвітній день ґрунтів" in got
+    assert O._tkey("День воїнів") == O._tkey("День Збройних Сил України") == O._tkey("День українських воїнів")
+
+
+def test_combined_day_split_into_two_holidays():
+    from plugins.newsroom.observances import ObservancesUI as O
+    o = O.__new__(O)
+    got = [r["title"] for r in o.dedupe_days([{"kind": "day", "title": "День святого Миколая та День Збройних Сил України", "id": 1}])]
+    assert got == ["День святого Миколая", "День Збройних Сил України"]
