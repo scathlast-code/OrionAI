@@ -8778,7 +8778,15 @@ async def railway_billing():
 
 
 RW_CACHE = {"t": 0.0, "line": "", "busy": False}
-RW_INCLUDED = float(env("RAILWAY_INCLUDED_USD", "5") or 5)  # скільки використання входить у тариф на місяць (Free і Hobby — $5)
+def rw_included():
+    """Скільки використання входить у тариф на місяць: обране в «💳 Railway» ($1 / $5 / своє), інакше змінна, інакше $5 (Free і Hobby за документацією)."""
+    for v in (kv_get("rw_included"), env("RAILWAY_INCLUDED_USD", "")):
+        try:
+            if v and float(v) > 0:
+                return float(v)
+        except ValueError:
+            pass
+    return 5.0
 
 
 async def _rw_refresh():
@@ -8789,8 +8797,10 @@ async def _rw_refresh():
             used = _rw_float(cu.get("currentUsage"))
             end = ((cu.get("billingPeriod") or {}).get("end") or "")[:10]
             bits = []
+            inc = rw_included()
             if used is not None:
-                bits.append(f"лишилось ≈${max(RW_INCLUDED - used, 0):.2f} з ${RW_INCLUDED:.2f}" + (f" до {end[8:10]}.{end[5:7]}" if end else ""))
+                bits.append((f"лишилось ≈${inc - used:.2f} з ${inc:.2f}" if used <= inc else f"⚠️ перевищено на ${used - inc:.2f} (тариф ${inc:.2f})")
+                            + (f" до {end[8:10]}.{end[5:7]}" if end else ""))
             bal = _rw_float(cu.get("creditBalance"))
             if bal:
                 bits.append(f"кредитів ${bal:.2f}")
@@ -8862,7 +8872,10 @@ async def scr_rwbal():
         L.append("")
     RW_CACHE["t"] = 0  # рядок під відповідями оновиться з наступною
     tog = (("✅" if prefs_get_rw() else "▫️") + " Залишок під відповідями", "m:rwline")
-    return "\n".join(L).strip(), [[("🔄 Оновити", "m:rwbal"), ("🔗 Відкрити в Railway", "url:https://railway.com/account/usage")], [tog], [("« Сервер", "m:hub:diag")]]
+    inc = rw_included()
+    L.append(f"\n📦 У тариф входить: <b>${inc:.2f}</b> на місяць — від цього рахується «лишилось». Якщо у вашому кабінеті Railway інша сума — оберіть її нижче.")
+    incs = [((("● " if abs(inc - v) < 0.01 else "") + f"${v:g}"), f"m:rwinc:{v:g}") for v in (1, 5)] + [("✏️ Своя сума", "m:rwinc:ask")]
+    return "\n".join(L).strip(), [[("🔄 Оновити", "m:rwbal"), ("🔗 Відкрити в Railway", "url:https://railway.com/account/usage")], incs, [tog], [("« Сервер", "m:hub:diag")]]
 
 
 PEOPLE_FIX = {  # 30.11: хто є хто (вказав власник): ім'я в планах і завданнях → акаунти
@@ -10718,7 +10731,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "rwline", "me", "pers"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "rwline", "rwinc", "me", "pers"}
 
 
 def is_view(data):
@@ -12327,7 +12340,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                       [[("🔗 Відкрити", "url:" + url)]] if url.startswith("http") else [])
         except ServiceError as e:
             screen = (f"⚠️ {SERVICES[sid]['title']}: {esc(str(e))}", [[("🧩 Інтеграції", "m:svc")]])
-    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal", "rwline") and not is_admin_id(chat_id):
+    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal", "rwline", "rwinc") and not is_admin_id(chat_id):
         screen = ("⚡ Режим роботи змінює лише власник бота.", [])
     elif a in ("ol", "oluse", "oldel", "oldely", "olpull", "olpullx", "olwarm", "olurl") and not is_admin_id(chat_id):
         screen = ("Лише для власника бота.", [])
@@ -12548,6 +12561,15 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         screen = links_screen(NODE, esc)
     elif a == "rwbal":
         screen = await scr_rwbal()
+    elif a == "rwinc":
+        if arg == "ask":
+            ask_input(chat_id, "rwinc")
+            screen = ("✏️ Скільки доларів на місяць входить у ваш тариф Railway? Напишіть число, напр. <code>1</code> або <code>5</code>.",
+                      [[("« Railway", "m:rwbal")]])
+        else:
+            kv_set("rw_included", arg or "5")
+            RW_CACHE["t"] = 0
+            toast, screen = f"Тариф: ${arg}", await scr_rwbal()
     elif a == "rwline":
         kv_set("rw_line", "1" if kv_get("rw_line") == "0" else "0")
         screen = await scr_rwbal()
@@ -13518,6 +13540,16 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
             return await reply(msg_, parse_mode=ParseMode.HTML, reply_markup=kb([CANCEL_ROW]))
         await reply("✅ " + esc(msg_), parse_mode=ParseMode.HTML)
         return await show(update, *links_screen(NODE, esc), edit=False)
+    if action == "rwinc":
+        try:
+            v = float(text.replace("$", "").replace(",", ".").strip())
+            assert 0 < v < 10000
+        except (ValueError, AssertionError):
+            ask_input(chat_id, "rwinc")
+            return await reply("Потрібне число доларів, напр. 1 або 5.", reply_markup=kb([CANCEL_ROW]))
+        kv_set("rw_included", f"{v:g}")
+        RW_CACHE["t"] = 0
+        return await show(update, *(await scr_rwbal()), edit=False)
     if action == "rwadd":
         try:
             w = NODE.wake_times() + parse_wake(text)
