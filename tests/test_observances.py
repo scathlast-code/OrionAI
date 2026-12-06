@@ -537,3 +537,16 @@ def test_wiki_custom_sections():
             "Цього дня не можна сваритися й позичати.\n\n== Посилання ==\nСайт.")
     got = X.wiki_custom_sentences(text)
     assert got and "подушку" in got[0] and not any("Мирах" in g for g in got)
+
+
+def test_trad_searching_not_empty_while_busy():
+    """🪔 Поки звичаї шукаються у фоні — «Шукаю…», а не «Джерела нічого не дали» (06.12: показали «нічого» за секунду до знахідки)."""
+    import time
+    from plugins.newsroom.observances import ObservancesUI as O
+    o = O.__new__(O)
+    base = {"done": 1, "trad": [], "trad_h": 1, "trad_t": time.time(), "trad_folk": 6, "trad_v": 2}
+    assert not o.trad_searching(base)  # справді шукали й нічого — чесно «нічого не дали»
+    assert o.trad_searching({**base, "trad_busy": time.time()})  # шукаємо саме зараз
+    assert o.trad_searching({**base, "trad_h": 0})  # ще не шукали за назвою свята
+    assert o.trad_searching({**base, "trad_t": time.time() - 4 * 3600}) and O.trad_stale({**base, "trad_t": time.time() - 4 * 3600})
+    assert not O.MODERN_RE.search("Цього дня обряд колядування") and O.MODERN_RE.search("у школах проводять")
