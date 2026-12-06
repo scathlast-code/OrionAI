@@ -271,6 +271,28 @@ class Node:
                 if p["fails"] >= 2:  # дві невдалі перевірки поспіль — вважаємо сервер недоступним
                     p["ok"] = False
 
+    async def report_peer_changes(self, notify):
+        """🛰 Сервер вийшов з ладу чи повернувся — повідомляє лише той, що зараз працює (без дублів)."""
+        seen = dict(self.get("peer_up") or {})
+        changed = False
+        for n, p in self.peers.items():
+            if p.get("t") == 0 or (not p.get("ok") and p.get("fails", 0) < 2):
+                continue  # ще не перевіряли або лише одна невдача — не тривожимо
+            now_ok, was = bool(p.get("ok")), seen.get(n)
+            if was is None:
+                seen[n], changed = now_ok, True
+                continue
+            if was != now_ok:
+                seen[n], changed = now_ok, True
+                if self.active:
+                    cost = {"free": "🆓", "paid": "💳"}.get((p.get("status") or {}).get("cost"), "")
+                    await notify((f"✅ Сервер «{n}» {cost} знову на зв'язку — копіює базу й готовий підхопити роботу." if now_ok else
+                                  f"⚠️ Сервер «{n}» {cost} не відповідає (дві перевірки поспіль). Причини: сервер вимкнено, вичерпано тариф, "
+                                  "збій мережі чи оновлення. Поки він недоступний, підхопити роботу, якщо впаде цей, нікому. "
+                                  "Деталі — ⚡ Режим роботи → 🛰 Сервери."))
+        if changed:
+            self.set("peer_up", seen)
+
     def leader(self):
         """Хто має працювати: обраний вручну (якщо живий), інакше перший у списку з живих.
         Повернення головного — лише коли він стабільно живий 3 перевірки."""
@@ -425,6 +447,7 @@ class Node:
         self.kick = False
         self.last_check = now
         await self.check_peers()
+        await self.report_peer_changes(notify)
         lead = self.leader()
         url = dict(self.nodes)
         active_peers = [n for n, p in self.peers.items() if p["ok"] and p["status"].get("active")]

@@ -27,7 +27,7 @@ from lxml import html
 from html import escape as html_escape
 
 from .common import run_stream
-from .common import JobError, URLDenied, WEB_LIMIT, run, safe_name
+from .common import JobError, URLDenied, URLRisk, WEB_LIMIT, run, safe_name
 
 BLOCKED = (
     "line.me", "lin.ee", "line-apps.com", "line-scdn.net",
@@ -297,14 +297,42 @@ def domain_matches(host, domains):
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
-# 🎞 06.12: власник хоче качати й звідси (VK, OK, Rutube) — вмикається/вимикається в «⬇️ Завантажити»; решта ресурсів держави-агресора — як і раніше, ні
+# ⚠️ 06.12: з ресурсів Росії, Білорусі, Китаю, Ірану качаємо, але перед КОЖНИМ завантаженням — попередження, звідки це,
+# і вибір «▶️ Продовжити» / «✖️ Відхилити». Вимкнути зовсім — у «⬇️ Завантажити» (тоді лише відмова).
 RU_DL = {"on": True}
 RU_DL_HOSTS = ("vk.com", "vk.ru", "vkvideo.ru", "ok.ru", "rutube.ru")
+RISK_OK: set = set()  # посилання, для яких людина натиснула «▶️ Продовжити»
+RISK_TLDS = {".ru": "🇷🇺 Росія", ".su": "🇷🇺 Росія", ".xn--p1ai": "🇷🇺 Росія", ".by": "🇧🇾 Білорусь", ".xn--90ais": "🇧🇾 Білорусь",
+             ".ir": "🇮🇷 Іран", ".xn--mgba3a4f16a": "🇮🇷 Іран", ".cn": "🇨🇳 Китай", ".xn--fiqs8s": "🇨🇳 Китай"}
+RISK_HOSTS = {**{h: "🇷🇺 Росія" for h in ("vk.com", "vk.ru", "vkvideo.ru", "vk.cc", "ok.ru", "mail.ru", "yandex.com", "ya.ru", "dzen.ru",
+                                          "rutube.ru", "clck.ru")},
+              **{h: "🇨🇳 Китай" for h in ("bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com", "kuaishou.com", "ixigua.com", "youku.com",
+                                         "iqiyi.com", "weibo.com", "xiaohongshu.com", "xhslink.com", "qq.com", "toutiao.com", "huya.com",
+                                         "douyu.com", "bilibili.tv")},
+              **{h: "🇮🇷 Іран" for h in ("aparat.com", "namasha.com", "telewebion.com")}}
+
+
+def risk_country(host):
+    """Країна ресурсу, якщо це Росія, Білорусь, Китай чи Іран; інакше ""."""
+    h = (host or "").lower().rstrip(".")
+    for b, c in RISK_HOSTS.items():
+        if h == b or h.endswith("." + b):
+            return c
+    if h.startswith("yandex.") or ".yandex." in h:
+        return "🇷🇺 Росія"
+    for t, c in RISK_TLDS.items():
+        if h.endswith(t):
+            return c
+    return ""
 
 
 def ru_allowed(host):
     h = (host or "").lower().rstrip(".")
     return RU_DL["on"] and any(h == b or h.endswith("." + b) for b in RU_DL_HOSTS)
+
+
+def risk_key(url):
+    return (url or "").strip().split("#")[0]
 
 
 async def check_url(url):
@@ -323,9 +351,12 @@ async def check_url(url):
     if domain_matches(host, BLOCKED) or "pornhub" in host:
         raise URLDenied("Це джерело вимкнене.")
     import linktools
-    if linktools.is_bad(host) and not ru_allowed(host):
-        raise URLDenied("Ресурси держави-агресора та її союзників не завантажую." + (
-            " VK, OK і Rutube можна ввімкнути в «⬇️ Завантажити»." if any(host.endswith(b) for b in RU_DL_HOSTS) else ""))
+    country = risk_country(host) or ("🇷🇺 Росія" if linktools.is_bad(host) else "")
+    if country:
+        if not RU_DL["on"]:
+            raise URLDenied(f"Ресурс: {country} — такі завантаження вимкнено («⬇️ Завантажити» → «Ресурси Росії, Китаю, Ірану»).")
+        if risk_key(url) not in RISK_OK:
+            raise URLRisk(country, host)
     try:
         addresses = await asyncio.wait_for(
             asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM),
@@ -952,6 +983,14 @@ async def _peek(url, agent):
 
 
 async def resolve_share(url):
+    """Як _resolve_share; підтверджене «▶️ Продовжити» посилання лишається підтвердженим і після розгортання."""
+    out = await _resolve_share(url)
+    if out != url and risk_key(url) in RISK_OK:
+        RISK_OK.add(risk_key(out))
+    return out
+
+
+async def _resolve_share(url):
     """Короткі посилання «Поділитися» (facebook.com/share/…, fb.watch, vm.tiktok…) → справжня адреса допису,
     бо завантажувачі їх не розпізнають: перенаправлення, ?next= сторінки входу, og:url / canonical / meta refresh."""
     if not SHARE.match(url):

@@ -1272,7 +1272,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                  [("🗂 Архів скачаного: автори · теми · місця", self.cb("arc"))],
                  [("🍪 Входи на сайти (cookies)", self.cb("ck")), ("🛠 Інструменти", self.cb("tools"))],
                  [("🩺 Перевірити, які сайти працюють", self.cb("chk"))],
-                 [(("✅" if M.RU_DL["on"] else "▫️") + " Качати й з VK, OK, Rutube", self.cb("rudl"))]]
+                 [("🌐 Ресурси Росії, Китаю, Ірану: " + ("⚠️ питати" if M.RU_DL["on"] else "🚫 не качати"), self.cb("rudl"))]]
         return t, rows
 
     def job_screen(self, chat):
@@ -1401,10 +1401,20 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "unarm":
             self.armed.pop(chat, None)
             return "Скасовано", self.home(chat)
-        if a == "rudl":  # 🎞 VK, OK, Rutube — на вибір власника
+        if a == "rudl":  # ⚠️ ресурси Росії, Білорусі, Китаю, Ірану: «питати щоразу» чи «не качати»
             M.RU_DL["on"] = not M.RU_DL["on"]
             self.set_pref(0, "ru_dl", M.RU_DL["on"])
-            return ("Тепер качаю й з VK, OK, Rutube" if M.RU_DL["on"] else "VK, OK, Rutube — вимкнено"), self.home(chat)
+            return ("Ресурси Росії, Китаю, Ірану: питатиму перед кожним" if M.RU_DL["on"] else "Ресурси Росії, Китаю, Ірану: не качаю"), self.home(chat)
+        if a in ("riskok", "riskno") and x in self.offers:
+            c_, url_ = self.offers.pop(x)
+            if a == "riskno":
+                return "Відхилено", None
+            M.RISK_OK.add(M.risk_key(url_))
+            return self.start_quick(chat, url_, self.instr.get(chat)) or "▶️ Продовжую", None
+        if a == "grrisk" and x in self.gpend and y.isdigit():  # ⚠️ у групі: продовжити чи відхилити цей ресурс
+            it = self.gpend[x]["items"][int(y) - 1]
+            it["risk"] = args[3] if len(args) > 3 and args[3] in ("skip", "go") else "skip"
+            return f"№{y}: " + ("відхилено" if it["risk"] == "skip" else "продовжу"), self.group_screen(chat, x)
         if a == "dq":
             return None, self.dq_screen(chat)
         if a == "dqs" and x in dict(self.DQ):
@@ -1442,6 +1452,17 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             if und:  # ♻️ не вирішуємо за людину
                 return "Спершу оберіть для ♻️ №" + ", №".join(map(str, und)), self.group_screen(
                     chat, x, note="♻️ " + ", ".join(f"№{i}" for i in und) + " уже скачувались — оберіть: ⏭ пропустити чи ⬇️ все одно завантажити.")
+            rk = [i for i, it in enumerate(self.gpend[x]["items"], 1) if self._risk(it["url"]) and not it.get("risk")]
+            if rk:  # ⚠️ Росія / Китай / Іран — рішення людини для кожного
+                return "Спершу оберіть для ⚠️ №" + ", №".join(map(str, rk)), self.group_screen(
+                    chat, x, note="⚠️ " + ", ".join(f"№{i}" for i in rk) + " — ресурси Росії, Білорусі, Китаю чи Ірану: ▶️ продовжити чи ✖️ відхилити.")
+            for it in self.gpend[x]["items"]:
+                if it.get("risk") == "go":
+                    M.RISK_OK.add(M.risk_key(it["url"]))
+            self.gpend[x]["items"] = [it for it in self.gpend[x]["items"] if it.get("risk") != "skip"]
+            if not self.gpend[x]["items"]:
+                self.gpend.pop(x)
+                return "Усе відхилено — нічого не качаю", None
             if self.busy(chat):
                 g = self.gpend.pop(x)
                 return None, (self.pend_add(chat, [(it["url"], G.merge_instr(g["common"], it["own"])) for it in g["items"]]),
@@ -2448,6 +2469,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             if self.hist.by_url(chat, it["url"]):
                 dup = {"skip": " · ♻️ уже скачувалось — ⏭ пропущу", "go": " · ♻️ уже скачувалось — ⬇️ завантажу ще раз"}.get(
                     it.get("dup"), " · ♻️ <b>уже скачувалось — пропустити чи завантажити?</b>")
+            rc = self._risk(it["url"])
+            if rc:
+                dup += {"skip": f" · ⚠️ {rc} — ✖️ відхилено", "go": f" · ⚠️ {rc} — ▶️ продовжу"}.get(
+                    it.get("risk"), f" · ⚠️ <b>ресурс: {rc} — продовжити чи відхилити?</b>")
             lines.append(f"{i}. {R.icon(M.site_name(it['url']))} {G.MODE_ICON[mode]} <code>{esc(it['url'][:60])}</code>{dup}\n    {esc(G.instr_short(ins))}")
         rows = [[(("✅ " if g["mode"] == k else "") + lab, self.cb("grm", tok, k)) for k, lab in G.MODES[:3]],
                 [(("✅ " if g["mode"] == k else "") + lab, self.cb("grm", tok, k)) for k, lab in G.MODES[3:]]]
@@ -2459,6 +2484,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             if self.hist.by_url(chat, it["url"]):
                 rows.append([(("✅ " if it.get("dup") == "skip" else "") + f"⏭ №{i} пропустити", self.cb("grdup", tok, i, "skip")),
                              (("✅ " if it.get("dup") == "go" else "") + f"⬇️ №{i} все одно", self.cb("grdup", tok, i, "go"))])
+        for i, it in enumerate(g["items"], 1):  # ⚠️ ресурс Росії / Китаю / Ірану — вибір людини
+            if self._risk(it["url"]):
+                rows.append([(("✅ " if it.get("risk") == "go" else "") + f"▶️ №{i} продовжити", self.cb("grrisk", tok, i, "go")),
+                             (("✅ " if it.get("risk") == "skip" else "") + f"✖️ №{i} відхилити", self.cb("grrisk", tok, i, "skip"))])
         rows.append([(f"▶️ Завантажити всі · {n}", self.cb("grgo", tok))])
         rows.append([("✖️ Скасувати", self.cb("grx", tok))])
         return "\n".join(lines)[:4000], rows
@@ -2569,6 +2598,14 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         await self.download(chat, job, list(range(1, len(job.items) + 1)), status=status)
 
     # ---------------------------------------------------------------- 1 крок: посилання → файл
+    @staticmethod
+    def _risk(url):
+        from urllib.parse import urlsplit
+        try:
+            return M.risk_country(urlsplit(url).hostname or "")
+        except ValueError:
+            return ""
+
     def start_quick(self, chat, url, instr=None, force=False):
         """Повертає текст лише якщо почати не можна; інакше все показує саме повідомлення-статус.
         instr — вказівки людини про теги («сортуй по тегу полісся», «без тегів»); force — завантажити навіть повторно."""
@@ -2862,6 +2899,13 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 return
             with tempfile.TemporaryDirectory(prefix="orion-media-") as work:
                 items = await self.inspect_paid(chat, url, Path(work))
+        except M.URLRisk as exc:  # ⚠️ Росія / Білорусь / Китай / Іран — питаємо щоразу
+            t = secrets.token_hex(4)
+            self.offers[t] = (chat, self.cur_url.get(chat) or url)
+            await self._status(chat, status, f"⚠️ <b>Завантаження з ресурсу: {esc(exc.country)}</b>\n🌐 {esc(exc.host)}\n🔗 {esc(self.cur_url.get(chat) or url)}\n\n"
+                               "Продовжити чи відхилити?", [[("▶️ Продовжити", self.cb("riskok", t)), ("✖️ Відхилити", self.cb("riskno", t))]])
+            self._active(chat, done=True)
+            return
         except M.URLDenied as exc:
             self.bad_add(chat, self.cur_url.get(chat) or url, str(exc))
             await self._status(chat, status, f"⚠️ {esc(str(exc))}")

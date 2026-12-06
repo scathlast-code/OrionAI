@@ -8878,6 +8878,48 @@ def railway_line():
     return RW_CACHE["line"]
 
 
+def _free_limits():
+    """🆓 Безкоштовний сервер: грошей не списує — показуємо його межі: пам'ять і місце на диску."""
+    bits = []
+    try:
+        used = lim = None
+        for up, lp in (("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),):
+            if os.path.exists(up):
+                used = int(open(up).read().strip())
+                lv = open(lp).read().strip()
+                lim = int(lv) if lv.isdigit() and int(lv) < 1 << 50 else None
+        if lim is None:
+            mi = dict(ln.split(":", 1) for ln in open("/proc/meminfo") if ":" in ln)
+            lim = int(mi["MemTotal"].split()[0]) * 1024
+            used = lim - int(mi["MemAvailable"].split()[0]) * 1024
+        bits.append(f"пам'ять {used / (1 << 30):.1f} з {lim / (1 << 30):.1f} ГБ")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        du = shutil.disk_usage(os.path.dirname(DB_PATH) or ".")
+        bits.append(f"диск вільно {du.free / (1 << 30):.1f} з {du.total / (1 << 30):.0f} ГБ")
+    except Exception:  # noqa: BLE001
+        pass
+    return " · ".join(bits)
+
+
+def server_line():
+    """🖥 Наприкінці кожної відповіді й у підписі скачаного: який сервер відповів і його витрати (платний) чи межі (безкоштовний)."""
+    if not prefs_get_rw():
+        return ""
+    paid = NODE.cost() == "paid"
+    on_rw = any(os.environ.get(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID"))
+    name = NODE.name if (NODE.enabled and NODE.name != "main") else ("Railway" if on_rw else "цей сервер")
+    head = f"🖥 Відповідає сервер «{name}» " + ("💳" if paid else "🆓")
+    if on_rw and os.environ.get("RAILWAY_API_TOKEN"):
+        rw = railway_line()
+        return head + (" · " + rw.split(": ", 1)[1] if ": " in rw else "")
+    if paid:
+        return head + " · платний за хвилини (суму цей сервер не повідомляє)"
+    lim = _free_limits()
+    return head + " · безкоштовний" + (" · " + lim if lim else "")
+
+
 def prefs_get_rw():
     return kv_get("rw_line") != "0"  # вимикається в «💳 Railway: баланс і ліміти»
 
@@ -9009,7 +9051,7 @@ async def scr_rwbal():
             L.append(f"⚠️ Стан рахунку: {esc(str(cu['state']))}")
         L.append("")
     RW_CACHE["t"] = 0  # рядок під відповідями оновиться з наступною
-    tog = (("✅" if prefs_get_rw() else "▫️") + " Залишок під відповідями", "m:rwline")
+    tog = (("✅" if prefs_get_rw() else "▫️") + " Сервер і залишок під відповідями", "m:rwline")
     inc = rw_included()
     L.append(f"\n📦 У тариф входить: <b>${inc:.2f}</b> на місяць — від цього рахується «лишилось». Якщо у вашому кабінеті Railway інша сума — оберіть її нижче.")
     incs = [((("● " if abs(inc - v) < 0.01 else "") + f"${v:g}"), f"m:rwinc:{v:g}") for v in (1, 5)] + [("✏️ Своя сума", "m:rwinc:ask")]
@@ -14468,7 +14510,7 @@ def footer(pid, attempts, warnings):
         lines.append(f"⚡ Основна {main} — {why}, тому відповіла запасна {real}")
         lines.append(reserve_line(pid))
     lines.append(usage_line(pid))
-    lines.append(railway_line())  # 🚂 скільки лишилось на сервері
+    lines.append(server_line())  # 🖥 який сервер відповів і скільки на ньому лишилось (чи його межі)
     lines += [attempt_line(p, i) for p, i in attempts]
     lines += [w for w in warnings if not (w.startswith("⚡") and ("відповіла" in w or "відповідає" in w))]
     if attempts:
@@ -14655,7 +14697,7 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     show_footer = prefs(chat_id)["footer"] or attempts or warnings
     head = f"💬 <b>{esc(dialog_name(did))}</b>\n" if (away or parallel) else ""
     # 📊 витрати лімітів і 🚂 залишок на Railway — наприкінці самої відповіді (тим самим повідомленням), не окремо
-    foot = footer(pid, attempts, warnings) if show_footer else "\n".join(x for x in (usage_line(pid), railway_line()) if x)
+    foot = footer(pid, attempts, warnings) if show_footer else "\n".join(x for x in (usage_line(pid), server_line()) if x)
     top = f"💬 «{dialog_name(did)}» · {PROVIDERS.get(pid, {}).get('title', pid)}\n\n" if head else ""
     a_ = prefs(chat_id).get("addr") or {}
     if a_.get("pid") == pid and a_.get("did") == did:  # 🔝 модель підвищена зверненням на ім'я — доки це не скасується
@@ -16447,7 +16489,7 @@ async def main():
         rw_kick()  # 🚂 запуск сервера — теж пробудження
         try:  # 🚂 «скільки лишилось на Railway» — і в підписах скачаного
             import plugins.media.media as _MM
-            _MM.RAILWAY_LINE = railway_line
+            _MM.RAILWAY_LINE = server_line
             _MM.SPEND_NOTE = spend_note  # 💸 витрати Apify — у статистику по місяцях
         except Exception:  # noqa: BLE001
             log.info("railway line → media", exc_info=True)  # 😴 роз'єднати постійні з'єднання, коли бот засинає
