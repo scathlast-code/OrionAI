@@ -511,3 +511,20 @@ def test_folk_customs_only():
     from plugins.newsroom.observances import ObservancesUI as O
     assert O.FOLK_RE.search("День святого Миколая") and not O.FOLK_RE.search("День Збройних Сил України")
     assert O.MODERN_RE.search("Серед військових усталився звичай") and not O.MODERN_RE.search("Діти кладуть під подушку подарунки")
+
+
+def test_trad_adapt_drops_unconfirmed():
+    import asyncio
+    from plugins.newsroom.observances import ObservancesUI as O
+    o = O.__new__(O)
+
+    class H:
+        async def ask_ai(self, prompt, label=None):
+            assert "ДАВНІЙ НАРОДНИЙ" in prompt
+            return "1. Дітям кладуть подарунки під подушку — бо Миколай опікується дітьми\n2. —", "m"
+    o.host = H()
+    items = [{"text": "Вночі дітям кладуть подарунки під подушку", "url": "u1"},
+             {"text": "Для українців за кордоном хвилина мовчання", "url": "u2"},
+             {"text": "Щось без відповіді", "url": "u3"}]
+    got = asyncio.run(o.adapt_tips(items, "грудень", kind="trad", topic="День святого Миколая", limit=8))
+    assert len(got) == 1 and got[0]["url"] == "u1"
