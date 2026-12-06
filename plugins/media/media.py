@@ -297,6 +297,16 @@ def domain_matches(host, domains):
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
+# 🎞 06.12: власник хоче качати й звідси (VK, OK, Rutube) — вмикається/вимикається в «⬇️ Завантажити»; решта ресурсів держави-агресора — як і раніше, ні
+RU_DL = {"on": True}
+RU_DL_HOSTS = ("vk.com", "vk.ru", "vkvideo.ru", "ok.ru", "rutube.ru")
+
+
+def ru_allowed(host):
+    h = (host or "").lower().rstrip(".")
+    return RU_DL["on"] and any(h == b or h.endswith("." + b) for b in RU_DL_HOSTS)
+
+
 async def check_url(url):
     try:
         parsed = urlsplit(url)
@@ -313,8 +323,9 @@ async def check_url(url):
     if domain_matches(host, BLOCKED) or "pornhub" in host:
         raise URLDenied("Це джерело вимкнене.")
     import linktools
-    if linktools.is_bad(host):
-        raise URLDenied("Ресурси держави-агресора та її союзників не завантажую.")
+    if linktools.is_bad(host) and not ru_allowed(host):
+        raise URLDenied("Ресурси держави-агресора та її союзників не завантажую." + (
+            " VK, OK і Rutube можна ввімкнути в «⬇️ Завантажити»." if any(host.endswith(b) for b in RU_DL_HOSTS) else ""))
     try:
         addresses = await asyncio.wait_for(
             asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM),

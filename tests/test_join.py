@@ -110,3 +110,24 @@ def test_mem_warning_only_for_big(monkeypatch):
     assert asyncio.run(maker.mem_warning(["c", "d", "e", "a"], (1920, 1080), 4))  # сітка з чотирьох Full HD
     monkeypatch.setattr(maker, "_mem_room", lambda: None)
     assert asyncio.run(maker.mem_warning(["b"], (1080, 1920))) == ""
+
+
+def test_ru_video_hosts_switch():
+    """06.12: VK, OK, Rutube — качаємо, якщо ввімкнено; решта .ru — ні."""
+    import asyncio
+    from plugins.media import media as M
+    from plugins.media.common import URLDenied
+    M.RU_DL["on"] = True
+    assert M.ru_allowed("vk.com") and M.ru_allowed("m.vk.com") and M.ru_allowed("rutube.ru") and not M.ru_allowed("yandex.ru")
+    try:
+        asyncio.run(M.check_url("https://yandex.ru/video/1"))
+        raise AssertionError("yandex мав бути заблокований")
+    except URLDenied:
+        pass
+    M.RU_DL["on"] = False
+    try:
+        asyncio.run(M.check_url("https://rutube.ru/video/1"))
+        raise AssertionError("вимкнено — мав бути відказ")
+    except URLDenied as e:
+        assert "можна ввімкнути" in str(e)
+    M.RU_DL["on"] = True

@@ -212,6 +212,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
     def __init__(self, host):
         super().__init__(host)
         M.COOKIES_DIR = self.dir / "cookies"
+        M.RU_DL["on"] = bool(self.pref(0, "ru_dl", True))  # 🎞 VK, OK, Rutube — спільне налаштування
         M.COOKIES_DIR.mkdir(exist_ok=True)
         self.jobs: dict[int, Job] = _Jobs()  # 🔁 і давні дописи лишаються доступні за токеном — кнопки під старим файлом працюють
         self.jobs.load(self.dir / "jobs.pkl")
@@ -1270,7 +1271,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
 
                  [("🗂 Архів скачаного: автори · теми · місця", self.cb("arc"))],
                  [("🍪 Входи на сайти (cookies)", self.cb("ck")), ("🛠 Інструменти", self.cb("tools"))],
-                 [("🩺 Перевірити, які сайти працюють", self.cb("chk"))]]
+                 [("🩺 Перевірити, які сайти працюють", self.cb("chk"))],
+                 [(("✅" if M.RU_DL["on"] else "▫️") + " Качати й з VK, OK, Rutube", self.cb("rudl"))]]
         return t, rows
 
     def job_screen(self, chat):
@@ -1399,6 +1401,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "unarm":
             self.armed.pop(chat, None)
             return "Скасовано", self.home(chat)
+        if a == "rudl":  # 🎞 VK, OK, Rutube — на вибір власника
+            M.RU_DL["on"] = not M.RU_DL["on"]
+            self.set_pref(0, "ru_dl", M.RU_DL["on"])
+            return ("Тепер качаю й з VK, OK, Rutube" if M.RU_DL["on"] else "VK, OK, Rutube — вимкнено"), self.home(chat)
         if a == "dq":
             return None, self.dq_screen(chat)
         if a == "dqs" and x in dict(self.DQ):
