@@ -2677,7 +2677,11 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 shutil.rmtree(d, ignore_errors=True)
             else:
                 total += size
-        while dirs and total + path.stat().st_size > self.SERVE_MAX:  # місце — старші йдуть першими
+        try:  # диск сервера малий (0,5 ГБ) — тимчасові копії для застосунку займають не більше третини вільного місця
+            cap = min(self.SERVE_MAX, (shutil.disk_usage(root).free + total) // 3)
+        except OSError:
+            cap = self.SERVE_MAX
+        while dirs and total + path.stat().st_size > cap:  # місце — старші йдуть першими
             d = dirs.pop(0)
             if d.exists():
                 total -= sum(f.stat().st_size for f in d.iterdir() if f.is_file())
