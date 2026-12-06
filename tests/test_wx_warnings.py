@@ -253,5 +253,16 @@ def test_line_places_and_wrapping():
     wd = {"src": "УкрГМЦ", "level": 1, "icons": ["🌬️"], "event": "Сильний вітер", "desc": "", "areas": ["Запорізька область"], "onset": 0, "expires": 0, "wind": "15–20 м/с"}
     air = W.parse_air([{"hourly": {"european_aqi": [61]}}], ["Київ"])
     out = W.word_line([wv, wd] + air)
-    assert "хвилі 1.0 м: Одеська, Миколаївська +1" in out and "Запорізька" in out and "повітря погане: 🟠 Київ 61" in out
+    assert "хвилі 1.0 м: Одещина, Миколаївщина +1" in out and "Приазов" in out and "повітря погане: 🟠 Київ 61" in out
     assert 1 < len(out.split("\n")) <= 3 and "💨 повітря" in out
+
+
+def test_places_grouped_by_region_and_two_lines():
+    from plugins.weather import warnings as W
+    wd = {"src": "УкрГМЦ", "level": 1, "icons": ["🌬️"], "event": "Сильний вітер", "desc": "", "wind": "15–20 м/с", "onset": 0, "expires": 0,
+          "areas": ["в Керченській протоці, на заході Кримського району, по району Керч-Анапа, в у Одеса, в у Південний, в у Чорноморськ"]}
+    wv = {"src": "УкрГМЦ", "level": 1, "icons": ["🌊"], "event": "Хвилі", "desc": "Висота хвиль до 1.0 м", "wind": "", "onset": 0, "expires": 0,
+          "areas": ["в Дніпро-Бузькому лимані"]}
+    out = W.word_line([wv, wd] + W.parse_air([{"hourly": {"european_aqi": [61]}}], ["Київ"]))
+    assert "вітер 15–20 м/с: Крим, Одещина" in out and "хвилі 1.0 м: Миколаївщина" in out
+    assert len(out.split("\n")) <= 3
