@@ -73,7 +73,7 @@ def _state_save():
         return
     try:
         with open(_state_file(), "w", encoding="utf-8") as f:
-            json.dump({k: _STATE.get(k) for k in ("t", "posts", "handles", "soc_ok")}, f, ensure_ascii=False)
+            json.dump({k: _STATE.get(k) for k in ("t", "posts", "handles", "soc_ok", "tr")}, f, ensure_ascii=False)
     except Exception as exc:  # noqa: BLE001
         log.info("офіційні: стан не збережено: %s", exc)
 
@@ -230,6 +230,10 @@ async def refresh(now: float | None = None, ask=None) -> list[dict]:
         if p["key"] in ("reuters", "ap"):
             p["text"] = re.sub(r"\s+[-–]\s+[^-–]{2,60}$", "", p["text"])
     posts.sort(key=lambda p: -p["at"])
+    try:
+        await translate(ask, posts)  # 🌍 спершу переклад усіх іноземних (окремо — надійніше за один великий запит)
+    except Exception:  # noqa: BLE001
+        log.info("офіційні: переклад", exc_info=True)
     try:
         await enrich(ask, posts)
     except Exception:  # noqa: BLE001
@@ -755,6 +759,65 @@ def source_link(p: dict, esc=html.escape) -> str:
     return f'<a href="{esc(url)}">{esc(label)}</a>' if url else esc(label)
 
 
+# 🏳️ країна видання — прапорцем біля перекладеного заголовка (міжнародні організації: ООН 🇺🇳, ЄС 🇪🇺, інші 🌐)
+OUTLET_FLAG = {
+    "bbc_env": "🇬🇧", "bbc_world": "🇬🇧", "guardian_env": "🇬🇧", "reuters": "🇬🇧", "carbonbrief": "🇬🇧", "nature": "🇬🇧", "nclimate": "🇬🇧",
+    "lancet": "🇬🇧", "newscientist": "🇬🇧", "nyt_climate": "🇺🇸", "cnn": "🇺🇸", "ap": "🇺🇸", "nasa": "🇺🇸", "spacecom": "🇺🇸",
+    "science": "🇺🇸", "sciam": "🇺🇸", "peta": "🇺🇸", "s_peta": "🇺🇸", "ifaw": "🇺🇸", "s_ifaw": "🇺🇸", "mongabay": "🇺🇸", "usgs": "🇺🇸",
+    "noaa": "🇺🇸", "dw": "🇩🇪", "france24": "🇫🇷", "cnes": "🇫🇷", "euronews_green": "🇫🇷", "aljazeera": "🇶🇦", "politico_eu": "🇧🇪",
+    "scmp": "🇭🇰", "jaxa": "🇯🇵", "isro": "🇮🇳", "csa": "🇨🇦", "greenpeace": "🇳🇱", "irena": "🇦🇪", "iucn": "🇨🇭",
+    "who": "🇺🇳", "un_climate": "🇺🇳", "unep": "🇺🇳", "wmo": "🇺🇳", "ipcc": "🇺🇳", "fao": "🇺🇳", "iaea": "🇺🇳",
+    "s_unnews": "🇺🇳", "s_wmo": "🇺🇳", "s_unep": "🇺🇳", "s_ipcc": "🇺🇳",
+    "esa": "🇪🇺", "c3s": "🇪🇺", "ecdc": "🇪🇺", "efsa": "🇪🇺", "eea": "🇪🇺", "iea": "🌐",
+}
+_CYR = re.compile(r"[а-яіїєґ]", re.I)
+
+
+def is_foreign(p: dict) -> bool:
+    """Іноземне — з міжнародного джерела або заголовок без кирилиці."""
+    return p.get("key") in WORLD_KEYS or not _CYR.search(first_line(p.get("text") or "", 120))
+
+
+def flag_of(p: dict) -> str:
+    return OUTLET_FLAG.get(p.get("key"), "🌐")
+
+
+async def translate(ask, posts: list[dict]) -> None:
+    """🌍 Іноземні заголовки — одразу українською. Партіями по 25, з кешем (той самий заголовок не перекладаємо вдруге).
+    Приймаємо лише переклад з кирилицею — інакше лишаємо оригінал (нічого не вигадуємо)."""
+    cache = _STATE.setdefault("tr", {})
+    todo = []
+    for p in posts:
+        if not is_foreign(p) or (p.get("uk") and _CYR.search(p["uk"])):
+            continue
+        k = first_line(p["text"], 180)
+        if cache.get(k):
+            p["uk"] = cache[k]
+        else:
+            todo.append(p)
+    if not ask:
+        return
+    for b in range(0, min(len(todo), 100), 25):
+        part = todo[b:b + 25]
+        src = "\n".join(f"{i}. {first_line(p['text'], 180)}" for i, p in enumerate(part, 1))
+        try:
+            text, _m = await ask("Переклади заголовки новин українською — точно, коротко, без пояснень і без лапок. "
+                                 "Власні назви — як прийнято в українських медіа. Поверни ЛИШЕ рядки «номер. переклад»:\n\n" + src,
+                                 label="🌍 Переклад заголовків")
+        except Exception as exc:  # noqa: BLE001
+            log.info("офіційні: переклад: %s", exc)
+            return
+        for ln in (text or "").splitlines():
+            m = re.match(r"\s*(\d+)[.)]\s*(.+)", ln)
+            if m and 1 <= int(m.group(1)) <= len(part) and _CYR.search(m.group(2)):
+                p = part[int(m.group(1)) - 1]
+                p["uk"] = m.group(2).strip().strip('"«»')[:200]
+                cache[first_line(p["text"], 180)] = p["uk"]
+    if len(cache) > 3000:
+        for k in list(cache)[:-2000]:
+            cache.pop(k, None)
+
+
 def lines(items: list[dict], esc=html.escape, cap=None) -> list[str]:
     out = []
     for p in items[:cap]:
@@ -770,7 +833,8 @@ def lines(items: list[dict], esc=html.escape, cap=None) -> list[str]:
             marks += f" 🌍 {esc(p['abroad'])}"  # українське — про інші країни
         if p.get("same"):
             marks += " 🔗 " + esc(", ".join(p["same"][:3]))  # на ту ж тему — в іншому розділі
-        out.append(f"{ics + ' ' if ics else '• '}{esc(first_line(txt))}{marks}" + (f" · {when}" if when else "") + " · " + source_link(p, esc))
+        flag = (flag_of(p) + " ") if is_foreign(p) and p.get("uk") else ""  # 🏳️ перекладено — прапорець країни видання
+        out.append(f"{ics + ' ' if ics else '• '}{flag}{esc(first_line(txt))}{marks}" + (f" · {when}" if when else "") + " · " + source_link(p, esc))
     return out
 
 
@@ -803,7 +867,7 @@ async def enrich(ask, posts: list[dict]) -> None:
         nums = lambda x: [int(n) - 1 for n in re.findall(r"\d+", x or "")]  # noqa: E731
         if kind == "W" and 0 <= i < len(wo) and len(parts) >= 4:
             p = wo[i]
-            if parts[1] and parts[1] != "-":
+            if parts[1] and parts[1] != "-" and _CYR.search(parts[1]) and not p.get("uk"):
                 p["uk"] = parts[1][:200]
             p["about_ua"] = parts[2].upper().startswith("UA")
             for j in nums(parts[3]):
