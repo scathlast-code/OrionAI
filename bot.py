@@ -3215,6 +3215,7 @@ ITEMS = {
     "lib": ("🖼 Мої медіа", "m:lib"),
     "svc": ("🔗 Зв'язки", "m:hub:svc"),
     "diag": ("🖥 Сервер", "m:hub:diag"),
+    "spend": ("💸 Витрати", "m:spend"),
     "jrn": ("📒 Журнал", "m:jl"),
     "comm": ("🏘 Спільноти", "m:cm"),
     "prio": ("🏆 Пріоритети", "m:pr"),
@@ -3246,7 +3247,7 @@ DEFAULT_LAYOUT = [
     ["g:settings", "home"], ["wx", "off"],  # 🌤 погода — у «🌅 Сьогодні»
     ["red", "off"], ["news", "off"], ["utm", "off"], ["col", "off"],  # усе — в одній «📰 Новинарні»
     ["md", "g:settings"], ["pins", "g:settings"], ["acc", "g:settings"], ["backup", "g:settings"], ["svc", "g:settings"],
-    ["btns", "g:settings"], ["diag", "g:settings"], ["help", "g:settings"],
+    ["btns", "g:settings"], ["diag", "g:settings"], ["spend", "g:settings"], ["help", "g:settings"],
     # вкладки об'єднаних розділів: окремо в меню не стоять, але відкриваються з розділу-«хаба» (і їх можна повернути в меню в «🧭 Вигляд»)
     ["arc", "off"], ["trash", "off"], ["jrn", "off"], ["qask", "off"], ["prio", "off"], ["partners", "off"], ["ollama", "off"],
     ["lib", "off"], ["voice", "off"], ["comm", "off"], ["hubm", "off"], ["app", "off"], ["plg", "off"],
@@ -3255,7 +3256,7 @@ DEFAULT_LAYOUT = [
 ]
 
 L = Layout(ITEMS, DEFAULT_LAYOUT, DEFAULT_GROUPS, lambda c: prefs(c), lambda c, k, v: set_pref(c, k, v),
-           locked={"md"}, admin_items={"acc", "backup", "svc", "comm", "runmode", "links", "ollama", "news", "hubm"}, is_admin=lambda c: is_admin_id(c), use_kb=False,
+           locked={"md"}, admin_items={"acc", "backup", "svc", "comm", "runmode", "links", "ollama", "news", "hubm", "spend"}, is_admin=lambda c: is_admin_id(c), use_kb=False,
            screen_groups={"g:settings"})
 
 
@@ -8799,6 +8800,7 @@ async def _rw_refresh():
             end = ((cu.get("billingPeriod") or {}).get("end") or "")[:10]
             bits = []
             inc = rw_included()
+            spend_note("railway", used, inc)
             if used is not None:
                 bits.append((f"лишилось ≈${inc - used:.2f} з ${inc:.2f}" if used <= inc else f"⚠️ перевищено на ${used - inc:.2f} (тариф ${inc:.2f})")
                             + (f" до {end[8:10]}.{end[5:7]}" if end else ""))
@@ -8894,6 +8896,93 @@ def _rw_money(v):
     except (TypeError, ValueError):
         return "?"
     return f"${v / 100:.2f}" if v > 1000 else f"${v:.2f}"  # Railway віддає суми в центах або доларах — показуємо долари
+
+
+def spend_note(service, used, cap=None):
+    """💸 Запам'ятати витрати сервісу за поточний місяць (найбільше значення за місяць) — для статистики по місяцях."""
+    if used is None:
+        return
+    try:
+        h = json.loads(kv_get("spend_hist") or "{}")
+    except ValueError:
+        h = {}
+    ym = datetime.now(TZ).strftime("%Y-%m")
+    row = h.setdefault(ym, {})
+    row[service] = max(float(used), float(row.get(service) or 0))
+    if cap:
+        row[service + "_cap"] = float(cap)
+    for k in sorted(h)[:-13]:  # рік і поточний місяць
+        h.pop(k, None)
+    kv_set("spend_hist", json.dumps(h))
+
+
+async def scr_spend(chat_id):
+    """💸 Витрати на платні сервіси: Railway (сервер), Apify (соцмережі) — зараз і по місяцях. Дані — з самих сервісів,
+    дізнаємось лише коли ви відкрили цей екран (бот заради цього не прокидається)."""
+    L = ["💸 <b>Витрати на платні сервіси</b>", ""]
+    # 🚂 Railway
+    ws, why = await railway_billing()
+    cu = next((w["customer"] for w in ws or [] if w.get("customer")), None)
+    L.append("🚂 <b>Railway</b> — сервер бота")
+    if cu is None:
+        L.append("   " + why)
+    else:
+        used, inc = _rw_float(cu.get("currentUsage")), rw_included()
+        end = ((cu.get("billingPeriod") or {}).get("end") or "")[:10]
+        if used is not None:
+            spend_note("railway", used, inc)
+            L.append(f"   Використано: <b>${used:.2f}</b> з ${inc:.2f} тарифу · "
+                     + (f"лишилось ≈${inc - used:.2f}" if used <= inc else f"⚠️ перевищено на ${used - inc:.2f}")
+                     + (f" · до {end[8:10]}.{end[5:7]}" if end else ""))
+        bal = _rw_float(cu.get("creditBalance"))
+        if bal:
+            L.append(f"   Кредитів на рахунку: ${bal:.2f}")
+        if cu.get("state") and str(cu["state"]).upper() != "ACTIVE":
+            L.append(f"   ⚠️ Стан рахунку: {esc(str(cu['state']))}")
+    # 🕸 Apify
+    L.append("")
+    L.append("🕸 <b>Apify</b> — скачування з соцмереж, що потребують входу")
+    try:
+        import plugins.media.media as _MM
+        tok = _MM.apify_token()
+    except Exception:  # noqa: BLE001
+        _MM, tok = None, ""
+    if not tok:
+        L.append("   Не підключено (немає змінної APIFY_TOKEN) — витрат немає.")
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=15) as c:
+                d = ((await c.get("https://api.apify.com/v2/users/me/limits", params={"token": tok})).json() or {}).get("data") or {}
+            used = float((d.get("current") or {}).get("monthlyUsageUsd") or 0)
+            cap = float((d.get("limits") or {}).get("maxMonthlyUsageUsd") or 0)
+            end = ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
+            spend_note("apify", used, cap)
+            L.append(f"   Використано цього місяця: <b>${used:.2f}</b>" + (f" з ${cap:.2f} · лишилось ${max(cap - used, 0):.2f}" if cap else "")
+                     + (f" · до {end[8:10]}.{end[5:7]}" if end else ""))
+            L.append("   Витрачається лише з вашого дозволу — коли інші способи скачати не вдались.")
+        except Exception as exc:  # noqa: BLE001
+            L.append(f"   Apify не відповів: {esc(str(exc)[:120])}")
+    # 🆓 решта
+    L.append("")
+    free = [PROVIDERS[k]["title"] for k in PROVIDERS]
+    L.append("🆓 <b>Безкоштовні</b> (грошей не списують, лише ліміти): " + esc(", ".join(free + ["Tavily (пошук)", "cobalt (скачування)"])) + ".")
+    # 📊 по місяцях
+    try:
+        h = json.loads(kv_get("spend_hist") or "{}")
+    except ValueError:
+        h = {}
+    if h:
+        L += ["", "📊 <b>По місяцях</b> (Railway · Apify · разом)"]
+        for ym in sorted(h, reverse=True)[:12]:
+            r = h[ym]
+            rw, ap = float(r.get("railway") or 0), float(r.get("apify") or 0)
+            L.append(f"   {ym[5:7]}.{ym[:4]}: ${rw:.2f} · ${ap:.2f} · <b>${rw + ap:.2f}</b>")
+        L.append("<i>Місяць записується, коли бот дізнається суму (ви відкрили цей екран, отримали відповідь чи скачали файл).</i>")
+    rows = [[("🔄 Оновити", "m:spend"), ("🚂 Railway: тариф і ліміти", "m:rwbal")]]
+    if chat_id in ENV_OWNERS[:1]:
+        rows.append([("💳 Нагадування про оплату", "m:pay")])
+    rows.append([("« Налаштування", "m:grp:settings")])
+    return "\n".join(L), rows
 
 
 async def scr_rwbal():
@@ -10888,7 +10977,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "rwline", "rwinc", "me", "pers"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "rwline", "rwinc", "spend", "me", "pers"}
 
 
 def is_view(data):
@@ -12497,7 +12586,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                       [[("🔗 Відкрити", "url:" + url)]] if url.startswith("http") else [])
         except ServiceError as e:
             screen = (f"⚠️ {SERVICES[sid]['title']}: {esc(str(e))}", [[("🧩 Інтеграції", "m:svc")]])
-    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal", "rwline", "rwinc") and not is_admin_id(chat_id):
+    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal", "rwline", "rwinc", "spend") and not is_admin_id(chat_id):
         screen = ("⚡ Режим роботи змінює лише власник бота.", [])
     elif a in ("ol", "oluse", "oldel", "oldely", "olpull", "olpullx", "olwarm", "olurl") and not is_admin_id(chat_id):
         screen = ("Лише для власника бота.", [])
@@ -12718,6 +12807,8 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         screen = links_screen(NODE, esc)
     elif a == "rwbal":
         screen = await scr_rwbal()
+    elif a == "spend":
+        screen = await scr_spend(chat_id)
     elif a == "rwinc":
         if arg == "ask":
             ask_input(chat_id, "rwinc")
@@ -16357,6 +16448,7 @@ async def main():
         try:  # 🚂 «скільки лишилось на Railway» — і в підписах скачаного
             import plugins.media.media as _MM
             _MM.RAILWAY_LINE = railway_line
+            _MM.SPEND_NOTE = spend_note  # 💸 витрати Apify — у статистику по місяцях
         except Exception:  # noqa: BLE001
             log.info("railway line → media", exc_info=True)  # 😴 роз'єднати постійні з'єднання, коли бот засинає
         # forget_strangers() більше не викликаємо: власник вирішив зберігати все (крім номерів карток)
