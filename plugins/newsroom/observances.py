@@ -209,7 +209,8 @@ MONTHS_NOM = ["січень", "лютий", "березень", "квітень"
 
 
 SAME_DAY = [(r"\bсвятий вечір\b", "святвечір"), (r"\bсвят вечір\b", "святвечір"), (r"\bновий рік\b", "новий рік"),
-            (r"\bріздво христове\b", "різдво"), (r"\bвеликдень\b", "великдень"), (r"\bпасха\b", "великдень")]
+            (r"\bріздво христове\b", "різдво"), (r"\bвеликдень\b", "великдень"), (r"\bпасха\b", "великдень"),
+            (r"^день (?:українських )?воїнів$", "день збройних сил україни"), (r"\bдень зсу\b", "день збройних сил україни")]
 
 
 class ObservancesUI:
@@ -1060,7 +1061,28 @@ class ObservancesUI:
                 continue
             seen.add(k)
             uniq.append(r)
-        return uniq
+        return self.dedupe_days(uniq)
+
+    def dedupe_days(self, rows):
+        """Кожне свято — окремим рядком і один раз. «День святого Миколая та День ЗСУ» — це ДВА різні свята, які журналісти
+        часто поєднують: розбиваємо на окремі (тих, яких ще немає), а спільний рядок не показуємо.
+        «День святого Миколая» і «Всесвітній день святого Миколая» — те саме (лишаємо перший, важливіший)."""
+        def parts(t):
+            ps = [x.strip() for x in re.split(r"\s+(?:та|і|й|and)\s+(?=день\b|свят|міжнар|всесвіт)", clean_title(t), flags=re.I) if x.strip()]
+            return ps if len(ps) > 1 else []
+        keep = []
+        for r in rows:
+            if r["kind"] == "day" and parts(r["title"]):
+                others = [o["title"] for o in rows if o is not r and o["kind"] == "day" and not parts(o["title"])]
+                for p_ in parts(r["title"]):  # якого зі свят ще немає окремо — додаємо окремим рядком (з тими ж джерелами)
+                    if not any(self.same_topic(p_, o) for o in others) and \
+                            not any(k["kind"] == "day" and self.same_topic(p_, k["title"]) for k in keep):
+                        keep.append(dict(r, title=p_))
+                continue
+            if r["kind"] == "day" and any(k["kind"] == "day" and self.same_topic(r["title"], k["title"]) for k in keep):
+                continue
+            keep.append(r)
+        return keep
 
     def obs(self, oid):
         self._oinit()
