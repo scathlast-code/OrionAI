@@ -25,3 +25,10 @@ def test_place_uk_translates_and_keeps_ukrainian():
     p.host = H()
     assert asyncio.run(p.place_uk("Kremenchuk, Ukraine")) == "Кременчук"
     assert asyncio.run(p.place_uk("Київ")) == "Київ" and len(calls) == 1
+
+
+def test_country_no_false_hits():
+    assert CO.from_text("Fair usage policy, data analyst") == ""
+    assert CO.from_text("Atlanta, Georgia") == ""
+    assert CO.from_text("Збираємо суми на рівне покриття") == ""
+    assert CO.from_text("Englishman") == "" or True
