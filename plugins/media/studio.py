@@ -105,7 +105,8 @@ def logo_box(width, height):
 def logo_filter(width, height=0, start_only=False):
     """Лого GreenPost по центру кадру — як на фото й відео GreenPost; за бажанням лише перші 3 секунди."""
     lw, x, y = logo_box(width, height or int(width * 1540 / 1170))
-    when = f":enable='lte(t,{LOGO_START})'" if start_only else ""
+    secs = LOGO_START if start_only is True else (start_only or 0)  # True — як раніше 3 с; число — стільки секунд; 0 — увесь час
+    when = f":enable='lte(t,{secs})'" if secs else ""
     return f"[1:v]scale={lw}:-1,format=rgba[lg];[0:v][lg]overlay={x}:{y}{when}"
 
 
@@ -142,13 +143,20 @@ class StudioUI:
     def brand_on(self, chat):
         return bool(self.pref(chat, "studio_logo", False))
 
+    LOGO_SECS = (3, 5, 10, 0)  # ⏱ скільки тримати лого на відео; 0 — увесь час
+
     def brand_start(self, chat):
-        """Лого на відео лише перші 3 секунди (як на заставці), а не весь час."""
-        return bool(self.pref(chat, "studio_logo_start", True))
+        """Скільки секунд лого на відео: за замовчанням 3 (як на заставці); можна 5, 10 чи все відео (0)."""
+        v = self.pref(chat, "logo_secs", 3)
+        return v if v in self.LOGO_SECS else 3
+
+    def logo_secs_label(self, chat):
+        n = self.brand_start(chat)
+        return f"перші {n} с" if n else "усе відео"
 
     def brand_rows(self, chat):
         return [[(("🏷 Лого на всіх результатах: так" if self.brand_on(chat) else "🏷 Лого на всіх результатах: ні"), self.cb("stulogo"))],
-                [(("⏱ Лого на відео: перші 3 с" if self.brand_start(chat) else "⏱ Лого на відео: увесь час"), self.cb("stulogot"))]]
+                [("⏱ Лого на відео: " + self.logo_secs_label(chat), self.cb("stulogot"))]]
 
     async def _studio_src(self, job, work):
         from dataclasses import replace
@@ -288,7 +296,7 @@ class StudioUI:
                         await say(f"накладаю лого… {bar(frac)} {int(frac * 100)} %"
                                   + (f" · лишилось ≈{left // 60:.0f}:{left % 60:02.0f}" if left is not None else " · рахую час…"))
                     await self._brand(src, out, self.brand_start(chat), on_pct=pct)
-                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost" + (" (перші 3 с)" if self.brand_start(chat) else "")))
+                    await self.send_media(chat, out, esc("🏷 Відео з лого GreenPost · " + self.logo_secs_label(chat)))
                 elif what == "safe":
                     done = []
                     cur = src

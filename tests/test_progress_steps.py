@@ -61,3 +61,12 @@ def test_gemini_fallback_reason_is_specific():
     assert "внутрішній збій" in ns["gem_why"](500, "", "m") and "забагато людей" in ns["gem_why"](503, "", "m")
     assert "денну" in ns["gem_why"](429, "quota per day exceeded", "m")
     assert ns["GEM_WHY"]["m"][0].startswith("на сьогодні")
+
+
+def test_ru_risk_needs_evidence_and_logo_secs():
+    from plugins.media import related as R
+    from plugins.media.studio import logo_filter
+    assert "ru" not in R.verify_ru({"ru"}, "За давнім повір'ям, на свято Миколая російська нечисть отримує 122 мм.", "", "")
+    assert "ru" in R.verify_ru({"ru"}, "", "", "Это просто видео, что тут сказать")
+    assert "lte(t,3)" in logo_filter(1080, 1920, 3) and "lte(t,10)" in logo_filter(1080, 1920, 10) and "enable" not in logo_filter(1080, 1920, 0)
+    assert "lte(t," in logo_filter(1080, 1920, True)
