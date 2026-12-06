@@ -121,12 +121,70 @@ async def collect(search_items, queries, keep, limit=10):
     return items
 
 
+WIKI_UA = "https://uk.wikipedia.org/w/api.php"
+WIKI_HEAD = {"User-Agent": "OrionAI-Newsroom/2.1 (https://github.com/scathlast-code/OrionAI; Telegram bot calendar) httpx"}
+CUSTOM_HEAD_RE = re.compile(r"(?i)звича|традиц|обряд|народн|святкуван|вірув|повір")
+
+
+def wiki_sections(text):
+    """Плаский текст статті з «== Заголовок ==» → [(заголовок, текст розділу)]."""
+    parts = re.split(r"\n\s*(={2,})\s*([^=\n]+?)\s*\1\s*\n", "\n" + (text or ""))
+    out = [("", parts[0])]
+    for i in range(1, len(parts) - 2, 3):
+        out.append((parts[i + 1].strip(), parts[i + 2]))
+    return out
+
+
+def wiki_custom_sentences(text, limit=14):
+    """Речення з розділів про звичаї/традиції/обряди (а якщо таких розділів немає — з усієї статті, де є слова про звичаї)."""
+    secs = [(h, t) for h, t in wiki_sections(text) if h and CUSTOM_HEAD_RE.search(h)]
+    pool = secs or [("", text or "")]
+    out = []
+    for _h, t in pool:
+        for snt in re.split(r"(?<=[.!?…])\s+", re.sub(r"\s+", " ", t)):
+            snt = snt.strip()  # у розділі «Традиції/Звичаї» — усе по суті; без такого розділу — лише речення зі словами про звичаї
+            if 30 <= len(snt) <= 400 and (secs or TRAD_RE.search(snt)) and not OMEN_RE.search(snt):
+                out.append(snt)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+async def wiki_customs(holiday, get=None):
+    """🪔 Звичаї свята з української Вікіпедії — розділи «Традиції», «Звичаї», «Обряди» статті про свято."""
+    import httpx
+    if not holiday:
+        return []
+    async with httpx.AsyncClient(timeout=20, headers=WIKI_HEAD) as c:
+        r = await c.get(WIKI_UA, params={"action": "query", "list": "search", "srsearch": holiday, "srlimit": 3, "format": "json", "formatversion": "2"})
+        hits = ((r.json().get("query") or {}).get("search") or []) if r.status_code == 200 else []
+        for h in hits[:2]:
+            title = h.get("title") or ""
+            r2 = await c.get(WIKI_UA, params={"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "wiki",
+                                              "titles": title, "format": "json", "formatversion": "2", "redirects": 1})
+            pages = ((r2.json().get("query") or {}).get("pages") or []) if r2.status_code == 200 else []
+            text = (pages[0].get("extract") if pages else "") or ""
+            snts = wiki_custom_sentences(text)
+            if snts:
+                url = "https://uk.wikipedia.org/wiki/" + title.replace(" ", "_")
+                return [{"text": t, "url": url, "host": "Вікіпедія"} for t in snts]
+    return []
+
+
 async def traditions(search_items, d, holiday=""):
-    """Народні звичаї й традиції саме цього дня (не прикмети «якщо…то»); є свято — ще й звичаї цього свята."""
-    q = [f"{d.day} {MONTHS_GEN[d.month - 1]} традиції звичаї", f"{d.day} {MONTHS_GEN[d.month - 1]} що можна і не можна робити"]
+    """Давні народні звичаї саме цього дня (не прикмети «якщо…то»): спершу Вікіпедія — розділи про звичаї статті про свято,
+    далі етнографічні запити (обряди, звичаї предків), і лише потім — загальний пошук за датою."""
+    items = []
     if holiday:
-        q = [f"{holiday} традиції звичаї", f"{holiday} що можна і не можна робити"] + q
-    return await collect(search_items, q, lambda s: bool(TRAD_RE.search(s)) and not OMEN_RE.search(s), limit=8)
+        try:
+            items = await wiki_customs(holiday)
+        except Exception:  # noqa: BLE001
+            items = []
+    q = ([f"{holiday} народні звичаї обряди етнографія", f"{holiday} звичаї предків українців що робили"] if holiday else []) + \
+        [f"{d.day} {MONTHS_GEN[d.month - 1]} народні звичаї обряди", f"{d.day} {MONTHS_GEN[d.month - 1]} що не можна робити народні заборони"]
+    more = await collect(search_items, q, lambda s: bool(TRAD_RE.search(s)) and not OMEN_RE.search(s), limit=10)
+    seen = {_key(it["text"]) for it in items}
+    return (items + [it for it in more if _key(it["text"]) not in seen])[:16]
 
 
 async def astro_news(search_items, d, horizon=45):
