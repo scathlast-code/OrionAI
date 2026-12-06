@@ -1130,11 +1130,23 @@ async def apify_left():
         return None
 
 
+RAILWAY_LINE = lambda: ""  # 🚂 рядок «скільки лишилось на Railway» — задає ядро бота  # noqa: E731
+
+
+def _rw():
+    try:
+        x = RAILWAY_LINE()
+        return ("\n" + x) if x else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 async def free_summary(probe):
     """✅ Скачано без витрат — яким сервісом; і скільки лишилось на платному (Apify)."""
     left = await apify_left()
     return (f"✅ Скачано без витрат · через {FREE_NAMES.get(probe, probe)}"
-            + (f"\n💰 На Apify лишилось <b>${left[0]:.2f}</b> з ${left[1]:.2f}" + (f" до {left[2][8:10]}.{left[2][5:7]}" if left[2] else "") + "." if left else ""))
+            + (f"\n💰 На Apify лишилось <b>${left[0]:.2f}</b> з ${left[1]:.2f}" + (f" до {left[2][8:10]}.{left[2][5:7]}" if left[2] else "") + "." if left else "")
+            + _rw())
 
 
 async def apify_summary(costs):
@@ -1151,14 +1163,14 @@ async def apify_summary(costs):
         end = ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
     except Exception as exc:  # noqa: BLE001
         log.info("Apify баланс: %s", exc)
-        return line + "."
+        return line + "." + _rw()
     if not cap:
-        return line + f" · витрачено цього місяця ${used:.2f}."
+        return line + f" · витрачено цього місяця ${used:.2f}." + _rw()
     left = max(cap - used, 0)
     more = int(left // cost) if cost > 0 else None
     return (line + f"\nЗалишок: <b>${left:.2f}</b> з ${cap:.2f}"
             + (f" — вистачить ще приблизно на <b>{more}</b> таких" if more is not None else "")
-            + (f" до {end[8:10]}.{end[5:7]}" if end else " до кінця місяця") + ".")
+            + (f" до {end[8:10]}.{end[5:7]}" if end else " до кінця місяця") + "." + _rw())
 
 
 async def apify_run(actor, payload, timeout=240):

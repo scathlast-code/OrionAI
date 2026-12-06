@@ -92,3 +92,21 @@ def test_old_post_buttons_still_work(tmp_path):
     again.load(tmp_path / "j.pkl")
     assert again.find(1, "aaa").url == "u1"
     _ = SimpleNamespace
+
+
+def test_mem_warning_only_for_big(monkeypatch):
+    """06.12: на Free (0,5 ГБ) попереджаємо лише про справді великі відео; без межі пам'яті — мовчимо."""
+    import asyncio
+    from plugins.media import maker
+    sizes = {}
+
+    async def wh(p):
+        return sizes[p]
+    monkeypatch.setattr(maker, "_wh", wh)
+    monkeypatch.setattr(maker, "_mem_room", lambda: (512 << 20, 220 << 20))
+    sizes.update(a=(1080, 1920), b=(3840, 2160), c=(1920, 1080), d=(1920, 1080), e=(1920, 1080))
+    assert asyncio.run(maker.mem_warning(["a"], (1080, 1920))) == ""  # звичайне вертикальне відео
+    assert "3840×2160" in asyncio.run(maker.mem_warning(["b"], (1080, 1920)))  # 4K
+    assert asyncio.run(maker.mem_warning(["c", "d", "e", "a"], (1920, 1080), 4))  # сітка з чотирьох Full HD
+    monkeypatch.setattr(maker, "_mem_room", lambda: None)
+    assert asyncio.run(maker.mem_warning(["b"], (1080, 1920))) == ""

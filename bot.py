@@ -8777,6 +8777,58 @@ async def railway_billing():
     return out, ""
 
 
+RW_CACHE = {"t": 0.0, "line": "", "busy": False}
+RW_INCLUDED = float(env("RAILWAY_INCLUDED_USD", "5") or 5)  # скільки використання входить у тариф на місяць (Free і Hobby — $5)
+
+
+async def _rw_refresh():
+    try:
+        ws, _why = await railway_billing()
+        cu = next((w["customer"] for w in ws or [] if w.get("customer")), None)
+        if cu is not None:
+            used = _rw_float(cu.get("currentUsage"))
+            end = ((cu.get("billingPeriod") or {}).get("end") or "")[:10]
+            bits = []
+            if used is not None:
+                bits.append(f"лишилось ≈${max(RW_INCLUDED - used, 0):.2f} з ${RW_INCLUDED:.2f}" + (f" до {end[8:10]}.{end[5:7]}" if end else ""))
+            bal = _rw_float(cu.get("creditBalance"))
+            if bal:
+                bits.append(f"кредитів ${bal:.2f}")
+            state = str(cu.get("state") or "").upper()
+            if state and state != "ACTIVE":
+                bits.append(f"⚠️ рахунок: {state}")
+            RW_CACHE["line"] = ("🚂 Railway: " + " · ".join(bits)) if bits else ""
+    except Exception:  # noqa: BLE001
+        log.info("railway line", exc_info=True)
+    finally:
+        RW_CACHE["t"], RW_CACHE["busy"] = time.time(), False
+
+
+def railway_line():
+    """🚂 Під кожною відповіддю й скачаним файлом — скільки лишилось на Railway (оновлюється у фоні щопівгодини)."""
+    if not os.environ.get("RAILWAY_API_TOKEN") or not prefs_get_rw():
+        return ""
+    if time.time() - RW_CACHE["t"] > 1800 and not RW_CACHE["busy"]:
+        RW_CACHE["busy"] = True
+        try:
+            asyncio.get_running_loop().create_task(_rw_refresh())
+        except RuntimeError:
+            RW_CACHE["busy"] = False
+    return RW_CACHE["line"]
+
+
+def prefs_get_rw():
+    return kv_get("rw_line") != "0"  # вимикається в «💳 Railway: баланс і ліміти»
+
+
+def _rw_float(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v / 100 if v > 1000 else v
+
+
 def _rw_money(v):
     try:
         v = float(v)
@@ -8808,7 +8860,9 @@ async def scr_rwbal():
         if cu.get("state") and str(cu["state"]).upper() not in ("ACTIVE",):
             L.append(f"⚠️ Стан рахунку: {esc(str(cu['state']))}")
         L.append("")
-    return "\n".join(L).strip(), [[("🔄 Оновити", "m:rwbal"), ("🔗 Відкрити в Railway", "url:https://railway.com/account/usage")], [("« Сервер", "m:hub:diag")]]
+    RW_CACHE["t"] = 0  # рядок під відповідями оновиться з наступною
+    tog = (("✅" if prefs_get_rw() else "▫️") + " Залишок під відповідями", "m:rwline")
+    return "\n".join(L).strip(), [[("🔄 Оновити", "m:rwbal"), ("🔗 Відкрити в Railway", "url:https://railway.com/account/usage")], [tog], [("« Сервер", "m:hub:diag")]]
 
 
 PEOPLE_FIX = {  # 30.11: хто є хто (вказав власник): ім'я в планах і завданнях → акаунти
@@ -10664,7 +10718,7 @@ async def finish_wizard(update, ctx, chat_id):
 
 EDITOR_ACTIONS = {"btn", "bi", "bmv", "bup", "bdn", "bset", "lren", "lunren", "bgnew", "bgdel", "brl", "brldel", "breset"}
 VIEW_ACTIONS = {"tour", "tips", "policy", "news", "share", "errlog", "devbk", "appm", "sbx", "imp", "home", "dl", "d", "f", "tl", "t", "md", "lim", "st", "nt", "cr", "canva", "pins", "box", "it", "acc",
-                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "me", "pers"}
+                "mem", "mdl", "mdv", "mst", "mstall", "btn", "bi", "brl", "voice", "cpl", "cp", "bk", "fr", "svc", "sv", "svls", "diag", "jl", "j", "bks", "bkt", "bkls", "bkrs", "bkfmt", "bkscope", "lib", "mi", "note", "bl", "pr", "pri", "backup", "qask", "rm", "rw", "cl", "why", "mdtest", "hub", "today", "prem", "ava", "minfo", "xs", "ag", "clfree", "rwbal", "rwline", "me", "pers"}
 
 
 def is_view(data):
@@ -12273,7 +12327,7 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
                       [[("🔗 Відкрити", "url:" + url)]] if url.startswith("http") else [])
         except ServiceError as e:
             screen = (f"⚠️ {SERVICES[sid]['title']}: {esc(str(e))}", [[("🧩 Інтеграції", "m:svc")]])
-    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal") and not is_admin_id(chat_id):
+    elif a in ("rm", "rmset", "rw", "rwadd", "rwdel", "rwp", "rwt", "rwh", "rwsync", "cl", "clrun", "lnk", "lnkgh", "rwbal", "rwline") and not is_admin_id(chat_id):
         screen = ("⚡ Режим роботи змінює лише власник бота.", [])
     elif a in ("ol", "oluse", "oldel", "oldely", "olpull", "olpullx", "olwarm", "olurl") and not is_admin_id(chat_id):
         screen = ("Лише для власника бота.", [])
@@ -12493,6 +12547,9 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
     elif a == "lnk":
         screen = links_screen(NODE, esc)
     elif a == "rwbal":
+        screen = await scr_rwbal()
+    elif a == "rwline":
+        kv_set("rw_line", "1" if kv_get("rw_line") == "0" else "0")
         screen = await scr_rwbal()
     elif a == "lnkgh":
         ask_input(chat_id, "lnkgh")
@@ -14131,6 +14188,7 @@ def footer(pid, attempts, warnings):
         lines.append(f"⚡ Основна {main} — {why}, тому відповіла запасна {real}")
         lines.append(reserve_line(pid))
     lines.append(usage_line(pid))
+    lines.append(railway_line())  # 🚂 скільки лишилось на сервері
     lines += [attempt_line(p, i) for p, i in attempts]
     lines += [w for w in warnings if not (w.startswith("⚡") and ("відповіла" in w or "відповідає" in w))]
     if attempts:
@@ -14316,7 +14374,8 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
     parallel = bool(busy_elsewhere(chat_id, did))
     show_footer = prefs(chat_id)["footer"] or attempts or warnings
     head = f"💬 <b>{esc(dialog_name(did))}</b>\n" if (away or parallel) else ""
-    foot = footer(pid, attempts, warnings) if show_footer else usage_line(pid)  # 📊 витрати лімітів — після кожної відповіді
+    # 📊 витрати лімітів і 🚂 залишок на Railway — наприкінці самої відповіді (тим самим повідомленням), не окремо
+    foot = footer(pid, attempts, warnings) if show_footer else "\n".join(x for x in (usage_line(pid), railway_line()) if x)
     top = f"💬 «{dialog_name(did)}» · {PROVIDERS.get(pid, {}).get('title', pid)}\n\n" if head else ""
     a_ = prefs(chat_id).get("addr") or {}
     if a_.get("pid") == pid and a_.get("did") == did:  # 🔝 модель підвищена зверненням на ім'я — доки це не скасується
@@ -16097,7 +16156,12 @@ async def main():
                 NODE.set("wake", parse_wake("кожні 2 год"))
             NODE.set("wake_default_v1", 1)
         BACKGROUND.add(asyncio.create_task(task_worker()))
-        BACKGROUND.add(asyncio.create_task(sleepgate.watch()))  # 😴 роз'єднати постійні з'єднання, коли бот засинає
+        BACKGROUND.add(asyncio.create_task(sleepgate.watch()))
+        try:  # 🚂 «скільки лишилось на Railway» — і в підписах скачаного
+            import plugins.media.media as _MM
+            _MM.RAILWAY_LINE = railway_line
+        except Exception:  # noqa: BLE001
+            log.info("railway line → media", exc_info=True)  # 😴 роз'єднати постійні з'єднання, коли бот засинає
         # forget_strangers() більше не викликаємо: власник вирішив зберігати все (крім номерів карток)
         _register_state()
         n_state = RSTATE.load()

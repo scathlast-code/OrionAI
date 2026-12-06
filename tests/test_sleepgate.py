@@ -47,3 +47,15 @@ def test_idle_callbacks_run_once_when_closed():
 
 def test_before():
     assert g.before("07:30", 3) == "07:27" and g.before("00:01", 3) == "23:58"
+
+
+def test_media_railway_hook():
+    from plugins.media import media as M
+    old = M.RAILWAY_LINE
+    try:
+        M.RAILWAY_LINE = lambda: "🚂 Railway: лишилось ≈$4.20 з $5.00"
+        assert M._rw().endswith("$5.00") and M._rw().startswith("\n")
+        M.RAILWAY_LINE = lambda: ""
+        assert M._rw() == ""
+    finally:
+        M.RAILWAY_LINE = old
