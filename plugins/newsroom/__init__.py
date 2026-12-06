@@ -1558,6 +1558,8 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         return None, self.home(chat)
 
     def is_view(self, args):
+        if args and args[0] == "slg" and len(args) > 1 and args[1] not in ("t", "l", "s"):
+            return False  # 💬 «Ще 20», «Зберегти номери»… — дії: «Назад» їх не повторює (раніше гасла генерувались заново)
         return not args or args[0] in self.VIEWS
 
     async def on_file(self, update, ctx):

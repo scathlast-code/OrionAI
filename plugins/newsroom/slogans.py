@@ -6,8 +6,9 @@ import re
 
 from plugins import esc
 
-THEMES = ["🎄 Новий рік", "❄️ Зима", "🍂 Осінь", "🌷 Весна", "☀️ Літо", "🎅 День святого Миколая", "🥚 Великдень", "⭐ Різдво",
-          "🇺🇦 День Незалежності"]
+THEMES = ["❄️ Зима", "🌷 Весна", "☀️ Літо", "🍂 Осінь",  # пори року, далі свята за календарем
+          "🎄 Новий рік", "🤝 День Соборності (Злуки УНР і ЗУНР)", "💘 День закоханих", "🥚 Великдень", "📜 День Конституції",
+          "🇺🇦 День Незалежності", "🎃 Геловін", "🎅 День святого Миколая", "⭐ Різдво"]
 STYLE = ("GreenPost — українське медіа про довкілля, здоров'я, сільське господарство й енергетику. Гасла — коротко (3–9 слів), "
          "тепло, без пафосу й штампів, з екологічним настроєм: природа, дбайливість, чисте довкілля, земля, здоров'я, енергія, "
          "відповідальність. Як приклади тону: «Літо лікує землю і людей», «Дбай про землю — дій мудро», "
@@ -70,13 +71,14 @@ class SlogansUI:
         self.slg_save(chat, s)
         return self.slg_list(chat)
 
-    def slg_list(self, chat):
+    def slg_list(self, chat, picking=False):
         s = self.slg_state(chat)
         if not s.get("items"):
             return ("💬 ШІ зараз не відповів — гасел немає. Спробуйте «🔄 Ще 20» за хвилину.",
                     [[("🔄 Ще 20", self.cb("slg", "more"))], [("« Теми", self.cb("slg"))]])
         lines = [f"💬 <b>{esc(s['theme'])}</b> · 20 гасел", ""] + [f"{i}. {esc(x)}" for i, x in enumerate(s["items"], 1)]
-        lines += ["", "Сподобались? Натисніть «⭐ Зберегти номери» й напишіть, напр.: <code>2, 7, 15</code>."]
+        lines += ["", "⭐ <b>Напишіть номери, які сподобались</b>, напр.: <code>2, 7, 15</code> — список лишається перед очима."
+                  if picking else "Сподобались? Натисніть «⭐ Зберегти номери» й напишіть, напр.: <code>2, 7, 15</code>."]
         rows = [[("🔄 Ще 20", self.cb("slg", "more")), ("⭐ Зберегти номери", self.cb("slg", "pick"))],
                 [(f"⭐ Обрані · {len(s.get('saved', []))}", self.cb("slg", "s")), ("« Теми", self.cb("slg"))]]
         return "\n".join(lines)[:4000], rows
@@ -111,6 +113,9 @@ class SlogansUI:
         if not x:
             return None, self.slg_home(chat)
         if x == "t" and y is not None and str(y).isdigit() and int(y) < len(THEMES):
+            s = self.slg_state(chat)
+            if s.get("theme") == THEMES[int(y)] and s.get("items"):  # «Назад» чи повторне відкриття теми — ті самі гасла; нові — лише «🔄 Ще 20»
+                return None, self.slg_list(chat)
             return "💬 Придумую…", await self.slg_gen(chat, THEMES[int(y)])
         if x == "own":
             self.ask(chat, "slgown", None)
@@ -120,7 +125,8 @@ class SlogansUI:
             return "🔄 Ще 20…", await self.slg_gen(chat, s.get("theme") or THEMES[0])
         if x == "pick":
             self.ask(chat, "slgpick", None)
-            return None, ("⭐ Напишіть номери гасел, які сподобались, напр. <code>2, 7, 15</code>.", [[("« Гасла", self.cb("slg", "l"))]])
+            t_, _r = self.slg_list(chat, picking=True)  # гасла лишаються на екрані, поки обираєте номери
+            return None, (t_, [[("✖️ Скасувати", self.cb("slg", "l"))]])
         if x == "l":
             return None, self.slg_list(chat)
         if x == "s":
