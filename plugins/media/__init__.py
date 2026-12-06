@@ -4275,7 +4275,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             try:
                 vis_, _a_, imgs_ = self.parts(job)
                 if len(vis_) - len(imgs_) > 0:  # 🔗 скачане відео — теж у «Склеїти останні»
-                    self.recent_add(chat, job=job.token, name=(getattr(job, "title", "") or str(job.url))[:50])
+                    self.recent_add(chat, job=job.token, jobref=job, name=(getattr(job, "title", "") or str(job.url))[:50])
                     rows[:0] = self.join_row(chat)
                 rows[:0] = self.studio_rows(job, locals().get("post_risks") or ())
             except Exception:  # noqa: BLE001

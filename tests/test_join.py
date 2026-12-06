@@ -40,3 +40,37 @@ def test_trim_parsing_keep_and_cut():
     finally:
         Plugin.mt_trim = orig
     assert runs == [[(0.0, 10.0), (15.0, 40.0), (45.0, 60.0)], [(5.0, 20.0)]]
+
+
+def test_join_takes_older_downloaded_posts(tmp_path):
+    """06.12: 4 скачані дописи — бралось 0, бо в self.jobs живе лише останній. Тепер допис тримається в списку."""
+    import asyncio
+    from types import SimpleNamespace
+    from plugins.media import maker
+    p = _p()
+    p.jobs = {}
+    p.mt_state = lambda chat, _s={}: _s.setdefault(chat, {})
+    got, sent = [], []
+
+    async def src(job, work):
+        f = work / "v.mp4"
+        f.write_bytes(b"x")
+        got.append(job.token)
+        return f, None
+
+    async def probe(path):
+        return (5.0, True, True)
+
+    async def joined(chat, how):
+        sent.append(how)
+    p._studio_src, p.mt_join = src, joined
+    p.host = SimpleNamespace(notify=lambda *a, **k: asyncio.sleep(0))
+    for t in ("a", "b", "c"):
+        p.recent_add(1, job=t, jobref=SimpleNamespace(token=t), name=t)
+    old = maker._probe
+    maker._probe = probe
+    try:
+        asyncio.run(p.join_recent(1, "seq"))
+    finally:
+        maker._probe = old
+    assert got == ["a", "b", "c"] and sent == ["seq"]
