@@ -378,8 +378,53 @@ async def _ff(*args, timeout=600):
     except asyncio.TimeoutError:
         proc.kill()
         raise RuntimeError("ffmpeg працював задовго — спробуйте коротші файли")
+    if proc.returncode in (-9, 137):  # процес убито — найчастіше бракує оперативної пам'яті сервера
+        raise RuntimeError("серверу забракло оперативної пам'яті для такого великого відео (на безкоштовному тарифі Railway — 0,5 ГБ). "
+                           "Спробуйте менше відео чи коротший шматок, «Підряд» замість «Сітки» або тариф Hobby")
     if proc.returncode != 0:
         raise RuntimeError((err or b"").decode("utf-8", "ignore")[-300:] or "ffmpeg не впорався")
+
+
+def _mem_room():
+    """(межа, вільно) оперативної пам'яті сервера в байтах; None — межі немає чи не відомо."""
+    for cur, mx in (("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+                    ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes")):
+        try:
+            lim = open(mx).read().strip()
+            if not lim.isdigit() or int(lim) >= 1 << 50:
+                return None
+            return int(lim), int(lim) - int(open(cur).read().strip())
+        except OSError:
+            continue
+    return None
+
+
+async def _wh(path):
+    proc = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                                                "-of", "csv=p=0", str(path), stdout=asyncio.subprocess.PIPE)
+    out, _e = await proc.communicate()
+    try:
+        w, h = out.decode().strip().split(",")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return 0, 0
+
+
+async def mem_warning(paths, out_wh, parallel=1):
+    """⚠️ Лише справді великі завдання: приблизна пам'ять ffmpeg (кадри, що декодуються одночасно, + кодування результату)
+    більша за вільну пам'ять сервера (на Free — 0,5 ГБ на все). Межі немає (Hobby тощо) — мовчимо."""
+    room = _mem_room()
+    if not room:
+        return ""
+    lim, free = room
+    sizes = sorted([await _wh(p) for p in paths], key=lambda x: -x[0] * x[1])[:max(1, parallel)]
+    need = sum(w * h * 1.5 * 16 for w, h in sizes) + out_wh[0] * out_wh[1] * 1.5 * 40
+    if need < free * 0.85:
+        return ""
+    big = max(sizes, key=lambda x: x[0] * x[1]) if sizes else (0, 0)
+    return (f"⚠️ Велике завдання: потрібно ≈{need / 1048576:.0f} МБ пам'яті, а вільно ≈{max(free, 0) / 1048576:.0f} МБ з {lim / 1048576:.0f} МБ"
+            + (f" (найбільше відео {big[0]}×{big[1]})" if big[0] else "") + ". Пробую, але сервер може не впоратися — "
+            "тоді краще коротший шматок, «Підряд» замість «Сітки» чи менша якість.")
 
 
 async def _probe(path):
@@ -556,6 +601,14 @@ class MontageUI:
         await _ff(*args, str(out))
         await self.mt_send(chat, out, f["kind"], f"✂️ Фрагмент {a:g}–{b:g} с із «{f['name']}»")
 
+    async def _mem_note(self, chat, paths, out_wh, parallel):
+        try:
+            w = await mem_warning(paths, out_wh, parallel)
+        except Exception:  # noqa: BLE001
+            w = ""
+        if w:
+            await self.host.notify(chat, w)
+
     async def mt_join(self, chat, how="seq"):
         s = self.mt_state(chat)
         vids = [f for f in s["files"] if f["kind"] == "video"]
@@ -564,6 +617,7 @@ class MontageUI:
         if len(vids) >= 2 and how in ("fade", "side", "stack", "grid"):
             return await self.mt_join_layout(chat, vids, base, how)
         if len(vids) >= 2:
+            await self._mem_note(chat, [f["path"] for f in vids], (1280, 720), 2)
             ins, fc = [], []
             for i, f in enumerate(vids):
                 _d, _hv, ha = await _probe(f["path"])
@@ -591,6 +645,9 @@ class MontageUI:
         elif how == "grid":
             vids = vids[:4]
         W, H = {"fade": (1280, 720), "side": (640, 720), "stack": (1080, 960), "grid": (960, 540)}[how]
+        n_ = len(vids)
+        await self._mem_note(chat, [f["path"] for f in vids], {"fade": (1280, 720), "side": (1280, 720), "stack": (1080, 1920),
+                                                                "grid": (1920, 1080)}[how], 2 if how == "fade" else n_)
         for i, f in enumerate(vids):
             d, _hv, ha = await _probe(f["path"])
             durs.append(max(0.5, float(d or f.get("dur") or 1)))
@@ -753,6 +810,7 @@ class MontageUI:
             vf = ["-filter_complex", f"[0:v]split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
                                      f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"]
         out = Path(v["path"]).with_name(f"frame_{how}.mp4")
+        await self._mem_note(chat, [v["path"]], (W, H), 1)
         await _ff("-i", v["path"], *vf, "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", str(out), timeout=1200)
         await self.mt_send(chat, out, "video", f"{FRAME_TITLES[how]} · «{v['name']}»")
 
