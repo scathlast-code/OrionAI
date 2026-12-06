@@ -9656,6 +9656,34 @@ async def deactivate_node():
     await apply_receiving()
 
 
+WOKE_NOTED: set = set()
+
+
+async def wake_note(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """☀️ Ваше повідомлення розбудило сплячого бота — показуємо, що він прокинувся й уже відповідає (раз за пробудження).
+    Пробудження за розкладом нічого не пишуть."""
+    m = update.message
+    if (not m or update.effective_chat.type != "private" or not sleepgate.sleepy() or time.time() - missed.START > 120
+            or missed.is_missed(update) or update.effective_chat.id in WOKE_NOTED or not is_allowed_id(update.effective_user.id)):
+        return
+    chat = update.effective_chat.id
+    WOKE_NOTED.add(chat)
+    took = max(1, int(time.time() - m.date.timestamp()))
+    try:
+        await ctx.bot.send_chat_action(chat, "typing")
+        st = await ctx.bot.send_message(chat, f"☀️ Бот спав — прокинувся за {took} с ▰▰▰▰▰▰▰▰▰▰ і вже відповідає.", disable_notification=True)
+    except Exception:  # noqa: BLE001
+        return
+
+    async def drop(mid=st.message_id):
+        await asyncio.sleep(20)
+        try:
+            await ctx.bot.delete_message(chat, mid)
+        except Exception:  # noqa: BLE001
+            pass
+    asyncio.get_running_loop().create_task(drop())
+
+
 MISSED_REPLAY: set = set()  # update_id, які людина попросила обробити — пропускаємо крізь 📭
 
 
@@ -15300,6 +15328,7 @@ if TELEGRAM_TOKEN:
     from telegram.ext import TypeHandler
     from security_policy import telegram_guard
     from functools import partial
+    tg_app.add_handler(TypeHandler(Update, wake_note), group=-103)  # ☀️ розбудили повідомленням — показуємо, що прокинувся
     tg_app.add_handler(TypeHandler(Update, missed_guard), group=-102)  # 📭 надіслане, поки бот був вимкнений, — бачимо, але не реагуємо
     tg_app.add_handler(CallbackQueryHandler(missed_button, pattern=r"^missed:"), group=-101)
     tg_app.add_handler(TypeHandler(Update, partial(telegram_guard, scope="orion")), group=-100)
@@ -16057,6 +16086,10 @@ async def main():
         except ValueError:
             return _Resp(status_code=400)
         uid = improve.check_webapp(str(body.get("initData") or ""), TELEGRAM_TOKEN)
+        if body.get("op") == "ping":  # 😴 застосунок відкритий і видимий — бот не засинає, доки його переглядають
+            if uid and is_allowed_id(uid):
+                note_activity()
+            return _Resp(json.dumps({"ok": True}), media_type="application/json")
         if uid and not is_allowed_id(uid):
             # 🙋 застосунок відкрила людина без доступу: дозволено заздалегідь (за @ім'ям чи ID) — пускаємо одразу,
             # інакше — кнопка «Попросити доступ» (та сама заявка, що й «Старт» у боті)

@@ -203,7 +203,8 @@ async function call(op, data, extra, quiet){
   for(let k=0;;k++){let r=null,err=null;
     try{r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body})}catch(e){err=e}
     if((err||(r&&[502,503,504].includes(r.status)))&&k<waits.length){
-      if(k===0||k%3===0)toast('⏳ Сервер бота перезапускається (так буває ~1 хв після оновлення) — повторюю сам…');
+      const sec=waits.slice(0,k+1).reduce((a,b)=>a+b,0),bar='▰'.repeat(Math.min(10,k+1))+'▱'.repeat(Math.max(0,10-k-1));
+      if(k===0||k%3===0)toast('☀️ Бот прокидається (спав) або оновлюється — '+bar+' '+sec+' с, повторюю сам…');
       const m=document.getElementById('main');if(m&&m.querySelector('.skel'))m.innerHTML='<div class="card">⏳ <b>Сервер бота перезапускається</b><br>Так буває приблизно хвилину після кожного оновлення. Застосунок повторює запит сам — спроба '+(k+1)+' з '+waits.length+'.</div>';
       await new Promise(res=>setTimeout(res,waits[k]*1000));continue}
     if(err&&!quiet){busy=false;lastCall=[op,data,extra];
@@ -678,6 +679,9 @@ if(TG){TG.ready();TG.expand();try{TG.BackButton.onClick(back)}catch(_){}}
   if(init) call('menu','m:home').then(r=>{if(r&&r.tabs){menuCache=r;setTabs(r.tabs)}});
   first==='chat'?openChat(false):first==='menu'?openMenu(false):open_(first,false);
 })();
+// 😴 Поки застосунок відкритий і видимий — раз на хвилину «я тут»: бот не засинає, доки ви його переглядаєте
+setInterval(()=>{if(init&&document.visibilityState==='visible'&&!busy){
+  fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:init,op:'ping'})}).catch(()=>{})}},60000);
 </script>
 </body>
 </html>
