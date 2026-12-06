@@ -341,3 +341,13 @@ def test_chat_card_per_chat_posts_and_open_link(tmp_path):
     assert "Нічого не заплановано" in t2 and any(b[1] == "url:https://t.me/smmgp" for r in rows2 for b in r)
     _toast, (t3, _r) = _a.run(p.route(None, None, 1, ["ponewc", "-1005678"]))
     assert p._pd[1]["chats"] == [-1005678]
+
+
+def test_slogans_themes_and_back_does_not_regenerate():
+    from plugins.newsroom.slogans import THEMES
+    names = " ".join(THEMES)
+    for t in ("закоханих", "Конституції", "Соборності", "Геловін", "Миколая"):
+        assert t in names
+    from plugins.newsroom import Plugin as P
+    assert P.is_view(P.__new__(P), ["slg", "more"]) is False
+    assert P.is_view(P.__new__(P), ["slg", "t", "1"]) is True
