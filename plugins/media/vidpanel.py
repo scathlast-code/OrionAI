@@ -106,6 +106,12 @@ class VidPanelUI:
                 [("🎵 Музика з відео ▸", c("mus")), ("🔊 Увесь звук", c("aud"))],
                 [("🔇 Без звуку", c("mute")), ("🔁 Інший формат ▸", c("fmt"))],
                 [("🏷 Лого GreenPost", c("logo")), ("✍️ Текст і лого ▸", self.cb("capj", v["job"]) if v.get("job") else self.cb("capu", tok))]]
+        if v.get("job"):  # 📥 скачане — ще й можливості студії
+            j = v["job"]
+            rows += [[("✂️ Короткі ролики", self.cb("stu", j, "clips")), ("🛡 Без музики й водяних знаків", self.cb("stu", j, "safe"))],
+                     [("🧽 Прибрати чи замінити тексти", self.cb("capt", j))]]
+        if v.get("mt"):
+            rows.append([("« Монтаж", self.cb("mt"))])
         return text, rows
 
     def vid_sub_screen(self, tok):
@@ -121,7 +127,7 @@ class VidPanelUI:
         rows.append([(on(v["font"], k) + t, c("sf", k)) for k, (t, _b, _i) in FONTS.items()])
         rows.append([(on(v["fsize"], k) + t, c("ss", k)) for k, (t, _s) in SIZES.items()])
         rows.append([("▶️ Зробити субтитри", c("sgo"))])
-        return text, rows + [[("« Медіа", self.cb()) if v.get("job") else ("« До відео", c("p"))]]
+        return text, rows + [[("« Медіа", self.cb()) if v.get("job") and not v.get("mt") else ("« До відео", c("p"))]]
 
     def vid_fmt_screen(self, tok):
         c = lambda *p: self.cb("vp", tok, *p)  # noqa: E731
