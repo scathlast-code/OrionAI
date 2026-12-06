@@ -1848,6 +1848,14 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 self.mt_run(msg.chat_id, self.mt_logo(msg.chat_id), "Лого")
                 await self.host.notify(msg.chat_id, *self.mt_screen(msg.chat_id, "🏷 Накладаю лого GreenPost — відео прийде окремим повідомленням."))
                 return True
+        if self.armed.get(msg.chat_id) == "mt" and G.URL.search(msg.text) \
+                and ":med:mt" in str(self.host.extra.get("current_screen", lambda c: "")(msg.chat_id)):
+            # ✂️ у Монтаж — лише свої файли або скачане з «📥 Медіа» кнопкою «✂️ Монтаж» під ним; посилання тут не качаємо
+            await self.host.notify(msg.chat_id, *self.mt_screen(
+                msg.chat_id, "🔗 У «✂️ Монтажі» посилання не завантажуються — лише ваші файли.\n"
+                             "Щоб змонтувати відео із соцмережі: вийдіть з Монтажу («« Медіа»), надішліть посилання — "
+                             "а під скачаним натисніть «✂️ Монтаж», і воно стане в цей список."))
+            return True
         m_find = re.match(r"(?is)\s*(?:знайди|пошукай|покажи|шукай)\s+(?:мені\s+)?(?:(?:усе|все|всі|усі)\s+)?"
                           r"(?:скачан\w*|завантажен\w*)\s*(?:відео|дописи|файли)?\s*(.*)", msg.text)
         if m_find and not G.URL.search(msg.text):  # 🔎 «знайди скачане про снігопад з Карпат»

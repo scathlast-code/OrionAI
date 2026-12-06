@@ -3662,6 +3662,7 @@ PLUGINS = orion_plugins.Registry(orion_plugins.Host(
            "miniapp_url": miniapp_url(),
            "public_base": lambda: public_base(),  # публічна адреса бота — для тимчасових посилань на файли (пошук фото за зображенням)
            "awaiting": lambda chat: chat in AWAIT or CM.wants_text(chat),
+           "current_screen": lambda chat: L.current(chat) or "",  # ✂️ напр. посилання в Монтажі не качаємо, лише коли людина справді в ньому
            "node_active": lambda: NODE.active,
            "users": lambda: [m["user_id"] for m in members_list("approved")],
            "premium": lambda chat: premium.has(chat, TZ),

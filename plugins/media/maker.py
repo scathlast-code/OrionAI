@@ -22,6 +22,7 @@ log = logging.getLogger("orion.plugins.media.maker")
 ASSETS = Path(__file__).parent / "assets"
 FONT = Path(__file__).parent.parent / "newsroom" / "brand" / "Lora-Bold.ttf"
 
+FRAME_TITLES = {"916b": "📱 9:16 · розмите тло", "916c": "✂️ 9:16 · обрізка", "11": "⬛ 1:1", "169": "🖥 16:9"}  # ✂️ Монтаж: формат кадру
 VFMT = {"916": ("📱 9:16", 1080, 1920), "11": ("⬛ 1:1", 1080, 1080), "169": ("🖥 16:9", 1920, 1080)}
 AVATARS = {"fb": ("📘 Facebook", 720), "x": ("✖️ X", 400), "tt": ("🎵 TikTok", 720), "tb": ("📓 Tumblr", 512)}
 # обкладинки: розмір і «небезпечні» зони (частки), де їх закривають аватарка й кнопки; позиція плашки за замовчуванням
@@ -463,6 +464,14 @@ class MontageUI:
             rows.append([("💬 Накласти свої субтитри на відео", self.cb("mt", "sub"))])
         if v:
             rows.append([("🏷 Лого GreenPost на відео", self.cb("mt", "logo"))])
+            short = {"916b": "📱 9:16 з тлом", "916c": "✂️ 9:16 обрізка", "11": "⬛ 1:1", "169": "🖥 16:9"}
+            fr = [(short[k], self.cb("mt", "frm", k)) for k in FRAME_TITLES]
+            rows += [fr[:2], fr[2:]]
+            # 🎬 усе, що вміють панель власного відео й студія скачаного: субтитри з перекладом і стилем, музика (Shazam, доріжки),
+            # формати, без звуку, написи й лого, короткі ролики, безпечна версія, прибрати тексти — для будь-якого відео зі списку
+            vids = [(i, f) for i, f in enumerate(s["files"]) if f["kind"] == "video" and (f.get("file_id") or f.get("job"))]
+            btns = [(f"🎬 №{i + 1}: усі дії ▸", self.cb("mt", "vp", i)) for i, f in vids[-6:]]
+            rows += [btns[k:k + 2] for k in range(0, len(btns), 2)]
         if len(p) >= 2:
             lay = [(("● " if s["layout"] == k else "") + f"{c}×{r}", self.cb("mt", "lay", k)) for k, (c, r) in LAYOUTS.items()]
             rows += [lay[:3], lay[3:], [("🧩 Зробити колаж", self.cb("mt", "col"))]]
@@ -480,7 +489,7 @@ class MontageUI:
         except Exception as exc:  # noqa: BLE001
             return await self.host.notify(chat, *self.mt_screen(chat, f"⚠️ Не вдалося взяти відео: {esc(str(exc)[:150])}"))
         dur = (await _probe(path))[0]
-        s["files"].append({"kind": "video", "path": str(path), "name": (getattr(item, "title", "") or "відео")[:40], "dur": dur})
+        s["files"].append({"kind": "video", "path": str(path), "name": (getattr(item, "title", "") or "відео")[:40], "dur": dur, "job": job.token})
         await self.host.notify(chat, *self.mt_screen(chat, "✂️ Скачане відео додано в монтаж."))
 
     async def mt_file(self, msg):
@@ -509,7 +518,8 @@ class MontageUI:
         path = tmp / ("in" + (Path(name).suffix or ext))
         await (await f.get_file()).download_to_drive(str(path))
         dur = (await _probe(path))[0] if kind in ("video", "audio") else 0
-        s["files"].append({"kind": kind, "path": str(path), "name": name[:40], "dur": dur})
+        s["files"].append({"kind": kind, "path": str(path), "name": name[:40], "dur": dur,
+                           "file_id": f.file_id, "size": getattr(f, "file_size", 0) or 0, "mid": msg.message_id})  # 🎬 для панелі «усі дії з відео»
         t, rows = self.mt_screen(msg.chat_id)
         await msg.reply_text(t, parse_mode="HTML", reply_markup=self.host.extra["kb"](rows))
         return True
@@ -615,6 +625,20 @@ class MontageUI:
                   "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", str(out), timeout=1200)
         await self.mt_send(chat, out, "video", f"🏷 Лого GreenPost на «{v['name']}»")
 
+    async def mt_frame(self, chat, how):
+        """📱 Формат кадру для останнього відео (як «Відео для Reels» в інструментах редакції): 9:16 з розмитим тлом чи обрізкою, 1:1, 16:9."""
+        s = self.mt_state(chat)
+        v = [f for f in s["files"] if f["kind"] == "video"][-1]
+        W, H = {"916b": (1080, 1920), "916c": (1080, 1920), "11": (1080, 1080), "169": (1920, 1080)}[how]
+        if how == "916c":
+            vf = ["-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"]
+        else:  # розмите тло з того ж кадру, саме відео — цілим по центру
+            vf = ["-filter_complex", f"[0:v]split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2[bg];"
+                                     f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"]
+        out = Path(v["path"]).with_name(f"frame_{how}.mp4")
+        await _ff("-i", v["path"], *vf, "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", str(out), timeout=1200)
+        await self.mt_send(chat, out, "video", f"{FRAME_TITLES[how]} · «{v['name']}»")
+
     async def mt_mp3(self, chat, idx):
         f = self.mt_state(chat)["files"][idx]
         out = Path(f["path"]).with_name("sound.mp3")
@@ -626,6 +650,15 @@ class MontageUI:
             return await self.dub_route(chat, x, y)
         s = self.mt_state(chat)
         media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
+        if x == "vp" and y is not None and str(y).isdigit() and int(y) < len(s["files"]):
+            f = s["files"][int(y)]
+            if f["kind"] == "video" and (f.get("file_id") or f.get("job")):
+                tok = self.vid_new(chat, f.get("file_id"), f["name"], f.get("size", 0), f.get("mid"))
+                v_ = self._vids()[tok]
+                v_["mt"] = True  # «« Монтаж» замість «« Медіа»
+                if f.get("job"):
+                    v_["job"] = f["job"]
+                return None, self.vid_screen(tok)
         if x == "clr":
             s["files"] = []
         elif x == "lay" and y in LAYOUTS:
@@ -656,6 +689,11 @@ class MontageUI:
                 return "Спершу надішліть відео", self.mt_screen(chat)
             self.mt_run(chat, self.mt_logo(chat), "Лого")
             return "🏷 Накладаю лого…", self.mt_screen(chat, "🏷 Відео з логотипом прийде окремим повідомленням.")
+        elif x == "frm" and y in FRAME_TITLES:
+            if not any(f["kind"] == "video" for f in s["files"]):
+                return "Спершу надішліть відео", self.mt_screen(chat)
+            self.mt_run(chat, self.mt_frame(chat, y), "Формат кадру")
+            return "📐 Переробляю кадр…", self.mt_screen(chat, f"{FRAME_TITLES[y]} — результат прийде окремим повідомленням.")
         elif x == "join":
             self.mt_run(chat, self.mt_join(chat), "Зшивання")
             return "🔗 Зшиваю…", self.mt_screen(chat, "🔗 Зшиваю по черзі — результат прийде окремим повідомленням.")
