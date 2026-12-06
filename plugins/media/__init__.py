@@ -872,6 +872,26 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 geos = []
         return (self.hist.learn("g", geos[:2]), "сторінка автора") if geos else ([], "")
 
+    async def marks_recap(self, chat, rid):
+        """✏️ Переписати підпис уже надісланого файлу з урахуванням ручних позначок."""
+        from . import marks as MK
+        e = self.hist.get(chat, rid)
+        if not e or not e.get("cap") or not e.get("msg"):
+            return
+        cap = e["cap"]
+        cap = MK.patch_risks(cap, set(e.get("risks") or []))
+        if e.get("music_manual"):
+            cap = MK.patch_music(cap, e.get("music") or "")
+        cap = MK.patch_place(cap, e.get("geotag") or "")
+        cap = MK.patch_country(cap, e.get("country") or "")
+        if cap == e["cap"]:
+            return
+        self.hist.update(chat, rid, cap=cap)
+        try:
+            await self.host.bot().edit_message_caption(chat_id=chat, message_id=e["msg"], caption=cap[:1024], parse_mode="HTML")
+        except Exception as exc:  # noqa: BLE001
+            log.info("позначки: підпис не змінено: %s", exc)
+
     async def place_uk(self, name):
         """📍 Назва місця іншою мовою (Kremenchuk, Саров, Warszawa) → українською, як прийнято в українських медіа.
         Уже українська — без змін; ШІ недоступний чи відповів дивно — лишаємо як є (нічого не вигадуємо). Кеш у пам'яті."""
@@ -895,12 +915,14 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         memo[n] = out
         return out
 
-    async def author_country(self, who, alink, info=None):
+    async def author_country(self, who, alink, info=None, chat=None):
         """🌍 Країна автора з профілю: дані сайту (країна каналу, місце створення допису), налаштування й опис сторінки.
         Запам'ятовується для автора; нічого не знайшли — "" (у підписі «без локації»)."""
         from . import country as CO
         key = R.norm_author(who) or alink
         memo = self.__dict__.setdefault("_acountry", {})
+        if chat is not None and key in (self.pref(chat, "acountry", {}) or {}):  # ✏️ вказано вручну — це головне
+            return (self.pref(chat, "acountry", {}) or {})[key]
         if key and key in memo:
             return memo[key]
         got = CO.from_info(info)
@@ -1352,15 +1374,24 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if a == "grx" and x in self.gpend:
             self.gpend.pop(x, None)
             return "Скасовано", self.home(chat)
+        if a == "grdup" and x in self.gpend and y.isdigit():  # ♻️ уже скачане: пропустити чи все одно завантажити
+            it = self.gpend[x]["items"][int(y) - 1]
+            it["dup"] = args[3] if len(args) > 3 and args[3] in ("skip", "go") else "skip"
+            return f"№{y}: " + ("пропущу" if it["dup"] == "skip" else "завантажу ще раз"), self.group_screen(chat, x)
         if a == "grgo" and x in self.gpend:
+            und = [i for i, it in enumerate(self.gpend[x]["items"], 1) if self.hist.by_url(chat, it["url"]) and not it.get("dup")]
+            if und:  # ♻️ не вирішуємо за людину
+                return "Спершу оберіть для ♻️ №" + ", №".join(map(str, und)), self.group_screen(
+                    chat, x, note="♻️ " + ", ".join(f"№{i}" for i in und) + " уже скачувались — оберіть: ⏭ пропустити чи ⬇️ все одно завантажити.")
             if self.busy(chat):
                 g = self.gpend.pop(x)
                 return None, (self.pend_add(chat, [(it["url"], G.merge_instr(g["common"], it["own"])) for it in g["items"]]),
                               [[("📌 Збережені", self.cb("pend"))]])
             g = self.gpend.pop(x)
             gid = self.next_group(chat)
-            items = [{"url": it["url"], "mode": it["mode"] or g["mode"], "instr": G.merge_instr(g["common"], it["own"])}
-                     for it in g["items"]]
+            items = [{"url": it["url"], "mode": it["mode"] or g["mode"], "instr": G.merge_instr(g["common"], it["own"]),
+                      **({"force": True} if it.get("dup") == "go" else {})}
+                     for it in g["items"] if it.get("dup") != "skip"]
             self.gctx[chat] = {"id": gid, "items": items, "left": list(range(len(items))), "n": len(items)}
             self._bg(chat, self.group_run(chat))
             return f"📦 Група №{gid}: починаю", None
@@ -1379,6 +1410,23 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                     lst.pop(int(y[1:]))
                     self.hist.update(chat, int(x), **{key: lst})
             return "🗑 Прибрано", self.ted_screen(chat, int(x))
+        if a == "tmk" and x.isdigit():  # ✏️ ручна позначка
+            rid = int(x)
+            e = self.hist.get(chat, rid)
+            if not e:
+                return "Запису вже немає", None
+            if y == "ru":
+                rs = set(e.get("risks") or [])
+                rs ^= {"ru"}
+                self.hist.update(chat, rid, risks=sorted(rs))
+                await self.marks_recap(chat, rid)
+                return ("⚠️ Позначку «російська мова» " + ("додано" if "ru" in rs else "знято")), self.ted_screen(chat, rid)
+            prompts = {"mus": "🎵 Напишіть назву пісні (виконавець — назва), або «-», якщо музики немає.",
+                       "loc": "📍 Напишіть, де знято відео (місто, область, місце), або «-», щоб прибрати.",
+                       "ctry": "🌍 Напишіть країну автора (напр. «Україна»), або «-» — без локації. Запам'ятаю для цього автора."}
+            if y in prompts:
+                self.ask(chat, "tmk", f"{rid}:{y}")
+                return None, (prompts[y], [[("« Категорії", self.cb("ted", rid))]])
         if a == "tadd" and x.isdigit():
             self.ask(chat, "tadd", int(x))
             return None, ("➕ <b>Нові категорії</b>\n\nНапишіть через кому: теми й місця (напр. «снігопад, Полісся, озеро»).",
@@ -1822,6 +1870,27 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             return self.time_windows_text(chat, key, data, text)
         if key == "cpz":  # 💾 свій розмір очищеного
             return await self.clean_size_text(chat, text)
+        if key == "tmk":  # ✏️ текст ручної позначки
+            rid, what = str(data).split(":")
+            rid = int(rid)
+            v = (text or "").strip()
+            if what == "mus":
+                self.hist.update(chat, rid, music=("" if v == "-" else v[:200]), music_manual=True)
+            elif what == "loc":
+                place = "" if v == "-" else await self.place_uk(v[:80])
+                self.hist.update(chat, rid, geotag=place)
+            elif what == "ctry":
+                from . import country as CO
+                ctry = "" if v == "-" else (CO.from_text(v) or v[:40])
+                self.hist.update(chat, rid, country=ctry)
+                e = self.hist.get(chat, rid) or {}
+                if e.get("author"):  # 🌍 для цього автора й надалі
+                    ov = dict(self.pref(chat, "acountry", {}) or {})
+                    ov[e["author"]] = ctry
+                    self.set_pref(chat, "acountry", ov)
+                    self.__dict__.setdefault("_acountry", {})[e["author"]] = ctry
+            await self.marks_recap(chat, rid)
+            return "✅ Позначку змінено", self.ted_screen(chat, rid)
         if key == "tadd":
             toast = await self.ted_apply(chat, int(data), text)
             return toast, self.ted_screen(chat, int(data))
@@ -2270,7 +2339,11 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if not sp:
             return None
         common, items = sp
-        return self.group_offer_pairs(chat, items, common)
+        tok = self.group_offer_pairs(chat, items, common)
+        n_raw = len(re.findall(r"https?://\S+", text or ""))
+        if n_raw > len(items):  # однакові посилання в повідомленні — лишаємо по одному й кажемо про це
+            self.gpend[tok]["repeats"] = n_raw - len(items)
+        return tok
 
     def group_offer_pairs(self, chat, items, common=None):
         tok = secrets.token_hex(3)
@@ -2280,7 +2353,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             self.gpend.pop(next(iter(self.gpend)))
         return tok
 
-    def group_screen(self, chat, tok):
+    def group_screen(self, chat, tok, note=""):
         g = self.gpend.get(tok)
         if not g:
             return "📦 Ця група вже запущена або застаріла — надішліть посилання ще раз.", [[("« Медіа", self.cb())]]
@@ -2294,10 +2367,17 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                  "без них — бот сам призначить теги кожному за тим, що знайде в дописі.</blockquote>", ""]
         if g["common"]:
             lines.append(f"Для всіх: {esc(G.instr_short(g['common']))}\n")
+        if note:
+            lines.append(f"<b>{esc(note)}</b>\n")
+        if g.get("repeats"):
+            lines.append(f"🔁 У повідомленні {n + g['repeats']} посилань, з них {g['repeats']} — повтори тих самих: лишив по одному.\n")
         for i, it in enumerate(g["items"], 1):
             mode = it["mode"] or g["mode"]
             ins = G.merge_instr(g["common"], it["own"])
-            dup = " · ♻️ уже скачувалось — пропущу" if self.hist.by_url(chat, it["url"]) else ""
+            dup = ""
+            if self.hist.by_url(chat, it["url"]):
+                dup = {"skip": " · ♻️ уже скачувалось — ⏭ пропущу", "go": " · ♻️ уже скачувалось — ⬇️ завантажу ще раз"}.get(
+                    it.get("dup"), " · ♻️ <b>уже скачувалось — пропустити чи завантажити?</b>")
             lines.append(f"{i}. {R.icon(M.site_name(it['url']))} {G.MODE_ICON[mode]} <code>{esc(it['url'][:60])}</code>{dup}\n    {esc(G.instr_short(ins))}")
         rows = [[(("✅ " if g["mode"] == k else "") + lab, self.cb("grm", tok, k)) for k, lab in G.MODES[:3]],
                 [(("✅ " if g["mode"] == k else "") + lab, self.cb("grm", tok, k)) for k, lab in G.MODES[3:]]]
@@ -2305,6 +2385,10 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         rows += [per[k:k + 5] for k in range(0, len(per), 5)]
         tg = [(f"✍️ №{i}", self.cb("grt", tok, i)) for i in range(1, n + 1)]
         rows += [tg[k:k + 5] for k in range(0, len(tg), 5)]
+        for i, it in enumerate(g["items"], 1):  # ♻️ уже скачане — вибір людини
+            if self.hist.by_url(chat, it["url"]):
+                rows.append([(("✅ " if it.get("dup") == "skip" else "") + f"⏭ №{i} пропустити", self.cb("grdup", tok, i, "skip")),
+                             (("✅ " if it.get("dup") == "go" else "") + f"⬇️ №{i} все одно", self.cb("grdup", tok, i, "go"))])
         rows.append([(f"▶️ Завантажити всі · {n}", self.cb("grgo", tok))])
         rows.append([("✖️ Скасувати", self.cb("grx", tok))])
         return "\n".join(lines)[:4000], rows
@@ -3991,7 +4075,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         rel_line, rel_len = esc(na) + rel_line, rel_len + len(na)
                     if who and self.rel_on(chat, "a"):  # 🌍 країна автора з профілю — поруч із ніком
                         try:
-                            ac = await self.author_country(who, link, info)
+                            ac = await self.author_country(who, link, info, chat)
                         except Exception:  # noqa: BLE001
                             ac = ""
                         who_html += f" {esc(ac)}" if ac else " · без локації"
@@ -4046,7 +4130,9 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                                                      markup=None if recorded else self._url_markup([[b] for b in rel_btns]))
                         if not recorded and getattr(msg_, "message_id", None):  # 🔗 запам'ятовуємо для «попереднє …»
                             recorded = True
-                            rid_ = self.hist.add(chat, msg=msg_.message_id, author=R.norm_author(who), who=who, alink=link, site=site,
+                            rid_ = self.hist.add(chat, msg=msg_.message_id, cap=cap[:1100], country=locals().get("ac") or "",
+                                          music=re.sub(r"<[^>]+>", "", song_html).strip()[:200],
+                                          author=R.norm_author(who), who=who, alink=link, site=site,
                                           url=str(job.url), src_url=self.cur_url.get(chat) or "", size=size_, title=(desc or item.title or "")[:80], topics=rel_t, geos=rel_g, langs=rel_l, first=rel_f, geotag=geotag, about=about or "", risks=sorted(risks), ocr=ocr_t, said=" · ".join([said_t] + post_said)[:1500],
                                           **({"group": gx["id"], "gi": gx["i"]} if gx else {}), **({"notag": True} if rel is None else {}))
                             await self._cat_button(chat, msg_.message_id, rid_, rel_btns)
@@ -4128,7 +4214,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                             if len(v) > 9 and v[1] is not None and album_hist.get("about", "") == v[3]:
                                 album_hist["said"] = " · ".join([v[7]] + v[9])[:1500]
                                 album_hist["risks"] = sorted(v[4])
-                        rid_ = self.hist.add(chat, msg=msgs[0].message_id, size=size_all, count=len(album), **album_hist)
+                        rid_ = self.hist.add(chat, msg=msgs[0].message_id, size=size_all, count=len(album),
+                                             cap=(album[0].get("cap") or "")[:1100], **album_hist)
                         if car:
                             last_media = (car.message_id, btns, rid_)  # звичайний допис — меню додасться кнопками
                         else:
@@ -4250,7 +4337,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         """Під файлом — «🏷 Категорії»: переглянути й змінити теми, локації, мову вручну."""
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         rows = [[InlineKeyboardButton(t, url=u)] for t, u in url_btns]
-        rows.append([InlineKeyboardButton("🏷 Категорії", callback_data=self.cb("ted", rid))])
+        rows.append([InlineKeyboardButton("✏️ Позначки й категорії", callback_data=self.cb("ted", rid))])
         try:
             await self.host.bot().edit_message_reply_markup(chat_id=chat, message_id=mid, reply_markup=InlineKeyboardMarkup(rows))
         except Exception:  # noqa: BLE001
@@ -4345,6 +4432,15 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             btn = [(f"🗑 {self.hist.name(kind, k)[:18]}", self.cb("tdel", rid, f"{kind}{i}")) for i, k in enumerate(ks)]
             rows += [btn[j:j + 3] for j in range(0, len(btn), 3)]
         rows.append([("➕ Додати", self.cb("tadd", rid))])
+        # ✏️ позначки в підписі — вручну: виправити те, що бот визначив не так, або додати, чого не знайшов
+        ru = "ru" in (e.get("risks") or [])
+        lines += ["", "✏️ <b>Позначки в підписі</b>",
+                  f"⚠️ Російська мова: {'є' if ru else 'немає'}",
+                  f"🎵 Музика: {esc(e.get('music') or '—')}",
+                  f"📍 Місце відео: {esc(e.get('geotag') or '—')}",
+                  f"🌍 Країна автора: {esc(e.get('country') or 'без локації')}"]
+        rows.append([(("✅ " if ru else "▫️ ") + "⚠️ Рос. мова", self.cb("tmk", rid, "ru")), ("🎵 Музика", self.cb("tmk", rid, "mus"))])
+        rows.append([("📍 Місце відео", self.cb("tmk", rid, "loc")), ("🌍 Країна автора", self.cb("tmk", rid, "ctry"))])
         url = self.mh_link(rid)
         rows.append([("« Архів", self.cb("arc"))])
         if url:

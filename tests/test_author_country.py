@@ -41,3 +41,10 @@ def test_ambiguous_city_words():
     assert CO.from_text("родом з рівне") == "🇺🇦 Україна"
     assert CO.from_text("м. суми") == "🇺🇦 Україна"
     assert CO.from_text("сумська область") == "🇺🇦 Україна"
+
+
+def test_ambiguous_city_by_context():
+    assert CO.from_text("📍суми") == "🇺🇦 Україна"
+    assert CO.from_text("живу в рівне, люблю каву") == "🇺🇦 Україна"
+    assert CO.from_text("суми / харків") == "🇺🇦 Україна"
+    assert CO.from_text("великі суми на рахунку") == ""
