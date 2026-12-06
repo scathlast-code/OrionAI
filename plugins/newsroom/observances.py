@@ -306,15 +306,21 @@ class ObservancesUI:
         import websearch
         key = f"dayx:{d.isoformat()}"
         c = self.store.get(key) or {}
+        if c.get("trad_folk") != 1:  # 06.12: звичаї шукались до державного дня (ЗСУ) — перешукуємо лише народні
+            c.update(trad=[], trad_h=0, trad_v=0, trad_folk=1)
+            if c.get("done"):
+                c["trad_h"] = 0
+        if c.get("trad"):
+            c["trad"] = [it for it in c["trad"] if not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]
         if c.get("done") and not c.get("trad") and not c.get("trad_h"):  # 🪔 звичаїв не знайшлось — ще раз, уже за назвою свята
             c["trad_h"] = 1
-            hol = self.holiday_of(d)
+            hol = self.folk_holiday_of(d)
             if hol:
                 trad = await X.traditions(websearch.search_items, d, hol)
                 if trad:
                     c.update(trad=trad, trad_day=d.isoformat(), trad_v=0)
         if not c.get("done"):
-            trad, tday = await X.traditions(websearch.search_items, d, self.holiday_of(d)), d
+            trad, tday = await X.traditions(websearch.search_items, d, self.folk_holiday_of(d)), d
             c["trad_h"] = 1
             k = 1
             while not trad and k <= 5:  # на сьогодні нічого — найближчі дні (з позначкою «не на сьогодні»)
@@ -330,7 +336,7 @@ class ObservancesUI:
                 c["astrol_fc"] = []
         if c.get("trad") and c.get("trad_v") != 2:  # 🪔 пояснюємо: до якого свята, що роблять і чому
             tday = dt.date.fromisoformat(c["trad_day"]) if c.get("trad_day") else d
-            c["trad_name"] = self.holiday_of(tday)
+            c["trad_name"] = self.folk_holiday_of(tday)
             try:
                 c["trad"] = await self.adapt_tips(c["trad"], MONTHS_NOM[tday.month - 1], kind="trad", topic=c["trad_name"], limit=8)
             except Exception:  # noqa: BLE001
@@ -986,6 +992,8 @@ class ObservancesUI:
         with closing(self.store.db()) as con:
             rs = [dict(r) for r in con.execute("SELECT * FROM daybook WHERE md=? AND cat=? AND hidden=? AND owner IN (0, ?) ORDER BY owner DESC, id",
                                                (md, cat, 1 if hidden else 0, int(chat or 0)))]
+        if cat == "trad" and not hidden:  # 🪔 звичаї — лише давні народні: сучасне (військові збори, «вшанування бійця») не показуємо
+            rs = [r for r in rs if r.get("owner") or not self.MODERN_RE.search(r.get("text") or "")]
         out, seen = [], set()  # одне й те саме свято з двох джерел (Святвечір / Святий Вечір) — один пункт; спершу ваш запис
         for r in rs:
             k = DB.canon(DB.clean_text(r.get("text") or ""))
@@ -1261,6 +1269,18 @@ class ObservancesUI:
             return " · ✍️ " + ", ".join(DB.person(i["author"]) + (f" ({esc(i['where'])})" if i.get("where") else "") for i in hit if i.get("author")) + ref
         return who
 
+    FOLK_RE = re.compile(r"(?i)святого|святої|святих|свят[аеоі]\b|Різдв|Водохрещ|Хрещенн|Миколая|Андрія|Катерини|Варвари|Покров|Спас|Купал|"
+                         r"Великд|Трійц|Зелені свята|Благовіщ|Стрітенн|Введенн|Масниц|Колодій|Маковія|Святвечір|Щедрий|Василя|Юрія|"
+                         r"Іллі|Петра і Павла|Михайла|Дмитра|Параскеви|Семена|Пророка|Апостол|Богородиц|Вознесенн|Преображ|Здвиженн|Утятин|Обжинк")
+    MODERN_RE = re.compile(r"(?i)військов|захисник|ЗСУ|Збройн|бійц|ветеран|волонтер|президент|уряд|дрон|фронт|окупант")
+
+    def folk_holiday_of(self, d):
+        """🪔 До якого НАРОДНОГО чи церковного свята звичаї цього дня (Миколая, Андрія, Купала…), а не до нових державних днів."""
+        rs = [r for r in self.obs_on(d) if r["kind"] == "day" and self.FOLK_RE.search(clean_title(r["title"]))
+              and not self.MODERN_RE.search(r["title"])]
+        rs.sort(key=lambda r: -self.db_imp_title(r["title"]))
+        return clean_title(rs[0]["title"]) if rs else ""
+
     def holiday_of(self, d):
         """Яке свято цього дня — щоб пояснити, до чого традиції (найважливіше з днів, що мають джерело)."""
         rs = [r for r in self.obs_on(d) if r["kind"] == "day" and self.sourced(r)]
@@ -1359,8 +1379,9 @@ class ObservancesUI:
                     fc.append(it)
             x["astrol_fc"] = fc
         if x.get("trad"):  # «Всесвітній день тварин» — це міжнародний день, а не народна традиція
-            x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)]
-        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h"))):
+            x["trad"] = [it for it in x["trad"] if not re.match(r"\s*(всесвітн|міжнародн|європейськ)\w*\s+(день|тиждень)", (it.get("head") or it.get("text") or ""), re.I)
+                         and not self.MODERN_RE.search((it.get("head") or "") + " " + (it.get("text") or ""))]  # 🪔 лише давні народні звичаї
+        if notes is not None and x.get("done") and ("astrol_fc" not in x or (x.get("trad") and x.get("trad_v") != 2) or (not x.get("trad") and not x.get("trad_h")) or x.get("trad_folk") != 1):
             self.extras_bg(d)  # пояснення традицій і прогноз астрології — у фоні
         if notes is not None and x.get("trad"):  # 🪔 традиції з джерел (якщо в списку дня їх ще немає)
             same = x.get("trad_day") == d.isoformat()
@@ -1978,7 +1999,7 @@ class ObservancesUI:
         lines = [f"<b>{title} · {d.day} {MONTHS_GEN[d.month - 1]}</b>", ""]
         lines += [(f"<blockquote>{page * per + i + 1}. {t}</blockquote>" if ("❗" in t[:8] or "‼️" in t[:12]) else f"{page * per + i + 1}. {t}")
                   for i, (_id, t) in enumerate(chunk)] or [
-            ("Шукаю народні звичаї цього дня" + (f" і свята «{esc(self.holiday_of(d))}»" if self.holiday_of(d) else "")
+            ("Шукаю народні звичаї цього дня" + (f" і свята «{esc(self.folk_holiday_of(d))}»" if self.folk_holiday_of(d) else "")
              + " у джерелах — відкрийте список ще раз за хвилину." if cat == "trad" else "Порожньо.")]  # ❗ важливе — окремою цитатою
         lines += ["", "Торкніться номера, щоб змінити. Затінене не повертається при оновленні; додане — повторюється щороку. "
                   "Спільне редагують усі, 👤 особисте — лише ви."]
