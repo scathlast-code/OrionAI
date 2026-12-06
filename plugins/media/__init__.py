@@ -813,7 +813,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         self.__dict__.setdefault("_risk", {})[chat] = risks if self.rel_on(chat, "risk") else set()
         topics, geos = R.merge(a_t, d_t), R.merge(a_g, d_g)
         if geotag and not geos:  # геотег є, а ні ШІ, ні словник його не впізнали — беремо як є
-            geos = [(geotag.strip()[:40], "· " + geotag.strip()[:40])]
+            g_uk = (await self.place_uk(geotag.strip()))[:40]  # 📍 тег місця — українською
+            geos = [(g_uk, "· " + g_uk)]
         lang = lang or R.guess_lang(body)
         if not lang:  # без тексту — мова, якою переважно пише автор
             lang = await self.author_lang(chat, who, alink)
@@ -870,6 +871,29 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             except Exception:  # noqa: BLE001
                 geos = []
         return (self.hist.learn("g", geos[:2]), "сторінка автора") if geos else ([], "")
+
+    async def place_uk(self, name):
+        """📍 Назва місця іншою мовою (Kremenchuk, Саров, Warszawa) → українською, як прийнято в українських медіа.
+        Уже українська — без змін; ШІ недоступний чи відповів дивно — лишаємо як є (нічого не вигадуємо). Кеш у пам'яті."""
+        n = (name or "").strip()
+        if not n or re.search(r"[іїєґІЇЄҐ]", n) and not re.search(r"[ыэъёЫЭЪЁ]", n):
+            return n
+        memo = self.__dict__.setdefault("_place_uk", {})
+        if n in memo:
+            return memo[n]
+        out = n
+        try:
+            ans, _m = await asyncio.wait_for(self.host.ask_ai(
+                "Напиши цю назву місця українською так, як її пишуть українські медіа (Kremenchuk → Кременчук, Харьков → Харків, "
+                "Warszawa → Варшава, Саров → Саров). Якщо це не назва місця чи вона вже українська — поверни її без змін. "
+                "Лише назва, без пояснень і лапок:\n" + n[:120], label="📍 Назва місця українською"), 20)
+            a = (ans or "").strip().strip('"«»').splitlines()[0].strip() if (ans or "").strip() else ""
+            if a and len(a) <= max(80, len(n) * 2) and re.search(r"[а-яіїєґ]", a, re.I) and not re.search(r"[ыэъё]", a, re.I):
+                out = a
+        except Exception:  # noqa: BLE001
+            pass
+        memo[n] = out
+        return out
 
     async def author_country(self, who, alink, info=None):
         """🌍 Країна автора з профілю: дані сайту (країна каналу, місце створення допису), налаштування й опис сторінки.
@@ -3914,7 +3938,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         rel_t, rel_g, rel_l = rel
                         rel_line, rel_len, rel_btns, rel_f = self.related_parts(chat, who, rel_t, rel_g, rel_l)
                     if geotag:
-                        rel_line, rel_len = f"\n📍 {esc(geotag[:60])}" + rel_line, rel_len + len(geotag[:60]) + 3
+                        g_uk = (await self.place_uk(geotag))[:60]  # 📍 назва місця — українською
+                        rel_line, rel_len = f"\n📍 {esc(g_uk)}" + rel_line, rel_len + len(g_uk) + 3
                     elif guess and rel is not None:  # місце не з самого допису — лише припущення
                         gname = ", ".join(self.hist.name("g", k) for k in guess[0])[:60]
                         gl = f"\n📍 Імовірна локація: {esc(gname)} ({guess[1]})"
