@@ -283,9 +283,14 @@ class ListsUI:
         if a == "Lnewon":
             self.store.set("account_new_on", not self.store.get("account_new_on"))
             return None, self.L_account()
-        if a == "Lnow":
-            n, errs = await self.check_sources(list_id=int(x) if x else None, force=True)
-            return f"Нових дописів: {n}" + (f" · помилок: {errs}" if errs else ""), (self.L_list(x) if x else self.L_home(chat))
+        if a == "Lnow":  # перевірка всіх джерел триває хвилини — у фоні, щоб кнопки й мініапп не чекали; підсумок — повідомленням
+            lid = int(x) if x else None
+
+            async def lists_check_now(chat=chat, lid=lid):
+                n, errs = await self.check_sources(list_id=lid, force=True)
+                await self.host.notify(chat, f"🔄 Перевірку завершено. Нових дописів: {n}" + (f" · помилок: {errs}" if errs else ""))
+            self._bg(lists_check_now())
+            return "🔄 Перевіряю джерела у фоні — напишу, скільки нових", (self.L_list(x) if x else self.L_home(chat))
         if a == "Lo":
             return None, self.L_list(int(x), int(y or 0))
         if a == "Ls":
