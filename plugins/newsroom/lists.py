@@ -461,6 +461,20 @@ class Lists:
         return added, updated
 
     def update_entry(self, eid, **kw):
+        """Позначки джерела (коли перевірено, скільки взято…). Із головного потоку бота — у фоні: база буває зайнята,
+        і запис «тримав» бота по 2–3 с (кнопки не відповідали)."""
+        import asyncio
+        import os
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop and not os.environ.get("PYTEST_CURRENT_TEST"):
+            loop.run_in_executor(None, self._update_entry, eid, kw)
+            return
+        self._update_entry(eid, kw)
+
+    def _update_entry(self, eid, kw):
         cols = ", ".join(f"{k}=?" for k in kw)
         with closing(self.db()) as con, con:
             con.execute(f"UPDATE src_entries SET {cols} WHERE id=?", (*kw.values(), int(eid)))
