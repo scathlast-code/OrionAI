@@ -88,6 +88,8 @@ def _state_load():
             d = json.load(f)
         _STATE.update({k: v for k, v in d.items() if v is not None})
         _STATE["posts"] = [p_ for p_ in (_STATE.get("posts") or []) if p_.get("key") not in ("greenpost", "gp_rss")]  # GreenPost — це ми, не джерело
+        for k_ in ("greenpost", "gp_rss"):
+            (_STATE.get("handles") or {}).pop(k_, None)
         _STATE["t"] = min(float(_STATE.get("t") or 0), time.time() - 1500)  # після перезапуску — оновити скоро, але показувати збережене
     except FileNotFoundError:
         pass
