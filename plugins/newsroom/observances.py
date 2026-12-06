@@ -1562,8 +1562,16 @@ class ObservancesUI:
         text = (f"📡 <b>Огляд джерел за добу</b> · {n}" if n else
                 "📡 <b>Огляд джерел за добу</b>\n\nДжерела ще читаються (це кілька хвилин після запуску) — відкрийте за хвилину.")
         btns = [(f"{t} · {len(g[k])}", self.cb("mon", k)) for k, t in self.MON_SECTIONS if g.get(k)]
+        # 📋 ваші списки каналів і чатів — тут же, поруч із вбудованими джерелами (одне місце для всіх джерел)
+        try:
+            for l in self.lists.lists():
+                if l["enabled"] and l["n_on"]:
+                    btns.append((f"📋 {l['name'][:20]} · {l['taken']}", self.cb("Lo", l["id"])))
+        except Exception:  # noqa: BLE001
+            pass
         rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
-        rows.append([("🗂 Джерела", self.cb("mon", "src")), ("« Теми дня", self.cb("obh"))])
+        rows.append([("🗂 Що читає", self.cb("mon", "src")), ("📋 Усі списки", self.cb("L"))])
+        rows.append([("« Теми дня", self.cb("obh"))])
         return text, rows
 
     def mon_section(self, chat, key):

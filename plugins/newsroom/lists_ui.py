@@ -62,6 +62,18 @@ class ListsUI:
             err = f" · ⚠️{l['n_err']}" if l["n_err"] else ""
             lines.append(f"{mark} <b>{esc(l['name'])}</b> — {l['n_on']}/{l['n']} увімк. · узято {l['taken']}{err}{auto}")
             rows.append([(f"{mark} {short(l['name'], 26)} · {l['n']}", self.cb("Lo", l["id"]))])
+        try:  # 📡 вбудовані джерела моніторингу — у тому самому переліку, що й ваші списки
+            from plugins.weather import official as OF
+            g = OF.split(OF.cached(), with_world="all")
+            h = OF._STATE.get("handles") or {}
+            found = sum(1 for k, *_r in OF.SOURCES if h.get(k))
+            lines.append(f"📡 <b>Вбудований моніторинг</b> — {len(OF.SOURCES)} каналів відомств (знайдено {found}), "
+                         f"{len(OF.WORLD_RSS) + len(OF.UA_SCI_RSS) + len(OF.WEB)} сайтів і стрічок · за добу {sum(len(v) for v in g.values())}")
+            mb = [(f"{t} · {len(g[k])}", self.cb("mon", k)) for k, t in self.MON_SECTIONS if g.get(k)]
+            rows += [mb[i:i + 2] for i in range(0, len(mb), 2)]
+            rows.append([("📡 Огляд джерел", self.cb("mon")), ("🗂 Що читає", self.cb("mon", "src"))])
+        except Exception:  # noqa: BLE001
+            pass
         rows.append([("➕ Новий список", self.cb("Lnew")), ("📤 Завантажити файл", self.cb("Lup"))])
         rows.append([("📥 Вивантажити все", self.cb("Lexp")), ("🔄 Перевірити все зараз", self.cb("Lnow"))])
         rows.append([("❓ Формат файлу", self.cb("Lhelp")), ("« Джерела", self.cb("H1"))])
