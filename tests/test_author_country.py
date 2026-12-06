@@ -10,3 +10,18 @@ def test_country_from_bio_flags_cities_and_json():
     assert CO.from_page('..."country":{"simpleText":"Україна"}...') == "🇺🇦 Україна"
     assert CO.from_page('{"locationCreated":"TH"}') == "🇹🇭 Таїланд"
     assert CO.from_info({"location_created": "UA"}) == "🇺🇦 Україна" and CO.from_info({}) == ""
+
+
+def test_place_uk_translates_and_keeps_ukrainian():
+    import asyncio
+    from plugins.media import Plugin
+    p = Plugin.__new__(Plugin)
+    calls = []
+
+    class H:
+        async def ask_ai(self, prompt, label=None):
+            calls.append(prompt)
+            return "Кременчук", "m"
+    p.host = H()
+    assert asyncio.run(p.place_uk("Kremenchuk, Ukraine")) == "Кременчук"
+    assert asyncio.run(p.place_uk("Київ")) == "Київ" and len(calls) == 1
