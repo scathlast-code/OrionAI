@@ -269,7 +269,7 @@ def test_traditions_explained_and_astrology_fallback(tmp_path):
     p, _sent = news(tmp_path)
     p.today = lambda: dt.date(2026, 11, 21)
     p.cplan_bg = p.holidays_bg = p.extras_bg = lambda *a: None
-    p.store.set("dayx:2026-11-21", {"done": 1, "trad_v": 2, "trad_day": "2026-11-21", "trad_name": "Введення в храм Пресвятої Богородиці",
+    p.store.set("dayx:2026-11-21", {"done": 1, "trad_v": 2, "trad_folk": 3, "trad_day": "2026-11-21", "trad_name": "Введення в храм Пресвятої Богородиці",
                                     "trad": [{"head": "Не сваряться", "text": "щоб рік минув у мирі.", "url": "https://a.ua/t", "host": "a.ua"}]})
     t, _r = p.obs_home()
     # без рядка «Свято: …» у традиціях (свято — лише в «Сьогодні відзначається»)
@@ -337,7 +337,7 @@ def test_topics_of_day_keep_every_section_when_days_are_long(tmp_path):
         p.obs_add(f"Всесвітній день номер {k} довгої назви для перевірки місця", "day", "12-05", "12-05", 1, "ваш запис",
                   f"https://example.org/day/{k}")
     u = "https://example.org/x"
-    p.store.set("dayx:2026-12-05", {"done": True, "trad_v": 2, "astrol_fc": [{"text": "Прогноз", "url": u, "host": "example.org"}],
+    p.store.set("dayx:2026-12-05", {"done": True, "trad_v": 2, "trad_folk": 3, "astrol_fc": [{"text": "Прогноз", "url": u, "host": "example.org"}],
                                     "trad": [{"text": "Варять узвар на свято", "url": u, "host": "example.org"}],
                                     "trad_day": "2026-12-05",
                                     "astro": [{"text": "Метеорний потік Геміниди", "date": "2026-12-14", "url": u, "host": "example.org"}],
@@ -362,7 +362,7 @@ def test_same_holiday_names_and_trad_and_horoscope_dupes(tmp_path):
     titles = [r["title"] for r in p.obs_on(dt.date(2026, 12, 24)) if r["kind"] == "day"]
     assert len([t for t in titles if "вечір" in t.lower() or "святвечір" in t.lower()]) == 1
     u = "https://example.org/x"
-    p.store.set("dayx:2026-12-24", {"done": True, "trad_v": 2, "trad_day": "2026-12-24",
+    p.store.set("dayx:2026-12-24", {"done": True, "trad_v": 2, "trad_folk": 3, "trad_day": "2026-12-24",
                                     "trad": [{"text": "Всесвітній день тварин", "url": u, "host": "e"}, {"text": "Готують кутю з маком", "url": u, "host": "e"}],
                                     "astrol_fc": [{"text": "Гороскоп на 24 грудня для всіх знаків", "url": u, "host": "a"},
                                                   {"text": "Гороскоп на 24 грудня для всіх знаків зодіаку від астролога", "url": u + "2", "host": "b"}]})
@@ -528,3 +528,12 @@ def test_trad_adapt_drops_unconfirmed():
              {"text": "Щось без відповіді", "url": "u3"}]
     got = asyncio.run(o.adapt_tips(items, "грудень", kind="trad", topic="День святого Миколая", limit=8))
     assert len(got) == 1 and got[0]["url"] == "u1"
+
+
+def test_wiki_custom_sections():
+    from plugins.newsroom import dayextra as X
+    text = ("Вступ про святого.\n\n== Історія ==\nСвятий жив у Мирах.\n\n== Традиції ==\n"
+            "Уночі на Миколая дітям кладуть подарунки під подушку, а неслухняним — різочку, щоб знали, що святий усе бачить. "
+            "Цього дня не можна сваритися й позичати.\n\n== Посилання ==\nСайт.")
+    got = X.wiki_custom_sentences(text)
+    assert got and "подушку" in got[0] and not any("Мирах" in g for g in got)
