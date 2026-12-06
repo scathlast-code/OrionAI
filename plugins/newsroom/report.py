@@ -396,6 +396,7 @@ class ReportUI:
         __import__("notify").KIND.set("news")  # 🔔 тип сповіщень для режимів людини
         await asyncio.sleep(120)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 tz = self.host.tz
                 now = dt.datetime.now(tz) if tz else dt.datetime.now()

@@ -90,6 +90,11 @@ class WeatherPlugin(Plugin):
     summary = "Погода в Україні загалом і у ваших містах; щоранку — разом із темами дня."
     VIEWS = {"", "ua", "d3", "my", "set", "co"}
 
+    def wake_times(self):
+        """😴 Окремий ранковий прогноз — о часі кожної людини, що його ввімкнула."""
+        from sleepgate import before
+        return sorted({before(self.morning_time(u), 1) for u in self.users() if self.morning_on(u)})
+
     def __init__(self, host):
         super().__init__(host)
         self.cfg_path = self.dir / "weather.json"
@@ -566,6 +571,7 @@ class WeatherPlugin(Plugin):
         """Щопівхвилини: кому зараз пора — тому ранковий звіт (раз на день, навіть після перезапуску; до 15 хв запізнення)."""
         await asyncio.sleep(45)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on():
                     now = dt.datetime.now(self.host.tz) if self.host.tz else dt.datetime.now()

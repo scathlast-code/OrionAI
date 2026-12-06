@@ -113,6 +113,14 @@ class Plugin:
         self.dir = Path(host.data_dir) / "plugins" / self.id
         self.dir.mkdir(parents=True, exist_ok=True)
 
+    def wake_times(self) -> list:
+        """😴 «HH:MM» щодня, коли бот у режимі сну має прокинутись заради цього плагіна (ранкові звіти тощо)."""
+        return []
+
+    def wake_at(self) -> list:
+        """😴 Одноразові пробудження [(ключ, datetime)] — напр. заплановане повідомлення в чат."""
+        return []
+
     def on(self) -> bool:
         """Чи увімкнений плагін зараз (фонові цикли перевіряють це на кожному кроці)."""
         return (self.host.extra.get("enabled", lambda pid: True)(self.id)
@@ -196,6 +204,19 @@ class Registry:
             except Exception as exc:  # noqa: BLE001 — один зламаний плагін не валить бота
                 log.exception("plugin %s failed to load", pid)
                 self.errors[pid] = f"{type(exc).__name__}: {exc}"
+
+    def wakes(self):
+        """😴 Пробудження, яких потребують увімкнені плагіни: ([«HH:MM»], [(ключ, datetime)])."""
+        daily, once = [], []
+        for pid, p in self.plugins.items():
+            if not self.enabled(pid):
+                continue
+            try:
+                daily += list(p.wake_times() or [])
+                once += [(f"{pid}:{k}", d) for k, d in (p.wake_at() or [])]
+            except Exception:  # noqa: BLE001
+                log.info("wakes %s", pid, exc_info=True)
+        return sorted(set(daily)), once
 
     # --- стан увімкнення
     def _state(self) -> dict:

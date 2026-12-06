@@ -141,6 +141,16 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "D", "Dm", "Fl", "Fo", "Ff", "Fi", "Fp", "Fpw", "Fmv", "Fbl", "Tg", "Tgi", "Tp", "Bk", "Bkl",
              "Sp", "Ou", "Ours", "Sl", "St", "Wt", "more", "acs", "ace", "sch", "fld", "flds", "echo", "eci", "cls", "ctp", "cte", "cmk", "csl", "obh", "obt", "obc", "obd", "ob", "obi", "obl", "obs", "obup", "obws", "obdy", "obcp", "obcm", "obau", "slg"}
 
+    def wake_times(self):
+        """😴 Ранкове зведення «Сьогодні» і рятувальна копія (за 2 хв до нього) — прокидаємось за 3 хв."""
+        if self.store.get("obs_morning") is False:
+            return []
+        try:
+            from sleepgate import before
+            return [before(self.store.get("obs_time") or "07:30", 3)]
+        except Exception:  # noqa: BLE001
+            return []
+
     def __init__(self, host):
         super().__init__(host)
         self.cd_arm = {}  # 🖼 чат -> ("photo"|"logo", id новини): чекаємо зображення для картки
@@ -157,6 +167,11 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         from .social import SocialCollector
         self.social = SocialCollector()
         self.mt = MTProto(on_message=self._on_mt)
+
+        async def _mt_close(mt=self.mt):  # 😴 у режимі сну з'єднання з Telegram-акаунтом рвемо, щоб сервер міг заснути
+            if mt.ready:
+                await mt.client.disconnect()
+        __import__("sleepgate").on_idle(_mt_close)
         self._hour: list = []
         self._migrate_tg_sources()
         self.commands = [
@@ -313,6 +328,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         __import__("notify").KIND.set("news")  # 🔔 тип сповіщень для режимів людини
         await asyncio.sleep(20)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on() and self.store.get("auto_rss"):
                     await self.poll_rss()
@@ -706,6 +722,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         __import__("notify").KIND.set("news")  # 🔔 тип сповіщень для режимів людини
         await asyncio.sleep(30)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on():
                     await self.check_sources()
@@ -732,6 +749,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
         __import__("notify").KIND.set("news")  # 🔔 тип сповіщень для режимів людини
         await asyncio.sleep(10)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on():
                     if not self.mt.ready:

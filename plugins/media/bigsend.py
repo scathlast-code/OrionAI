@@ -22,6 +22,13 @@ class Big:
         self._client = None
         self._lock = asyncio.Lock()
         self.error = ""
+        import sleepgate
+        sleepgate.on_idle(self.close)  # 😴 постійне з'єднання з Telegram не дає серверу заснути
+
+    async def close(self):
+        async with self._lock:
+            if self._client and self._client.is_connected():
+                await self._client.disconnect()
 
     def ready(self) -> bool:
         if not (self.token and os.getenv("TELEGRAM_API_ID") and os.getenv("TELEGRAM_API_HASH")):

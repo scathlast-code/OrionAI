@@ -594,6 +594,7 @@ class Plugin(Base):
     async def start(self):
         await asyncio.sleep(60)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on() and self.host.token:
                     await self.check_tracked()

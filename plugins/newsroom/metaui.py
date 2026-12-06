@@ -70,6 +70,7 @@ class MetaUI:
     async def _mz_loop(self):
         await asyncio.sleep(200)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on() and any(MT.ready(n) for n in MT.NETS):
                     await self.mz_sync()

@@ -867,6 +867,7 @@ class ObservancesUI:
         """👁 Стежимо за таблицею: щопівгодини завантажуємо й повідомляємо адміністраторам, що змінилось."""
         await asyncio.sleep(90)
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 self._cplan_changes = []
                 await self.ensure_cplan(force=True)
@@ -2340,6 +2341,7 @@ class ObservancesUI:
         await asyncio.sleep(50)
         sent_day = None
         while True:
+            await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
                 if self.on():
                     now = dt.datetime.now(self.host.tz) if self.host.tz else dt.datetime.now()

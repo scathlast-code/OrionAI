@@ -450,6 +450,7 @@ def deeplink(B, data):
 async def run(bot_module, uid, op, data=None, text=None, user=None, file=None):
     """op: screen | text | say | file | history. -> {"text", "rows", "toast", "notes", "awaiting", "replies"}"""
     B = bot_module
+    __import__("sleepgate").touch()  # 😴 застосунок відкрито — бот не засинає посеред роботи
     if op == "history":
         return history(B, uid)
     if op == "menu":
