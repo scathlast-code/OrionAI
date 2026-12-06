@@ -8855,23 +8855,23 @@ async def rw_alert(used, inc, end_iso):
             pass
 
 
-async def rw_check():
-    """Раз на 30 хв (коли бот не спить): оновити залишок Railway — і попередити, якщо вичерпано."""
-    if os.environ.get("RAILWAY_API_TOKEN") and tg_app and NODE.active and time.time() - RW_CACHE["t"] > 1800 and not RW_CACHE["busy"]:
-        RW_CACHE["busy"] = True
-        await _rw_refresh()
+def rw_kick():
+    """🚂 Залишок на Railway дізнаємось ЛИШЕ коли бот і так прокинувся: ваше повідомлення, застосунок, планове пробудження,
+    інший тригер, запуск сервера. Окремо заради цього бот не прокидається й таймера немає. Не частіше, ніж раз на 5 хв."""
+    if not os.environ.get("RAILWAY_API_TOKEN") or not tg_app or RW_CACHE["busy"] or time.time() - RW_CACHE["t"] < 300:
+        return
+    RW_CACHE["busy"] = True
+    try:
+        asyncio.get_running_loop().create_task(_rw_refresh())
+    except RuntimeError:
+        RW_CACHE["busy"] = False
 
 
 def railway_line():
-    """🚂 Під кожною відповіддю й скачаним файлом — скільки лишилось на Railway (оновлюється у фоні щопівгодини)."""
+    """🚂 Наприкінці відповіді й у підписі скачаного — скільки лишилось на Railway (дізнаємось, щойно бот прокинувся)."""
     if not os.environ.get("RAILWAY_API_TOKEN") or not prefs_get_rw():
         return ""
-    if time.time() - RW_CACHE["t"] > 1800 and not RW_CACHE["busy"]:
-        RW_CACHE["busy"] = True
-        try:
-            asyncio.get_running_loop().create_task(_rw_refresh())
-        except RuntimeError:
-            RW_CACHE["busy"] = False
+    rw_kick()
     return RW_CACHE["line"]
 
 
@@ -9311,6 +9311,10 @@ def note_activity():
     LAST_ACTIVITY["t"] = time.time()
     sleepgate.touch()  # 😴 фонова робота — ще кілька хвилин
     try:
+        rw_kick()  # 🚂 бот і так прокинувся — заразом дізнаємось залишок на Railway
+    except NameError:
+        pass
+    try:
         NODE.touch()  # 🛰 резервні сервери копіюють базу лише після роботи бота
     except NameError:
         pass
@@ -9503,10 +9507,6 @@ async def worker_pass(force_cluster=False):
                 await tg_app.bot.send_message(owner_id(), t_, parse_mode=ParseMode.HTML, reply_markup=kb(r_))
             except Exception:  # noqa: BLE001
                 pass
-        try:
-            await rw_check()  # 🚂 вичерпано тариф Railway — попередити
-        except Exception:  # noqa: BLE001
-            log.info("rw_check", exc_info=True)
         try:
             await hub_tick()
             await announce_recovered()
@@ -16241,6 +16241,7 @@ async def main():
             NODE.set("wake_default_v1", 1)
         BACKGROUND.add(asyncio.create_task(task_worker()))
         BACKGROUND.add(asyncio.create_task(sleepgate.watch()))
+        rw_kick()  # 🚂 запуск сервера — теж пробудження
         try:  # 🚂 «скільки лишилось на Railway» — і в підписах скачаного
             import plugins.media.media as _MM
             _MM.RAILWAY_LINE = railway_line
