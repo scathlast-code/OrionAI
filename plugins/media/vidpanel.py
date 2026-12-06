@@ -106,7 +106,7 @@ class VidPanelUI:
         rows = [[("🗣 Розшифрувати голос", c("stt")), ("🔤 Субтитри ▸", c("sub"))],
                 [("🎵 Музика з відео ▸", c("mus")), ("🔊 Увесь звук", c("aud"))],
                 [("🔇 Без звуку", c("mute")), ("🔁 Інший формат ▸", c("fmt"))],
-                [("🏷 Лого GreenPost", c("logo")), ("⏱ " + self.logo_secs_label(v["chat"]), self.cb("stulogot"))],
+                [("🏷 Лого GreenPost", c("logo")), ("⏱ " + self.logo_secs_label(v["chat"]), self.cb("stulogot", "vp", tok))],
                 [("✍️ Текст і лого ▸", self.cb("capj", v["job"]) if v.get("job") else self.cb("capu", tok))]]
         if v.get("job"):  # 📥 скачане — ще й можливості студії
             j = v["job"]

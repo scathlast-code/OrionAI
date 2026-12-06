@@ -907,7 +907,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if not got and alink:
             try:
                 _u, page = await asyncio.wait_for(M._grab(alink + ("/about" if "youtube.com/" in alink and "/about" not in alink else ""),
-                                                          900_000), 12)
+                                                          900_000), 8)
                 got = CO.from_page(page)
             except Exception:  # noqa: BLE001
                 got = ""
@@ -1548,11 +1548,17 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
             return ("✂️ Переношу в монтаж…" if x == "mt" else "🔗 Беру відео й склеюю…"), None
         if a == "stulogo":  # 🏷 лого GreenPost на всіх результатах студії
             self.set_pref(chat, "studio_logo", not self.pref(chat, "studio_logo", False))
-            return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), None
+            return ("🏷 Лого на результатах: " + ("так" if self.pref(chat, "studio_logo", False) else "ні")), (
+                "🏷 <b>Лого GreenPost</b>\n\n🏷 На всіх результатах студії: <b>" + ("так" if self.pref(chat, "studio_logo", False) else "ні")
+                + "</b>\n⏱ На відео: <b>" + self.logo_secs_label(chat) + "</b>", self.brand_rows(chat) + [[("« Медіа", self.cb())]])
         if a == "stulogot":  # ⏱ лого на відео: 3 с → 5 с → 10 с → усе відео → 3 с; кнопка одразу показує нове значення
             cur = self.brand_start(chat)
             nxt = self.LOGO_SECS[(self.LOGO_SECS.index(cur) + 1) % len(self.LOGO_SECS)]
             self.set_pref(chat, "logo_secs", nxt)
+            if x == "vp" and y and y in self._vids():  # натиснули в панелі відео — панель і лишається, з новим значенням
+                return ("⏱ Лого на відео: " + self.logo_secs_label(chat)), self.vid_screen(y)
+            if x == "mt":
+                return ("⏱ Лого на відео: " + self.logo_secs_label(chat)), self.mt_screen(chat)
             return ("⏱ Лого на відео: " + self.logo_secs_label(chat)), (
                 "🏷 <b>Лого GreenPost</b>\n\n⏱ На відео: <b>" + self.logo_secs_label(chat) + "</b> — натискайте, щоб змінити "
                 "(3 с → 5 с → 10 с → усе відео). За замовчанням — перші 3 с.", self.brand_rows(chat) + [[("« Медіа", self.cb())]])

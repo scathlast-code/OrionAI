@@ -467,7 +467,7 @@ class MontageUI:
         if v and any(f["kind"] == "subs" for f in s["files"]):
             rows.append([("💬 Накласти свої субтитри на відео", self.cb("mt", "sub"))])
         if v:
-            rows.append([("🏷 Лого на відео", self.cb("mt", "logo")), ("⏱ " + self.logo_secs_label(chat), self.cb("stulogot"))])
+            rows.append([("🏷 Лого на відео", self.cb("mt", "logo")), ("⏱ " + self.logo_secs_label(chat), self.cb("stulogot", "mt"))])
             short = {"916b": "📱 9:16 з тлом", "916c": "✂️ 9:16 обрізка", "11": "⬛ 1:1", "169": "🖥 16:9"}
             fr = [(short[k], self.cb("mt", "frm", k)) for k in FRAME_TITLES]
             rows += [fr[:2], fr[2:]]
