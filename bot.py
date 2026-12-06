@@ -13689,8 +13689,20 @@ async def on_consent(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await ctx.bot.send_message(owner_id(), f"❌ {who} відмовився(-лась) від запрошення.", parse_mode=ParseMode.HTML)
 
 
+LAST_START = {}  # uid → коли востаннє натиснуто /start (повтор протягом хвилини — помилковий, ігноруємо)
+
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    if user and not ctx.args:  # звичайний «Старт»; посилання з параметром (mx_…, inv_…) працюють завжди
+        now = time.time()
+        if now - LAST_START.get(user.id, 0) < 60:
+            try:  # другий «Старт» за хвилину — просто прибираємо, нічого не запускаємо
+                await update.message.delete()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        LAST_START[user.id] = now
     if not allowed(update) and ctx.args and ctx.args[0].startswith("inv_"):
         if member_status(user.id) == "blocked":
             return await deny(update)
