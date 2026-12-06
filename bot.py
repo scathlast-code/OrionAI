@@ -13838,7 +13838,7 @@ async def _start_home(update, ctx, chat_id, stage_):
         try:
             # усе зведення дня (дні, погода, прикмети, городникам, небо, традиції) — згорнутими цитатами, у межах одного повідомлення
             room = 3900 - len(html_lib.unescape(re.sub(r"<[^>]+>", "", text))) - 10
-            short, _r = await news_.obs_digest(chat_id, only=("days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan"), limit=room)
+            short, _r = await news_.obs_digest(chat_id, only=("days", "wx", "lore", "garden", "astro", "astrol", "trad", "cplan", "up"), limit=room)
             if short:
                 text += "\n\n" + short
         except Exception:  # noqa: BLE001

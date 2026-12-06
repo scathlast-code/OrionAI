@@ -228,3 +228,19 @@ def test_wave_height_added_when_missing():
     w = {"src": "УкрГМЦ", "level": 1, "icons": ["🌊"], "event": "Високі хвилі", "desc": "", "areas": [], "onset": 0, "expires": 0, "wind": ""}
     W.add_wave_height([w], 2.3)
     assert "хвилі 2.3 м" in W.word_line([w])
+
+
+def test_foreign_titles_translated_with_outlet_flag():
+    import asyncio
+    from plugins.weather import official as O
+    posts = [{"key": "nyt_climate", "src": "The New York Times", "text": "Trump Waived the Pollution Rules", "at": 0, "url": "u"},
+             {"key": "dw", "src": "DW", "text": "Floods in Germany", "at": 0, "url": "u"},
+             {"key": "mindov", "src": "Міндовкілля", "text": "Новина українською", "at": 0, "url": "u"}]
+
+    async def ask(prompt, label=None):
+        assert "Новина українською" not in prompt
+        return "1. Трамп скасував правила щодо забруднення\n2. Floods", "m"
+    asyncio.run(O.translate(ask, posts))
+    assert posts[0]["uk"].startswith("Трамп") and "uk" not in posts[1] and "uk" not in posts[2]
+    ls = O.lines(posts)
+    assert "🇺🇸 Трамп" in ls[0] and "🇩🇪" not in ls[1] and "🇺" not in ls[2].split("·")[0]

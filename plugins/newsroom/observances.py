@@ -1417,7 +1417,7 @@ class ObservancesUI:
     JUMP = {  # ключ → (назва в «відкрити …», підпис кнопки)
         "days": ("Дні", "📅 Дні"), "up": ("Дні", "📅 Дні"), "wx": ("Погоду", "🌤 Погода"), "lore": ("Прикмети", "📜 Прикмети"),
         "garden": ("Сад-город", "🌱 Сад-город"), "astro": ("Астрономію", "🔭 Астрономія"), "astrol": ("Астрологію", "♈ Астрологія"),
-        "trad": ("Звичаї та традиції", "🪔 Звичаї та традиції"), "born": ("Народились", "🎂 Народились"), "died": ("Померли", "🕯 Померли"),
+        "trad": ("Звичаї", "🪔 Звичаї"), "born": ("Народились", "🎂 Народились"), "died": ("Померли", "🕯 Померли"),
         "history": ("Історію", "🏛 Історія"), "discover": ("Відкриття", "🔬 Відкриття"), "cplan": ("Контент-план", "📋 Контент-план"),
     }
 
@@ -1647,7 +1647,7 @@ class ObservancesUI:
                     mon_ = key in ("alerts", "official", "world", "sci_ua", "sci_world", "nature", "space_ua", "space_world", "media")
                     parts.append((full_, f"<b>{title}</b>\n<blockquote expandable>" + "\n".join(short) + "</blockquote>",
                                   6 if mon_ else 3))  # моніторинг — після днів, погоди й теми дня
-        up = self.upcoming(chat, 30) if not only else []
+        up = self.upcoming(chat, 30) if (not only or "up" in only) else []  # ⚠️ найближчі важливі дні — і в «Сьогодні» після /start
         tail = ""
         if up:
             more = (f"\n… ще {len(up) - 10} · " if len(up) > 10 else "\n↗️ ") + self.jump_link("up", d)
@@ -1690,7 +1690,7 @@ class ObservancesUI:
                 else:
                     btns.append(self.jump_target(k, d))
             rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]  # по 2 — щоб назви вміщались повністю
-            rows.append([("⚠️ Важливі попереду", self.cb("obup")), ("🔔 Попередження", self.cb("obws"))])
+            rows.append([("⚠️ Важливі дні", self.cb("obup")), ("🔔 Попередження", self.cb("obws"))])
         rows.append([("📡 Огляд джерел", self.cb("mon")), (f"⚙️ Меню {'▾' if m_open else '▸'}", self.cb("obh", flip("m")))])
         if m_open:
             rows += [[("📅 Сьогодні", self.cb("obt", "day")), ("🗓 Тиждень", self.cb("obt", "week"))],
@@ -1943,6 +1943,8 @@ class ObservancesUI:
         else:
             if cat == "trad":  # 🪔 традиції, знайдені для зведення, — і в цьому списку (з джерелом; можна правити)
                 x = self.store.get(f"dayx:{d.isoformat()}") or {}
+                if not x.get("done") or (not x.get("trad") and not x.get("trad_h")):
+                    self.extras_bg(d)  # ще не шукали (чи не шукали за назвою свята) — шукаємо у фоні
                 if x.get("trad") and x.get("trad_day") == d.isoformat():
                     for it in x["trad"]:
                         self.db_add(md, "trad", (it["head"] + " — " + it["text"]) if it.get("head") else it["text"], it.get("url", ""))
@@ -1953,7 +1955,9 @@ class ObservancesUI:
         chunk = items[page * per:(page + 1) * per]
         lines = [f"<b>{title} · {d.day} {MONTHS_GEN[d.month - 1]}</b>", ""]
         lines += [(f"<blockquote>{page * per + i + 1}. {t}</blockquote>" if ("❗" in t[:8] or "‼️" in t[:12]) else f"{page * per + i + 1}. {t}")
-                  for i, (_id, t) in enumerate(chunk)] or ["Порожньо."]  # ❗ важливе — окремою цитатою
+                  for i, (_id, t) in enumerate(chunk)] or [
+            ("Шукаю народні звичаї цього дня" + (f" і свята «{esc(self.holiday_of(d))}»" if self.holiday_of(d) else "")
+             + " у джерелах — відкрийте список ще раз за хвилину." if cat == "trad" else "Порожньо.")]  # ❗ важливе — окремою цитатою
         lines += ["", "Торкніться номера, щоб змінити. Затінене не повертається при оновленні; додане — повторюється щороку. "
                   "Спільне редагують усі, 👤 особисте — лише ви."]
         open_ = "ob" if cat == "days" else "obi"
