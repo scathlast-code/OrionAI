@@ -24,6 +24,17 @@ MODES = {"av": "🎙+💬 Озвучка й субтитри", "a": "🎙 Лиш
 ASK = (("always", "завжди"), ("multi", "лише коли кілька озвучок"), ("off", "ніколи"))
 
 
+def warn_text(items, block):
+    """Екран «⚠️ Складнощі» — показується ДО спроби і лише тоді, коли складнощі справді є."""
+    head = "⛔️ <b>Нейромережею цього не зроблю</b>" if block else "⚠️ <b>Перед початком: є складнощі</b>"
+    lines = [head, ""]
+    for what, why, tip in items:
+        lines += [f"<b>{esc(what)}</b>", f"<i>Чому:</i> {esc(why)}", f"<i>Що зробити:</i> {esc(tip)}", ""]
+    if not block:
+        lines.append("Можна все одно спробувати — або змінити вибір.")
+    return "\n".join(lines).strip()
+
+
 class YtLangUI:
     YL_ASK = ASK
 
@@ -149,8 +160,8 @@ class YtLangUI:
             lines.append("💬 Субтитри: " + ", ".join(YL.label(c, False) + f" ({YL.KIND_TEXT[YL.sub_kind(info, c)] if c in st['s'] else YL.KIND_TEXT['']})"
                                                      for c in subs))
         if st["neural_a"] or st["neural_s"]:
-            lines += ["", f"🧠 <i>Нейромережа: розпізнавання мовлення (безкоштовні Groq / Gemini — що підключено), переклад ШІ, голоси edge-tts. "
-                          f"Кілька хвилин; відео до {YL.NEURAL_MAX_MIN} хв.</i>"]
+            lines += ["", "🧠 <i>Нейромережа: розпізнавання мовлення (безкоштовні Groq / Gemini — що підключено), переклад ШІ, "
+                          "живий голос edge-tts — цілими реченнями, з інтонацією й тоном кожної фрази.</i>"]
         rows = [[("▶️ Завантажити", self.cb("yl", tok, "go"))]]
         if subs and not st["neural_a"]:
             rows.append([("📄 Лише файли субтитрів", self.cb("yl", tok, "so"))])
@@ -215,6 +226,15 @@ class YtLangUI:
             return None, self.yl_confirm(chat, job)
         if op == "ok":
             return None, self.yl_confirm(chat, job)
+        if op == "nn":  # «без нейромережі»: лише те, що є на YouTube
+            st["neural_s"] = []
+            if st["neural_a"]:
+                st["a"], st["neural_a"] = "auto", False
+            return None, self.yl_confirm(chat, job)
+        if op in ("go", "so") and arg != "y":
+            warn = self.yl_warn(chat, job, op)
+            if warn:
+                return "⚠️ Є складнощі", warn
         if op in ("go", "so", "skip"):
             if self.busy(chat):
                 return "⏳ Ще завантажую попереднє", None
@@ -227,6 +247,23 @@ class YtLangUI:
             done = ("⚡ Без вибору — завантажую як є" if op == "skip" else "✅ " + self.yl_confirm(chat, job)[0].split("\n", 2)[-1].strip())
             return "⬇️ Далі", (self.live_screen(chat) if self.in_app() else (done[:3500], [[("« Медіа", self.cb())]]))
         return None, self.yl_main(chat, job)
+
+    def yl_difficulties(self, job):
+        st = self.yl(job)
+        dub = st["a"] if st.get("neural_a") else ""
+        return YL.difficulties(job.items[0].info, dub, list(st["neural_s"]) + (list(st["s"]) if dub else []),
+                               ai=bool(getattr(getattr(self, "host", None), "ask_ai", None)))
+
+    def yl_warn(self, chat, job, op):
+        """Складнощі 🧠 частини — до спроби. Немає складнощів → None, і завантаження просто йде."""
+        block, items = self.yl_difficulties(job)
+        if not items:
+            return None
+        tok = job.token
+        rows = [] if block else [[("▶️ Все одно зробити", self.cb("yl", tok, op, "y"))]]
+        rows.append([("⚡ Без нейромережі — лише з YouTube", self.cb("yl", tok, "nn"))])
+        rows.append([("« Змінити", self.cb("yl", tok, "back"))])
+        return warn_text(items, block), rows
 
     def yl_text(self, chat, job, key, text):
         code = YL.parse_lang(text)
@@ -330,7 +367,7 @@ class YtLangUI:
                                         caption=f"💬 Субтитри {YL.label(c, False)} · 🧠 зроблено нейромережею ({prov})")
             if dub:
                 await self._status(chat, status, f"🧠 Перекладаю й озвучую: {YL.label(dub, False)}…", [[("⏹ Зупинити", self.cb("stop"))]])
-                tr = await YL.translate_segs(ask, segs, dub)
+                tr = await YL.translate_segs(ask, YL.phrases(segs), dub, voice=True)
                 out = await YL.dub(path, tr, dub, work)
                 await self.send_doc(chat, out, f"🎙 Озвучка {YL.label(dub, False)} · 🧠 нейромережею · «{esc((item.title or '')[:80])}»")
         await self._status(chat, status, f"✅ Готово: {esc(what)}")

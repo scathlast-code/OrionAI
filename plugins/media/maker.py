@@ -821,7 +821,7 @@ class MontageUI:
         await self.mt_send(chat, out, "audio", f"🔊 Звук із «{f['name']}»")
 
     async def mt_route(self, chat, x, y):
-        if x in ("dub", "dl", "dgo", "ocr"):
+        if x in ("dub", "dl", "dgo", "dgy", "ocr"):
             return await self.dub_route(chat, x, y)
         s = self.mt_state(chat)
         media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
@@ -1098,35 +1098,28 @@ class DubUI:
         return out
 
     async def mt_dub(self, chat, idx, langs):
-        import media as STT
+        """Той самий конвеєр, що й 🧠 озвучка YouTube: цілі речення, тон, без накладань, м'які переходи (ytlang.dub)."""
+        from . import ytlang as YL
         f = self.mt_state(chat)["files"][idx]
         work = Path(tempfile.mkdtemp(prefix="dub_"))
-        speech = work / "speech.mp3"
-        await _ff("-i", f["path"], "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(speech))
-        segs, _prov = await STT.transcribe_timed(speech.read_bytes(), "audio.mp3")
-        if not segs:
-            raise RuntimeError("мовлення не розпізнано — озвучувати нічого")
-        dur, has_v, has_a = await _probe(f["path"])
+        segs, _prov = await YL.recognize(f["path"], work)
+        ask = getattr(self.host, "ask_ai", None)
+        _dur, has_v, _a = await _probe(f["path"])
         bot = self.host.bot()
         for lang in langs:
-            tr = await self._translate_segs(segs, lang)
-            ins, fc = [], []
-            for i, (s, _e, t) in enumerate(tr):
-                p = work / f"{lang}_{i}.mp3"
-                p.write_bytes(await _edge_mp3(t, DUB_LANGS[lang][1]))
-                ins += ["-i", str(p)]
-                fc.append(f"[{i + 1}:a]adelay={int(s * 1000)}|{int(s * 1000)}[d{i}]")
-            n = len(tr)
-            base = "[0:a]volume=0.15[o];" if has_a else ""
-            mix_in = ("[o]" if has_a else "") + "".join(f"[d{i}]" for i in range(n))
-            fc_s = base + ";".join(fc) + f";{mix_in}amix=inputs={n + (1 if has_a else 0)}:duration=longest:normalize=0[a]"
-            out = work / (f"dub_{lang}.mp4" if has_v else f"dub_{lang}.m4a")
-            args = ["-i", f["path"], *ins, "-filter_complex", fc_s]
-            args += (["-map", "0:v", "-map", "[a]", "-c:v", "copy"] if has_v else ["-map", "[a]"]) + ["-c:a", "aac", "-t", str(dur or 600), str(out)]
-            await _ff(*args, timeout=1200)
-            srt = "\n\n".join(f"{i}\n{_srt_time(s)} --> {_srt_time(e)}\n{t}" for i, (s, e, t) in enumerate(tr, 1))
+            tr = await YL.translate_segs(ask, YL.phrases(segs), lang, voice=True)
+            out = await YL.dub(f["path"], tr, lang, work)
+            srt = YL.srt([(s, e, YL.split_tone(t)[1]) for s, e, t in tr])
             await self.mt_send(chat, out, "video" if has_v else "audio", f"🗣 Озвучка: {DUB_LANGS[lang][0]} · «{f['name']}»")
             await bot.send_document(chat, io.BytesIO(srt.encode()), filename=f"subtitles_{lang}.srt", caption=f"💬 Субтитри {DUB_LANGS[lang][0]}")
+
+    def dub_warn(self, dur, langs):
+        """Складнощі ДО спроби (як у YouTube). Немає складнощів — порожньо, і бот просто робить."""
+        from . import ytlang as YL
+        block, items = YL.difficulties({"duration": dur}, dub=langs[0] if langs else "", ai=bool(getattr(self.host, "ask_ai", None)))
+        if len(langs) >= YL.SUBS_MANY:
+            items.append((f"🗣 Багато мов — {len(langs)}", "кожна мова — окремий переклад і начитка, це довго", "залиште 1–2 мови"))
+        return block, items
 
     def dub_screen(self, chat):
         s = self.mt_state(chat)
@@ -1168,9 +1161,16 @@ class DubUI:
             sel = s.setdefault("dub", ["en"])
             s["dub"] = [k for k in sel if k != y] if y in sel else sel + [y]
             return None, self.dub_screen(chat)
-        if x == "dgo":
+        if x in ("dgo", "dgy"):
             if not media or not s.get("dub"):
                 return "Потрібні відео чи аудіо й хоча б одна мова", self.dub_screen(chat)
+            if x == "dgo":
+                dur, _v, _a = await _probe(s["files"][media[-1]]["path"])
+                block, items = self.dub_warn(int(dur), list(s["dub"]))
+                if items:
+                    from .ytlang_ui import warn_text
+                    rows = ([] if block else [[("▶️ Все одно озвучити", self.cb("mt", "dgy"))]]) + [[("« Назад", self.cb("mt", "dub"))]]
+                    return "⚠️ Є складнощі", (warn_text(items, block), rows)
             self.mt_run(chat, self.mt_dub(chat, media[-1], list(s["dub"])), "Озвучка")
             return "🗣 Озвучую…", self.mt_screen(chat, "🗣 Розпізнаю, перекладаю й озвучую — кожна мова прийде окремим відео (кілька хвилин).")
         if x == "ocr":

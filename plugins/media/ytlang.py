@@ -200,6 +200,54 @@ def summary(info):
     return lines
 
 
+# ---------------------------------------------------------------- складнощі (попередження ДО спроби)
+NEURAL_SLOW_MIN = 15  # довше — обробка забере чимало часу, варто попередити
+SUBS_MANY = 3         # стільки й більше мов своїх субтитрів — довгий переклад
+
+
+def stt_ready():
+    """Чи є хоч одне безкоштовне розпізнавання мовлення з мітками часу (Groq / Gemini / OpenRouter)."""
+    try:
+        import media as STT
+        return any(STT.STT_PROVIDERS[k]["ready"]() for k in ("groq_stt", "gemini_stt", "openrouter_stt") if k in STT.STT_PROVIDERS)
+    except Exception:  # noqa: BLE001
+        return True  # не знаємо напевно — не лякаємо даремно
+
+
+def difficulties(info, dub="", subs=(), ai=True):
+    """Що завадить чи сповільнить 🧠 озвучку/субтитри — ще до спроби. -> (блокує, [(що, чому, що зробити)]).
+    Порожній список — складнощів немає, і бот нічого не каже, просто робить."""
+    if not (dub or subs):
+        return False, []
+    dur = int(info.get("duration") or 0)
+    items, block = [], False
+    if info.get("is_live") or info.get("live_status") == "is_live":
+        block = True
+        items.append(("🔴 Це пряма трансляція", "ефір ще триває, повного запису для розпізнавання немає",
+                      "дочекайтеся кінця ефіру й надішліть посилання ще раз"))
+    if dur > NEURAL_MAX_MIN * 60:
+        block = True
+        items.append((f"⏱ Відео задовге — {dur // 60} хв", f"безкоштовне розпізнавання мовлення тягне до ~{NEURAL_MAX_MIN} хв запису",
+                      "виріжте потрібний фрагмент у «✂️ Монтаж» і зробіть там «🗣 Озвучку», або візьміть субтитри YouTube"))
+    elif dur > NEURAL_SLOW_MIN * 60 and dub:
+        items.append((f"⏱ Довге відео — {dur // 60} хв", f"озвучка займе приблизно {max(3, dur // 120)}–{max(5, dur // 60)} хв: "
+                      "кожну фразу треба розпізнати, перекласти й начитати", "можна зачекати або озвучити лише фрагмент у «✂️ Монтаж»"))
+    if not stt_ready():
+        block = True
+        items.append(("🎧 Немає розпізнавання мовлення", "не підключено жодного безкоштовного ключа (GROQ_API_KEY, GEMINI_API_KEY чи OPENROUTER_API_KEY)",
+                      "додайте один із ключів на сервері (/limits покаже стан) або візьміть субтитри YouTube"))
+    if not ai and any(base(c) != base(info.get("language") or "") for c in ([dub] if dub else []) + list(subs)):
+        block = True
+        items.append(("🤖 Немає моделі ШІ для перекладу", "жодна безкоштовна модель зараз не відповідає", "спробуйте за кілька хвилин (/limits)"))
+    if len(subs) >= SUBS_MANY:
+        items.append((f"💬 Багато мов — {len(subs)}", "кожну мову перекладає ШІ окремо, це довше й витрачає безкоштовні ліміти",
+                      "залиште 1–2 найпотрібніші мови"))
+    if dub and base(dub) not in VOICES:
+        block = True
+        items.append((f"🎙 Немає голосу для «{name(dub)}»", "безкоштовний edge-tts не має такої мови", "оберіть іншу мову озвучки"))
+    return block, items
+
+
 # ---------------------------------------------------------------- нейромережею
 def srt(segs):
     def tm(t):
@@ -208,21 +256,64 @@ def srt(segs):
     return "\n\n".join(f"{i}\n{tm(s)} --> {tm(e if e > s else s + 2)}\n{t}" for i, (s, e, t) in enumerate(segs, 1)) + "\n"
 
 
-async def translate_segs(ask, segs, code):
-    """Переклад фраз зі збереженням часу. ask — host.ask_ai."""
+_END = re.compile(r"[.!?…。！？]\W*$")
+
+
+def phrases(segs, gap=0.7, longest=14.0):
+    """Склеює уривки розпізнавання в цілі речення: голос читає речення цілком — з природною інтонацією, а не шматками."""
+    out = []
+    for s, e, t in segs:
+        t = (t or "").strip()
+        if not t:
+            continue
+        if out:
+            ps, pe, pt = out[-1]
+            if not _END.search(pt) and s - pe <= gap and e - ps <= longest:
+                out[-1] = (ps, max(pe, e), f"{pt} {t}")
+                continue
+        out.append((s, e, t))
+    return out
+
+
+TONES = {  # тон фрази → (rate, pitch) для edge-tts: м'які зсуви, щоб звучало живо, а не роботом
+    "радісно": ("+6%", "+4Hz"), "збуджено": ("+10%", "+7Hz"), "сумно": ("-8%", "-4Hz"), "серйозно": ("-3%", "-2Hz"),
+    "сердито": ("+4%", "-3Hz"), "здивовано": ("+4%", "+6Hz"), "спокійно": ("+0%", "+0Hz"),
+}
+_TONE_RE = re.compile(r"^\[(\w+)\]\s*")
+
+
+async def translate_segs(ask, segs, code, voice=False):
+    """Переклад фраз зі збереженням часу. ask — host.ask_ai. voice=True — для озвучки: тон фрази [тон] на початку,
+    числа й скорочення словами (правильні наголоси й відмінки), розділові знаки для живої інтонації."""
     if not ask:
         raise RuntimeError("немає жодної моделі ШІ для перекладу")
     out = []
     for k in range(0, len(segs), 40):
         chunk = segs[k:k + 40]
         src = "\n".join(f"{i}. {t}" for i, (_s, _e, t) in enumerate(chunk, 1))
-        txt, _m = await asyncio.wait_for(ask(
-            f"Переклади кожен рядок такою мовою: {name(code)} (код {base(code)}). Природно й коротко, приблизно тієї ж довжини — "
-            f"це субтитри й озвучка. Якщо рядок уже цією мовою — лиши як є. Відповідь — лише рядки «N. переклад», стільки ж рядків.\n\n{src}",
-            system="Ти — перекладач субтитрів і дубляжу.", label="🗣 Переклад"), 180)
+        if voice:
+            task = (f"Переклади кожен рядок такою мовою: {name(code)} (код {base(code)}) для дубляжу диктором. Пиши живою розмовною мовою, "
+                    "як говорить людина, приблизно тієї ж довжини. Збережи емоції й інтонацію: розділові знаки (! ? … , —) там, де мовець "
+                    "наголошує, питає чи робить паузу. Числа, дати, одиниці, скорочення й символи пиши СЛОВАМИ у правильному відмінку, "
+                    "щоб диктор не помилився з наголосом. Без лапок і пояснень. На початку кожного рядка — тон у квадратних дужках, "
+                    f"одне з: {', '.join(TONES)}. Якщо рядок уже цією мовою — лиши текст, але додай тон. "
+                    f"Відповідь — лише рядки «N. [тон] переклад», стільки ж рядків.\n\n{src}")
+        else:
+            task = (f"Переклади кожен рядок такою мовою: {name(code)} (код {base(code)}). Природно й коротко, приблизно тієї ж довжини — "
+                    f"це субтитри. Якщо рядок уже цією мовою — лиши як є. Відповідь — лише рядки «N. переклад», стільки ж рядків.\n\n{src}")
+        txt, _m = await asyncio.wait_for(ask(task, system="Ти — перекладач субтитрів і дубляжу.", label="🗣 Переклад"), 180)
         got = dict(re.findall(r"(?m)^\s*(\d+)[.)]\s*(.+?)\s*$", txt or ""))
-        out += [(s, e, got.get(str(i), t)) for i, (s, e, t) in enumerate(chunk, 1)]
+        out += [(s, e, got.get(str(i), t).replace("\u0301", "")) for i, (s, e, t) in enumerate(chunk, 1)]
     return out
+
+
+def split_tone(text):
+    """«[радісно] Привіт!» → ("радісно", "Привіт!"); невідомий чи відсутній тон — спокійно."""
+    m = _TONE_RE.match(text or "")
+    if not m:
+        return "спокійно", (text or "").strip()
+    tone = m.group(1).lower()
+    return (tone if tone in TONES else "спокійно"), text[m.end():].strip()
 
 
 async def recognize(path, work):
@@ -241,41 +332,83 @@ async def recognize(path, work):
     return segs, prov
 
 
-async def tts_mp3(text, code):
+async def tts_mp3(text, code, rate="+0%", pitch="+0Hz"):
     import edge_tts
     buf = bytearray()
-    async for ch in edge_tts.Communicate(text, VOICES[base(code)]).stream():
+    async for ch in edge_tts.Communicate(text, VOICES[base(code)], rate=rate, pitch=pitch).stream():
         if ch["type"] == "audio":
             buf += ch["data"]
     return bytes(buf)
 
 
+def _pct(p):
+    return int(str(p).rstrip("%") or 0)
+
+
+async def _voice(text, code, tone, slot, path):
+    """Начитує фразу тоном tone; якщо не вміщається у свій проміжок — начитує ще раз швидше (до +35%),
+    щоб голос не наїжджав на наступну фразу. -> тривалість, с."""
+    from .maker import _probe
+    rate, pitch = TONES.get(tone, TONES["спокійно"])
+    path.write_bytes(await tts_mp3(text, code, rate, pitch))
+    d, _v, _a = await _probe(path)
+    if slot > 0.5 and d > slot * 1.05:
+        faster = min(35, _pct(rate) + int((d / slot - 1) * 100) + 4)
+        if faster > _pct(rate):
+            path.write_bytes(await tts_mp3(text, code, f"+{faster}%", pitch))
+            d, _v, _a = await _probe(path)
+    return d
+
+
 async def dub(path, segs, code, work):
-    """Озвучка фраз мовою code поверх приглушеного оригіналу → mp4. Фрази мішаються пачками по 40 (довгі відео не валять ffmpeg)."""
+    """Озвучка мовою code → mp4. Плавно: цілі речення, тон кожної фрази, фрази не накладаються (кожна починається не раніше,
+    ніж скінчилась попередня), м'які наростання/згасання, гучність вирівняна, а оригінал приглушується лише під голосом.
+    Фрази мішаються пачками по 40 (довгі відео не валять ffmpeg)."""
     from .maker import _ff, _probe
     work = Path(work)
     dur, has_v, has_a = await _probe(path)
+    items = [(s, e) + split_tone(t) for s, e, t in segs if (t or "").strip()]
+    sem, files = asyncio.Semaphore(4), {}
+
+    async def one(i):
+        s, _e, tone, text = items[i]
+        nxt = items[i + 1][0] if i + 1 < len(items) else (dur or s + 30)
+        p = work / f"tts_{code}_{i}.mp3"
+        async with sem:
+            files[i] = (p, await _voice(text, code, tone, nxt - s, p))
+    await asyncio.gather(*(one(i) for i in range(len(items))))
+    starts, free = [], 0.0
+    for i, (s, *_rest) in enumerate(items):
+        st = max(s, free)
+        starts.append(st)
+        free = st + files[i][1] + 0.08
     tracks = []
-    for k in range(0, len(segs), 40):
-        chunk = segs[k:k + 40]
+    for k in range(0, len(items), 40):
+        idx = range(k, min(k + 40, len(items)))
         ins, fc = [], []
-        for i, (s, _e, t) in enumerate(chunk):
-            p = work / f"tts_{code}_{k + i}.mp3"
-            p.write_bytes(await tts_mp3(t, code))
+        for j, i in enumerate(idx):
+            p, d = files[i]
             ins += ["-i", str(p)]
-            ms = int(s * 1000)
-            fc.append(f"[{i}:a]adelay={ms}|{ms}[d{i}]")
+            ms = int(starts[i] * 1000)
+            fo = max(0.0, d - 0.08)
+            fc.append(f"[{j}:a]aresample=24000,afade=t=in:d=0.03,afade=t=out:st={fo:.2f}:d=0.08,adelay={ms}|{ms}[d{j}]")
         part = work / f"part_{code}_{k}.wav"
-        mix = "".join(f"[d{i}]" for i in range(len(chunk)))
-        await _ff(*ins, "-filter_complex", ";".join(fc) + f";{mix}amix=inputs={len(chunk)}:duration=longest:normalize=0[a]",
+        mix = "".join(f"[d{j}]" for j in range(len(idx)))
+        await _ff(*ins, "-filter_complex", ";".join(fc) + f";{mix}amix=inputs={len(idx)}:duration=longest:normalize=0[a]",
                   "-map", "[a]", "-ac", "1", "-ar", "24000", str(part), timeout=900)
         tracks.append(part)
-    out = work / f"dub_{code}.mp4"
+    out = work / (f"dub_{code}.mp4" if has_v else f"dub_{code}.m4a")
     args = ["-i", str(path)] + [x for t in tracks for x in ("-i", str(t))]
     voices = "".join(f"[{i + 1}:a]" for i in range(len(tracks)))
-    n = len(tracks) + (1 if has_a else 0)
-    fc = ("[0:a]volume=0.15[o];[o]" if has_a else "") + voices + f"amix=inputs={n}:duration=first:normalize=0[a]"
-    args += ["-filter_complex", fc, "-map", "0:v?", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+    vo = (f"{voices}amix=inputs={len(tracks)}:duration=longest:normalize=0," if len(tracks) > 1 else f"{voices}") + \
+        "dynaudnorm=f=250:g=15,aresample=48000,aformat=channel_layouts=stereo"
+    if has_a:  # оригінал тихий фоном і ще тихіший під голосом (sidechain) — переходи м'які
+        fc = (f"{vo},asplit=2[v][sc];[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.35[o];"
+              "[o][sc]sidechaincompress=threshold=0.03:ratio=10:attack=40:release=500[bg];"
+              "[bg][v]amix=inputs=2:duration=first:normalize=0[a]")
+    else:
+        fc = f"{vo}[a]"
+    args += ["-filter_complex", fc] + (["-map", "0:v", "-c:v", "copy"] if has_v else []) + ["-map", "[a]", "-c:a", "aac", "-b:a", "160k",
              "-t", str(dur or 3600), str(out)]
     await _ff(*args, timeout=1800)
     return out

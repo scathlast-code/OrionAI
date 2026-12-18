@@ -48,6 +48,7 @@ def _plugin():
     p.ask = lambda *a, **k: None
     p.busy = lambda chat: False
     p.in_app = lambda: False
+    p.host = types.SimpleNamespace(ask_ai=lambda *a, **k: None)
     started = []
     p._bg = lambda chat, coro: (started.append(coro), coro.close())
     item = types.SimpleNamespace(info=INFO, title="Тест", index=None, engine="yt")
@@ -59,7 +60,8 @@ def btns(screen):
     return [(t, d) for r in screen[1] for t, d in r]
 
 
-def test_flow_audio_and_two_sub_langs():
+def test_flow_audio_and_two_sub_langs(monkeypatch):
+    monkeypatch.setattr(YL, "stt_ready", lambda: True)  # розпізнавання є, відео коротке — складнощів немає, попередження теж
     p, job, started = _plugin()
     t, rows = p.yl_main(1, job)
     assert "Пропустити" in str(rows) and "Озвучки:" in t
@@ -180,8 +182,8 @@ def test_dub_mix_with_ffmpeg(monkeypatch, tmp_path):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=green:s=160x120:d=4", "-f", "lavfi",
                     "-i", "sine=f=440:d=4", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
 
-    async def tts(text, code):
-        out = tmp_path / f"t{len(text)}.mp3"
+    async def tts(text, code, rate="+0%", pitch="+0Hz"):
+        out = tmp_path / f"t{len(text)}{rate}.mp3"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=880:d=0.5", str(out)], check=True)
         return out.read_bytes()
     monkeypatch.setattr(YL, "tts_mp3", tts)
@@ -190,3 +192,73 @@ def test_dub_mix_with_ffmpeg(monkeypatch, tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)],
                            capture_output=True, text=True).stdout
     assert "video" in probe and "audio" in probe
+
+
+def test_warns_before_only_when_difficult(monkeypatch):
+    """Складнощі — попередження ДО спроби; немає складнощів — нічого не каже, просто робить."""
+    monkeypatch.setattr(YL, "stt_ready", lambda: True)
+    assert YL.difficulties({"duration": 300}, dub="uk") == (False, [])
+    block, items = YL.difficulties({"duration": 25 * 60}, dub="uk")
+    assert not block and "Довге відео" in items[0][0]
+    block, items = YL.difficulties({"duration": 90 * 60}, dub="uk")
+    assert block and "задовге" in items[0][0]
+    assert YL.difficulties({"duration": 300}, subs=["uk", "pl", "de"])[1][0][0].startswith("💬 Багато мов")
+    monkeypatch.setattr(YL, "stt_ready", lambda: False)
+    block, items = YL.difficulties({"duration": 60}, subs=["it"])
+    assert block and "розпізнавання" in items[0][0]
+
+    p, job, started = _plugin()
+    asyncio.run(p.yl_route(1, job, "m", "s"))
+    asyncio.run(p.yl_route(1, job, "s", "it"))  # італійських немає — 🧠, а розпізнавання не підключене
+    toast, scr = asyncio.run(p.yl_route(1, job, "go", ""))
+    assert "складнощі" in toast and "⛔️" in scr[0] and "Чому:" in scr[0] and not started
+    assert not any("Все одно" in b for b, _ in btns(scr))  # неможливо — «все одно» не пропонуємо
+    _, scr = asyncio.run(p.yl_route(1, job, "nn", ""))  # без нейромережі
+    assert p.yl(job)["neural_s"] == []
+
+    monkeypatch.setattr(YL, "stt_ready", lambda: True)
+    job.items[0].info = dict(INFO, duration=25 * 60)
+    p.yl(job).update(mode="a")
+    asyncio.run(p.yl_route(1, job, "na", "it"))  # 🧠 озвучка довгого відео — попередити, але дати спробувати
+    toast, scr = asyncio.run(p.yl_route(1, job, "go", ""))
+    yes = [d for b, d in btns(scr) if "Все одно" in b]
+    assert "⚠️" in scr[0] and yes and not started
+    asyncio.run(p.yl_route(1, job, "go", "y"))
+    assert started
+
+
+def test_phrases_tone_and_voice_prompt():
+    segs = [(0.0, 1.0, "Привіт,"), (1.1, 2.0, "як справи?"), (2.2, 3.0, "Добре."), (5.0, 6.0, "Далі")]
+    assert YL.phrases(segs) == [(0.0, 2.0, "Привіт, як справи?"), (2.2, 3.0, "Добре."), (5.0, 6.0, "Далі")]
+    assert YL.split_tone("[радісно] Ура!") == ("радісно", "Ура!")
+    assert YL.split_tone("[дивно] Ну") == ("спокійно", "Ну") and YL.split_tone("Ну") == ("спокійно", "Ну")
+    asked = []
+
+    async def ask(prompt, **k):
+        asked.append(prompt)
+        return "1. [збуджено] Двадцять п\u0301ять!", "m"
+    out = asyncio.run(YL.translate_segs(ask, [(0, 1, "25!")], "uk", voice=True))
+    assert out == [(0, 1, "[збуджено] Двадцять пять!")] and "СЛОВАМИ" in asked[0] and "тон" in asked[0]
+
+
+def test_dub_no_overlap_and_speeds_up(monkeypatch, tmp_path):
+    """Довга фраза начитується швидше, а наступна не наїжджає на неї."""
+    import shutil, subprocess
+    if not shutil.which("ffmpeg"):
+        return
+    src = tmp_path / "in.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=green:s=160x120:d=6", "-f", "lavfi",
+                    "-i", "sine=f=440:d=6", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+    calls = []
+
+    async def tts(text, code, rate="+0%", pitch="+0Hz"):
+        calls.append((text, rate, pitch))
+        d = 2.5 if rate == "+0%" and text == "довга" else 0.8
+        out = tmp_path / f"t{len(calls)}.mp3"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"sine=f=880:d={d}", str(out)], check=True)
+        return out.read_bytes()
+    monkeypatch.setattr(YL, "tts_mp3", tts)
+    out = asyncio.run(YL.dub(src, [(0.0, 1.0, "довга"), (1.5, 2.0, "[радісно] коротка")], "uk", tmp_path))
+    assert out.exists()
+    assert any(t == "довга" and r != "+0%" for t, r, _p in calls)  # начитали ще раз швидше
+    assert ("коротка", "+6%", "+4Hz") in calls  # тон фрази → темп і висота
