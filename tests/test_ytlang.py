@@ -262,3 +262,12 @@ def test_dub_no_overlap_and_speeds_up(monkeypatch, tmp_path):
     assert out.exists()
     assert any(t == "довга" and r != "+0%" for t, r, _p in calls)  # начитали ще раз швидше
     assert ("коротка", "+6%", "+4Hz") in calls  # тон фрази → темп і висота
+
+
+def test_default_no_extra_step_for_ukrainian():
+    """Звичне завантаження українського відео з однією доріжкою — без зайвого кроку; англійське — з вибором."""
+    p, job, _ = _plugin()
+    job.items[0].info = {"language": "uk", "formats": [{"format_id": "1", "acodec": "opus", "vcodec": "none"}]}
+    assert p.yl_ask_pref(1) == "auto" and not p.yl_wanted(1, job)
+    job.items[0].info = {"language": "en", "formats": [{"format_id": "1", "acodec": "opus", "vcodec": "none"}]}
+    assert p.yl_wanted(1, job)

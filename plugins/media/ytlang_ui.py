@@ -21,7 +21,8 @@ from . import ytlang as YL
 log = logging.getLogger("orion.media.ytlang")
 
 MODES = {"av": "🎙+💬 Озвучка й субтитри", "a": "🎙 Лише озвучка", "s": "💬 Лише субтитри", "av2": "🌐 Озвучка + субтитри двома мовами"}
-ASK = (("always", "завжди"), ("multi", "лише коли кілька озвучок"), ("off", "ніколи"))
+ASK = (("auto", "коли є що обрати (кілька озвучок або не українською)"), ("always", "завжди"),
+       ("multi", "лише коли кілька озвучок"), ("off", "ніколи"))
 
 
 def warn_text(items, block):
@@ -43,7 +44,7 @@ class YtLangUI:
         return job.__dict__.setdefault("yl", {"mode": "", "a": "", "s": [], "neural_a": False, "neural_s": [], "subs_only": False})
 
     def yl_ask_pref(self, chat):
-        return self.pref(chat, "yl", "always")
+        return self.pref(chat, "yl", "auto")
 
     def yl_wanted(self, chat, job):
         info = job.items[0].info
@@ -54,6 +55,8 @@ class YtLangUI:
             return False
         if p == "multi":
             return len(YL.audio_tracks(info)) > 1
+        if p == "auto":  # звичне завантаження українського відео — без зайвого кроку
+            return len(YL.audio_tracks(info)) > 1 or YL.base(YL.original_audio(info) or info.get("language") or "uk") != "uk"
         return True
 
     # ---------------------------------------------------------------- екрани
