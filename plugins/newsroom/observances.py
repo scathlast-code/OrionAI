@@ -489,6 +489,7 @@ class ObservancesUI:
         prev = {k: [i for i in v if not i.get("mark")] for k, v in prev.items()}
         if merged:
             ch = await asyncio.to_thread(self.cplan_diff, prev, merged) if prev else []
+            self._cplan_explained = await asyncio.to_thread(self.cplan_explain, prev, merged) if prev and ch else []
             if ch:
                 hist = (self.store.get("cplan_hist") or [])[-30:]
                 hist.append({"t": time.time(), "changes": ch[:40]})
@@ -863,29 +864,92 @@ class ObservancesUI:
             out += [("+", day, x) for x in b if x not in a] + [("−", day, x) for x in a if x not in b]
         return out
 
+    @staticmethod
+    def cplan_explain(old, new):
+        """Які САМЕ зміни в плані (від учора й далі): [(значок, що сталося, день, текст)] — додано, видалено, змінився виконавець,
+        змінився текст, перенесено на інший день, з'явилась примітка («(…)» чи «*…» у темі)."""
+        import difflib
+        since = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+        days = [d for d in sorted(set(old) | set(new)) if d >= since]
+        gone, came, out = [], [], []
+        note_rx = re.compile(r"\s*(?:\(([^)]{2,})\)|\*\s*(.+))\s*$")
+
+        def base(t):
+            return note_rx.sub("", t or "").strip().lower()
+        for day in days:
+            a = [dict(i) for i in old.get(day, [])]
+            b = [dict(i) for i in new.get(day, [])]
+            for x in list(b):  # без змін
+                same = next((y for y in a if y["title"] == x["title"] and (y.get("author") or "") == (x.get("author") or "")), None)
+                if same:
+                    a.remove(same)
+                    b.remove(x)
+            for x in list(b):  # той самий текст — інший виконавець
+                y = next((y for y in a if y["title"] == x["title"]), None)
+                if y:
+                    a.remove(y)
+                    b.remove(x)
+                    out.append(("👤", f"виконавець: {y.get('author') or '—'} → {x.get('author') or '—'}", day, x["title"]))
+            for x in list(b):  # з'явилась примітка
+                y = next((y for y in a if base(y["title"]) == base(x["title"]) and note_rx.search(x["title"])
+                          and not note_rx.search(y["title"])), None)
+                if y:
+                    a.remove(y)
+                    b.remove(x)
+                    out.append(("📝", "з'явилась примітка", day, x["title"]))
+            for x in list(b):  # змінено текст (схожий)
+                y = max(a, key=lambda y: difflib.SequenceMatcher(None, base(y["title"]), base(x["title"])).ratio(), default=None)
+                if y and difflib.SequenceMatcher(None, base(y["title"]), base(x["title"])).ratio() >= 0.6:
+                    a.remove(y)
+                    b.remove(x)
+                    out.append(("✏️", f"змінено текст (було: «{y['title'][:60]}»)", day, x["title"]))
+            gone += [(day, y) for y in a]
+            came += [(day, x) for x in b]
+        for day, x in list(came):  # перенесено на інший день
+            hit = next(((d, y) for d, y in gone if d != day and y["title"] == x["title"]), None)
+            if hit:
+                gone.remove(hit)
+                came.remove((day, x))
+                out.append(("↔️", f"перенесено з {hit[0][8:]}.{hit[0][5:7]}", day, x["title"]))
+        out += [("➕", "додано", d, x["title"] + (f" · ✍️ {x['author']}" if x.get("author") else "")) for d, x in came]
+        out += [("➖", "видалено", d, y["title"] + (f" · ✍️ {y['author']}" if y.get("author") else "")) for d, y in gone]
+        return sorted(out, key=lambda c: c[2])
+
     async def cplan_watch(self):
         """👁 Стежимо за таблицею: щопівгодини завантажуємо й повідомляємо адміністраторам, що змінилось."""
         await asyncio.sleep(90)
         while True:
             await __import__('sleepgate').wait()  # 😴 у режимі сну — лише після пробудження
             try:
-                self._cplan_changes = []
+                self._cplan_changes, self._cplan_explained = [], []
                 await self.ensure_cplan(force=True)
                 ch = getattr(self, "_cplan_changes", [])
                 if ch:
-                    lines = ["🗓 <b>Контент-план змінився</b>", ""]
-                    for sign, day, x in ch[:25]:
-                        lines.append(f"{'➕' if sign == '+' else '➖'} {day[8:]}.{day[5:7]} · {esc(x)}")
-                    if len(ch) > 25:
-                        lines.append(f"… ще змін: {len(ch) - 25}")
-                    lines.append(f'\n<a href="{esc(self.cplan_urls()[0])}">Відкрити таблицю</a>')
+                    text, rows = self.cplan_change_msg(getattr(self, "_cplan_explained", []) or
+                                                       [("➕" if s == "+" else "➖", "додано" if s == "+" else "видалено", d, x) for s, d, x in ch])
                     for uid in dict.fromkeys(self.host.admins()):
-                        await self.host.notify(uid, "\n".join(lines)[:4000], [[("📋 Контент-план", self.cb("obcp"))]])
+                        await self.host.notify(uid, text, rows)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
                 log.warning("контент-план: стеження", exc_info=True)
             await asyncio.sleep(1800)
+
+    def cplan_change_msg(self, ex):
+        """Сповіщення «Контент-план змінився»: що саме сталося з кожною темою + кнопки на змінені дні (як «Сьогодні»)."""
+        lines = ["🗓 <b>Контент-план змінився</b>", ""]
+        for icon, what, day, x in ex[:25]:
+            lines.append(f"{icon} <b>{day[8:]}.{day[5:7]}</b> · {esc(x[:90])}\n    <i>{esc(what)}</i>")
+        if len(ex) > 25:
+            lines.append(f"… ще змін: {len(ex) - 25}")
+        try:
+            lines.append(f'\n<a href="{esc(self.cplan_urls()[0])}">Відкрити таблицю</a>')
+        except Exception:  # noqa: BLE001
+            pass
+        days = list(dict.fromkeys(d for _i, _w, d, _x in ex))[:9]
+        btn = [(("Сьогодні" if d == self.today().isoformat() else f"{d[8:]}.{d[5:7]}"), self.cb("obdy", d.replace("-", ""))) for d in days]
+        rows = [btn[i:i + 3] for i in range(0, len(btn), 3)] + [[("📋 Контент-план", self.cb("obcp"))]]
+        return "\n".join(lines)[:4000], rows
 
     def cplan_bg(self):
         t = getattr(self, "_cplan_task", None)
