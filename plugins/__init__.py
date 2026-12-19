@@ -68,7 +68,9 @@ class Host:
                 markup = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) if not d.startswith("url:")
                                                 else InlineKeyboardButton(t, url=d[4:]) for t, d in row] for row in rows])
         from footnotes import html_split
+        import failnote
         import notify as _nt
+        text = failnote.enrich(text) if isinstance(text, str) else text  # ❔ «не знайшов / не зміг» — з поясненням
         quiet = _nt.apply(chat_id, {}, True)  # 🔕 тихий режим людини для цього типу (ранкове зведення — тихо)
         parts = html_split(text or "", 3900)  # довге (ранкове зведення тощо) — кількома повідомленнями, теги не рвуться
         sent = None

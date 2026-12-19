@@ -231,6 +231,7 @@ class Options:
     live: int = 180      # скільки секунд записувати активний ефір
     audio: str = "auto"
     subs: str = "off"
+    sub_keys: str = ""  # 🎙 точні ключі субтитрів YouTube через кому (кілька мов, автоматичні, автопереклад) — з вибору мов
     cuts: tuple = ()
     join: bool = False
     post: bool = True
@@ -1578,10 +1579,13 @@ async def fetch(item, source, options, work, progress=None):
         ["--yes-playlist", "--playlist-items", str(item.index)]
         if item.index is not None else ["--no-playlist"]
     )
-    subtitles = (
-        ["--write-subs", "--write-auto-subs", "--sub-langs", re.escape(options.subs) + ".*"]
-        if options.subs != "off" else []
-    )
+    if getattr(options, "sub_keys", ""):  # 🎙 вибрані мови (одна чи дві) — точними ключами, у .srt
+        subtitles = ["--write-subs", "--write-auto-subs", "--sub-langs", options.sub_keys, "--convert-subs", "srt"]
+    else:
+        subtitles = (
+            ["--write-subs", "--write-auto-subs", "--sub-langs", re.escape(options.subs) + ".*"]
+            if options.subs != "off" else []
+        )
     live = []
     if item.info.get("is_live") or item.info.get("live_status") == "is_live":  # 🔴 ефір — записуємо лише перші хвилини
         live = ["--downloader", "ffmpeg", "--downloader-args", f"ffmpeg:-t {int(options.live)}"]
@@ -1649,6 +1653,25 @@ async def fetch(item, source, options, work, progress=None):
         for track in outputs if track.suffix.lower() in SUBTITLES
     ]
     return path, tracks, info
+
+
+async def fetch_subs(item, source, keys, work):
+    """📄 Лише файли субтитрів (без відео): точні ключі YouTube через кому → [шляхи .srt]."""
+    allow_extractor(item.info)
+    entry = ["--yes-playlist", "--playlist-items", str(item.index)] if item.index is not None else ["--no-playlist"]
+    args = (*yt_base(source), *proxy_args(source), *cookie_args(source), *tuple(item.info.get("_yt_args") or ()), *entry,
+            "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", keys, "--convert-subs", "srt",
+            "-o", "media.%(ext)s", "--", source)
+    if is_youtube(source):
+        await YT_HEAVY.acquire()
+    try:
+        await run(*args, cwd=work, timeout=600)
+    finally:
+        if is_youtube(source):
+            YT_HEAVY.release()
+    stem = Path(safe_name(ua_title(item.info.get("title") or item.title)[:70], "media")).stem
+    return [p.rename(Path(work) / (stem + p.name.removeprefix("media"))) for p in sorted(Path(work).iterdir())
+            if p.is_file() and p.suffix.lower() in SUBTITLES]
 
 
 def parse_cuts(value):

@@ -64,6 +64,15 @@ def _capture_media(sink, kind, payload, kw):
     return payload
 
 
+def _why(text, kw):
+    """❔ коротке «не знайшов / не зміг» — з поясненням, як і в чаті."""
+    try:
+        import failnote
+        return failnote.enrich(text, html=bool(kw.get("parse_mode"))) if isinstance(text, str) else text
+    except Exception:  # noqa: BLE001
+        return text
+
+
 class _Query:
     def __init__(self, sink, data):
         self.sink, self.data, self.message = sink, data, None
@@ -96,6 +105,7 @@ class _Chat:
         self.id, self.sink, self.bot = uid, sink, bot
 
     async def send_message(self, text, **kw):
+        text = _why(text, kw)
         if self.sink.screen is None and kw.get("reply_markup") is not None:
             self.sink.screen = (text, _rows(kw.get("reply_markup")))
         else:
@@ -125,6 +135,7 @@ class _Message:
         self.entities, self.caption_entities = [], []
 
     async def reply_text(self, text, **kw):
+        text = _why(text, kw)
         rows = _rows(kw["reply_markup"]) if kw.get("reply_markup") is not None and getattr(kw["reply_markup"], "inline_keyboard", None) else []
         service = all(d.startswith(("m:stop:", "view:", "stop:")) for r in rows for _, d in r)  # «Думаю…»/«Зупинити», «Чистий текст» — не окремий екран
         if rows and not service and self.sink.screen is None:
@@ -174,6 +185,7 @@ class _CaptureBot:
         return getattr(self.real, name)
 
     async def send_message(self, chat_id, text, **kw):
+        text = _why(text, kw)
         if int(chat_id) != self.uid:
             return await self.real.send_message(chat_id, text, **kw)
         self.n += 1
@@ -394,7 +406,7 @@ def menu(B, uid):
         info.append(("🗞", "Редакційні", str(g["red"]), "m:pl:red"))
     info.append(("🔔", "Події", f"{unseen} нових" if unseen else "немає нових", "feed"))
     return {"menu": True, "greet": greet, "info": [{"icon": a, "label": b, "value": c, "data": e} for a, b, c, e in info], "sections": sections,
-            "tabs": tabs(B, uid), "tabs_max": TABS_MAX}
+            "tabs": tabs(B, uid), "tabs_max": TABS_MAX, "tab_extra": tab_extra(B, uid)}
 
 
 TABS_MAX = 4  # + «☰ Меню», яке лишається завжди
@@ -415,7 +427,23 @@ def tabs(B, uid):
             continue  # розділи лише для власника (📰 Новинарня тощо) учаснику не показуємо
         elif k in B.ITEMS and k not in ("menu", "app") and B.ITEMS[k][1].startswith(("m:", "help:")):
             out.append({"key": k, "label": B.L.label(uid, k), "data": B.ITEMS[k][1]})
+    if not B.prefs(uid).get("app_tabs"):  # типова панель: місця, що лишились (напр. «Новинарня» лише для власника), — швидким вкладкам
+        for k in TABS_FILL:
+            if len(out) >= TABS_MAX:
+                break
+            if k in B.ITEMS and all(o["key"] != k for o in out):
+                out.append({"key": k, "label": B.L.label(uid, k), "data": B.ITEMS[k][1]})
     return out[:TABS_MAX]
+
+
+TABS_FILL = ["img", "me"]  # 🎨 Картинка, 👤 Пам'ять — ідея з UDream
+
+
+def tab_extra(B, uid):
+    """Швидкі вкладки, яких немає в меню (вони всередині розділів), — щоб їх можна було поставити на панель унизу."""
+    hints = {"img": "Одразу поле для опису картинки; під готовою — ⚡ оптимізувати, ⬆️ ×2, ✂️ без фону",
+             "me": "Що моделі знають про вас: ядро, поточний фокус, правила, факти"}
+    return [{"key": k, "label": B.L.label(uid, k), "data": B.ITEMS[k][1], "hint": hints.get(k, "")} for k in TABS_FILL if k in B.ITEMS]
 
 
 def save_tabs(B, uid, keys):
