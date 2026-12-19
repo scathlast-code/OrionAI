@@ -38,6 +38,7 @@ from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
 from .maker import DubUI, MakerUI, MontageUI, TranscribeUI
 from .ytlang_ui import YtLangUI
+from .vtext import VTextUI
 from .captions_ui import CaptionUI
 from .vidpanel import VidPanelUI
 from .avatars import AvatarUI
@@ -184,7 +185,7 @@ class _Jobs(dict):
         except Exception:  # noqa: BLE001
             pass
 
-class Plugin(YtLangUI, AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
+class Plugin(YtLangUI, AvatarUI, VidPanelUI, VTextUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"

@@ -501,6 +501,8 @@ class MontageUI:
             rows.append([("🗣 Озвучка іншою мовою", self.cb("mt", "dub"))])
         if v or p:
             rows.append([("🔤 Текст із фото чи кадру", self.cb("mt", "ocr"))])
+        if v or p:
+            rows.append([("🈯 Перекласти написи у відео чи на фото", self.cb("mt", "vt"))])
         if len(v) >= 2:  # 🔗 варіанти склейки; перед нею — порядок і обрізка
             rows.append([("🔀 Порядок і обрізка ▸", self.cb("mt", "ord"))])
             jb = [(t, self.cb("mt", "join", k)) for k, t in self.JOIN_KINDS]
@@ -823,6 +825,8 @@ class MontageUI:
     async def mt_route(self, chat, x, y):
         if x in ("dub", "dl", "dgo", "dgy", "ocr"):
             return await self.dub_route(chat, x, y)
+        if x in ("vt", "vtl", "vtgo", "vty", "vtp"):
+            return await self.vt_route(chat, x, y)
         s = self.mt_state(chat)
         media = [i for i, f in enumerate(s["files"]) if f["kind"] in ("video", "audio")]
         if x == "vp" and y is not None and str(y).isdigit() and int(y) < len(s["files"]):
