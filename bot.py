@@ -3238,6 +3238,8 @@ ITEMS = {
     "inbox": ("📬 Пошта", "m:pl:inb"),
     "hubm": ("🧭 Мої боти", "m:pl:hub"),
     "app": ("📱 Чат і застосунок", "m:appm"),
+    "img": ("🎨 Картинка", "m:gen:image"),  # швидка вкладка (ідея з UDream): одразу поле для опису картинки
+    "me": ("👤 Пам'ять", "m:me"),  # 👤 Пам'ять про мене: ядро, фокус, правила, факти
 }
 DEFAULT_GROUPS = {
     "settings": "⚙️ Налаштування",
@@ -3253,6 +3255,7 @@ DEFAULT_LAYOUT = [
     ["lib", "off"], ["voice", "off"], ["comm", "off"], ["hubm", "off"], ["app", "off"], ["plg", "off"],
     ["runmode", "off"], ["links", "off"], ["sbx", "off"], ["imp", "off"], ["menu", "off"],
     ["tl", "off"], ["nt", "off"], ["stk", "off"], ["med", "off"], ["st", "off"],  # тепер усередині «📓 Записника» й «🎬 Медійки»
+    ["img", "off"], ["me", "off"],  # швидкі вкладки для панелі внизу застосунку (у меню їх можна повернути в «🧭 Вигляд»)
 ]
 
 L = Layout(ITEMS, DEFAULT_LAYOUT, DEFAULT_GROUPS, lambda c: prefs(c), lambda c, k, v: set_pref(c, k, v),
@@ -3740,6 +3743,9 @@ async def show(update: Update, text, rows, edit=True, nav=True):
     """Показує екран меню: редагує повідомлення з кнопками або надсилає нове.
     До кожного меню додається ряд ◀️ Назад · 🏠 Додому · Вперед ▶️ (Назад/Вперед — коли є куди)."""
     chat = update.effective_chat.id
+    if isinstance(text, str):
+        import failnote
+        text = failnote.enrich(text)  # ❔ коротке «не знайдено / не вдалося» — з поясненням «чому» і «що зробити»
     if not HUB_BUILDING.get():
         hc = prefs(chat).get("hub_ctx")
         sd = SCREEN.get() or ""
@@ -4729,7 +4735,9 @@ def scr_settings(chat_id):
         "🖼 <b>Формат картинок</b> — квадрат, вертикаль чи горизонталь для створених зображень.\n"
         "🧾 <b>Підпис моделі</b> — внизу відповіді видно, яка модель відповіла.\n"
         "👤 <b>Пам'ять про мене</b> — що всі моделі знають про вас у кожній розмові (ядро, фокус, правила, факти).\n"
-        "🏭 <b>Скинути</b> — повернути всі ці налаштування до початкових (розмови не зникають)."
+        "🔍 <b>Самоперевірка</b> — інша модель у фоні перевіряє довгі відповіді й пише, лише якщо знайшла можливу помилку.\n"
+        "💬 <b>Пише першим</b> — раз на день (удень), якщо ви мовчите від учора, бот м'яко продовжує останню розмову одним запитанням.\n"
+        "⚠️ <b>Небезпечна зона</b> — очистити історію розмови або скинути налаштування, розмови, завдання (спершу — резервна копія)."
     )
     rows = [
         [("🧠 ➖", "m:set:memory:-"), ("➕ 🧠", "m:set:memory:+")],
@@ -4743,10 +4751,12 @@ def scr_settings(chat_id):
         ],
         [(("💬 " if p.get("btn_hints", True) else "▫️ ") + "Підказки", "m:set:btn_hints:toggle"),
          (("👤 " if PM.norm(p.get("pmem"))["on"] else "▫️ ") + "Пам'ять про мене", "m:me")],
+        [(("🔍 " if p.get("selfcheck") else "▫️ ") + "Самоперевірка", "m:set:selfcheck:toggle"),
+         (("💬 " if p.get("first") else "▫️ ") + "Пише першим", "m:set:first:toggle")],
         [("⭐ Telegram Premium: " + premium.status_line(chat_id, TZ), "m:prem")],
         *([[("💳 Нагадування про оплату", "m:pay")]] if chat_id in ENV_OWNERS[:1] else []),  # лише власнику
         [("✉️ Зв'язок з адміном і користувачами", "m:ct")],
-        [("🏭 Скинути", "m:fr"), ("ℹ️", "help:g:settings")],
+        [("⚠️ Небезпечна зона", "m:fr"), ("ℹ️", "help:g:settings")],
     ]
     return text, rows
 
@@ -4769,11 +4779,13 @@ def scr_pmem(chat_id):
     dels = [(f"✖️ П{i + 1}", f"m:me:rm:rule:{i}") for i in range(len(m["rules"]))] + \
            [(f"✖️ Ф{i + 1}", f"m:me:rm:fact:{i}") for i in range(max(0, len(m["facts"]) - 6), len(m["facts"]))]
     rows += [dels[i:i + 3] for i in range(0, len(dels), 3)]
-    if not PM.is_empty(m):
-        rows.append([("🗜 Стиснути (ШІ)", "m:me:zip"), ("🗑 Очистити", "m:me:clr")])
+    rows.append([("🪄 З розмов (ШІ)", "m:me:auto")] + ([("🗜 Стиснути", "m:me:zip"), ("🗑 Очистити", "m:me:clr")] if not PM.is_empty(m) else []))
     rows.append([(("✅ " if m["on"] else "▫️ ") + "Увімкнено", "m:me:on"), (("✅ " if m["learn"] else "▫️ ") + "Сам запам'ятовує", "m:me:learn")])
     rows.append([("⬅️ Поведінка", "m:st"), HOME])
     return "\n".join(lines)[:4000], rows
+
+
+PMEM_DRAFT = {}  # chat_id → пропозиція «🪄 З розмов», поки людина не підтвердила
 
 
 async def pmem_action(chat_id, parts):
@@ -4799,6 +4811,46 @@ async def pmem_action(chat_id, parts):
                 [[("🗑 Так, очистити", "m:me:clrok"), ("⬅️ Ні", "m:me")]])
     elif op == "clrok":
         m.update(core="", focus="", rules=[], facts=[])
+    elif op == "auto":  # 🪄 ШІ пропонує ядро, фокус і факти з останніх повідомлень людини — зберігаємо лише після «✅»
+        with closing(db()) as con:
+            said = [r["text"] for r in con.execute("SELECT text FROM messages WHERE chat_id=? AND role='user' AND length(text)>3 "
+                                                   "ORDER BY id DESC LIMIT 80", (chat_id,)).fetchall()][::-1]
+        if len(said) < 3:
+            t, r = scr_pmem(chat_id)
+            return ("🪄 <b>Не знайшов, із чого скласти пам'ять</b>\n<i>Чому:</i> у розмовах з ШІ поки замало ваших повідомлень "
+                    f"(знайдено {len(said)}, треба хоча б 3).\n<i>Що зробити:</i> поспілкуйтесь із ШІ або заповніть «🧱 Ядро» вручну.\n\n" + t, r)
+        OPTS.set({"max_tokens": 700, "temperature": 0.2})
+        try:
+            text, *_ = await ask_llm([], "Ось повідомлення користувача з розмов (від старих до нових). Склади коротку пам'ять про НЬОГО САМОГО — "
+                                         "лише те, що він прямо сказав про себе, свою роботу, вподобання й плани; нічого не вигадуй і не роби висновків "
+                                         "про здоров'я, політику, релігію. Поверни рівно JSON без пояснень: "
+                                         '{"core": "до 300 симв.", "focus": "над чим працює зараз, до 200 симв.", "facts": ["до 8 коротких фактів"]}. '
+                                         "Якщо чогось не видно — порожній рядок чи список.\n\n" + "\n---\n".join(x[:400] for x in said)[-9000:])
+            j = json.loads(re.search(r"\{.*\}", text or "", re.S).group(0))
+        except Exception as e:  # noqa: BLE001
+            t, r = scr_pmem(chat_id)
+            return ("🪄 <b>Не вдалося скласти пам'ять</b>\n<i>Чому:</i> " + (f"моделі не відповіли ({esc(str(e))[:160]})" if not isinstance(e, (AttributeError, ValueError))
+                                                                          else "модель відповіла не в тому форматі")
+                    + ".\n<i>Що зробити:</i> спробуйте ще раз за хвилину; стан моделей — /limits. Пам'ять не змінено.\n\n" + t, r)
+        draft = {"core": str(j.get("core") or "")[:PM.CORE_MAX], "focus": str(j.get("focus") or "")[:PM.FOCUS_MAX],
+                 "facts": [str(x)[:PM.FACT_MAX] for x in (j.get("facts") or []) if str(x).strip()][:8]}
+        PMEM_DRAFT[chat_id] = draft
+        if not (draft["core"] or draft["focus"] or draft["facts"]):
+            return ("🪄 <b>Нічого не запропонував</b>\n<i>Чому:</i> у ваших повідомленнях немає того, що ви казали про себе.\n"
+                    "<i>Що зробити:</i> заповніть «🧱 Ядро» вручну або скажіть у розмові «запам'ятай, що …».", [[("⬅️ Пам'ять", "m:me")]])
+        lines = ["🪄 <b>Пропозиція для «Пам'яті про мене»</b>", "<i>Зберігається лише після «✅». Ядро й фокус замінять поточні, факти додадуться.</i>", ""]
+        lines.append("🧱 <b>Ядро:</b> " + (esc(draft["core"]) or "<i>—</i>"))
+        lines.append("🎯 <b>Фокус:</b> " + (esc(draft["focus"]) or "<i>—</i>"))
+        lines += ["📌 <b>Факти:</b>"] + [f"  • {esc(x)}" for x in draft["facts"]]
+        return "\n".join(lines)[:4000], [[("✅ Зберегти", "m:me:autook"), ("✖️ Ні", "m:me")]]
+    elif op == "autook":
+        d = PMEM_DRAFT.pop(chat_id, None)
+        if not d:
+            t, r = scr_pmem(chat_id)
+            return ("🪄 <b>Пропозиція вже недоступна</b>\n<i>Чому:</i> бот перезапускався або її вже збережено.\n<i>Що зробити:</i> натисніть «🪄 З розмов» ще раз.\n\n" + t, r)
+        m["core"] = d["core"] or m["core"]
+        m["focus"] = d["focus"] or m["focus"]
+        m["facts"] = (m["facts"] + [x for x in d["facts"] if x not in m["facts"]])[-PM.MAX_FACTS:]
     elif op == "zip" and m["facts"]:
         OPTS.set({"max_tokens": 900, "temperature": 0.2})
         try:
@@ -4826,6 +4878,12 @@ def apply_setting(chat_id, key, val):
         set_pref(chat_id, key, max(2, min(8, p[key] + (1 if val == "+" else -1))))
     elif key in ("length", "shape"):
         set_pref(chat_id, key, val)
+    elif key in ("selfcheck", "first"):  # 🔍 самоперевірка, 💬 пише першим — типово вимкнені
+        set_pref(chat_id, key, not p.get(key, False))
+        if key == "first":
+            on = set(first_on_chats())
+            on = on | {chat_id} if not p.get(key, False) else on - {chat_id}
+            kv_set("first_on", json.dumps(sorted(on)))
     elif key in ("alerts", "footer", "btn_hints"):
         set_pref(chat_id, key, not p.get(key, True))  # «Підказки» без збереженого значення — увімкнені (раніше KeyError)
     elif key == "reset":
@@ -6056,6 +6114,30 @@ def pack_rows(rows):
                 continue
         out.append(r)
         i += 1
+    return merge_short_rows(out)
+
+
+ICON_MAX = 4  # «📋», «✖️ Ф1» — такі крихітні кнопки стають по 4 в ряд
+
+
+def _mergeable(r):
+    return bool(r) and all(isinstance(d, str) and not d.startswith(("m:nav", "m:noop", "m:more", "imp:", "m:note:", "m:cancel", "m:home", "m:why:"))
+                           and not re.search(r"obcp\W?\d{8}$", d) and not str(t).startswith(("«", "⬅️", "◀️", "▶️", "➡️")) for t, d in r)
+
+
+def merge_short_rows(rows):
+    """🧩 Компактні кнопки всюди: сусідні неповні ряди з коротких кнопок зливаються в один —
+    до 3 кнопок (кожна ≤ TRIPLE_MAX символів) або до 4 зовсім коротких (іконки, «П1»). Навігацію, «Назад», сітки не чіпаємо."""
+    out = []
+    for r in rows:
+        prev = out[-1] if out else None
+        if prev and _mergeable(prev) and _mergeable(r):
+            both = list(prev) + list(r)
+            if (len(both) <= 3 and all(_vis(t) <= TRIPLE_MAX for t, _ in both)) or \
+               (len(both) <= 4 and all(_vis(t) <= ICON_MAX for t, _ in both)):
+                out[-1] = both
+                continue
+        out.append(list(r))
     return out
 
 
@@ -6084,12 +6166,37 @@ async def media_error_text(e, what):
     return "\n".join(lines)
 
 
+CYR_RE = re.compile(r"[а-яіїєґё]", re.I)
+EN_CACHE = {}
+
+
+async def to_english(text):
+    """Опис для генератора — англійською: безкоштовні генератори розуміють її найкраще. Не вдалося — як є."""
+    t = (text or "").strip()
+    if not CYR_RE.search(t):
+        return t
+    if t in EN_CACHE:
+        return EN_CACHE[t]
+    OPTS.set({"max_tokens": 300, "temperature": 0.2})
+    try:
+        en, *_ = await asyncio.wait_for(ask_llm([], "Translate this image description into English for an image generator. "
+                                                     "Keep every detail, no explanations, one paragraph:\n" + t), 8)  # не сповільнюємо малювання
+        en = re.sub(r"\s+", " ", (en or "").strip().strip('"«»'))
+    except Exception as e:  # noqa: BLE001
+        log.info("to_english: %s", e)
+        en = ""
+    out = en if len(en) >= 3 and not CYR_RE.search(en) else t
+    EN_CACHE[t] = out
+    return out
+
+
 async def do_image(bot, chat_id, prompt):
     shape = prefs(chat_id)["shape"]
     w, h = SHAPES.get(shape, SHAPES["square"])
     try:
         async with Progress(bot, chat_id, "Малюю картинку"):
-            data, pid, errors = await media.generate_image(prompt, w, h)
+            en = await to_english(prompt)  # 🇬🇧 переклад опису для генератора (показуємо нижче)
+            data, pid, errors = await media.generate_image(en, w, h)
     except media.MediaError as e:
         for p in [x.strip() for x in e.detail.split(";") if ":" in x]:
             count_request("img:" + p.split(":")[0], error=True)
@@ -6101,12 +6208,85 @@ async def do_image(bot, chat_id, prompt):
     await send_media(bot, chat_id, [("photo", data, f"🖼 {media.IMAGE_PROVIDERS[pid]['title']} · {short_q(prompt, 80)}{skipped}")])
     LAST_PROMPT[(chat_id, "image")] = prompt
     LAST_IMG[chat_id] = data  # 📄 «Оригінал файлом» — без стиснення Telegram
-    await bot.send_message(chat_id, f"Ще варіант?\n📝 <code>{esc(prompt[:700])}</code>", parse_mode=ParseMode.HTML,
-                           reply_markup=kb([[("🔁 Ще раз", "m:again:image"), ("✨ Розширити", "m:imgx:ext"), ("🔀 Перефразувати", "m:imgx:alt")],
-                                            [("📄 Оригінал файлом", "m:imgx:file"), ("🎨 Створити", "m:cr")]]))
+    en_line = f"\n🇬🇧 <code>{esc(en[:500])}</code>" if en != prompt else ""  # 🇬🇧 що саме пішло генератору
+    await bot.send_message(chat_id, f"Ще варіант?\n📝 <code>{esc(prompt[:700])}</code>{en_line}", parse_mode=ParseMode.HTML,
+                           reply_markup=kb(IMG_ROWS))
+
+
+# 🖼 Кнопки під картинкою (ідея з UDream): промпт — оптимізувати / перефразувати / розширити; ×2, без фону, файлом, ще раз.
+IMG_ROWS = [[("🔁 Спробувати ще", "m:again:image"), ("⚡ Оптимізувати", "m:imgx:opt")],
+            [("🔀 Перефразувати", "m:imgx:alt"), ("✨ Розширити", "m:imgx:ext"), ("🪄 Змінити цю", "m:imgx:ed")],
+            [("⬆️ Upscale ×2", "m:imgx:up"), ("✂️ Без фону", "m:imgx:bg"), ("📄 Файл", "m:imgx:file")]]
+IMG_EDIT_ROWS = [[("⬆️ Upscale ×2", "m:imgx:up"), ("✂️ Без фону", "m:imgx:bg"), ("📄 Файл", "m:imgx:file")],
+                 [("🎨 Намалювати нову", "m:gen:image")]]
+NO_IMG = ("🖼 <b>Не знайшов картинки для обробки</b>\n<i>Чому:</i> бот пам'ятає лише останню створену чи надіслану вами картинку, "
+          "а після перезапуску бота й вона зникає.\n<i>Що зробити:</i> надішліть фото з підписом <code>!up</code> чи <code>!bg</code>, "
+          "дайте відповідь цією командою на фото або намалюйте нову: <code>!gen опис</code>.")
+
+
+async def do_img_edit(bot, chat_id, how, data=None):
+    """⬆️ ×2 або ✂️ без фону — локально (imgtools), без платних сервісів. Результат — файлом (PNG, без стиснення й з прозорістю)."""
+    import imgtools
+    data = data or LAST_IMG.get(chat_id)
+    if not data:
+        return await bot.send_message(chat_id, NO_IMG, parse_mode=ParseMode.HTML, reply_markup=kb([[("🎨 Намалювати", "m:gen:image")]]))
+    fn = imgtools.upscale2 if how == "up" else imgtools.remove_bg
+    try:
+        async with Progress(bot, chat_id, "Збільшую картинку" if how == "up" else "Прибираю фон"):
+            out, note = await asyncio.to_thread(fn, data)
+    except imgtools.ImgError as e:
+        return await bot.send_message(chat_id, e.html(), parse_mode=ParseMode.HTML, reply_markup=kb(IMG_EDIT_ROWS))
+    except Exception as e:  # noqa: BLE001
+        log.exception("img edit %s", how)
+        return await bot.send_message(chat_id, f"⚠️ <b>Не вдалося обробити картинку</b>\n<i>Чому:</i> несподівана помилка ({esc(type(e).__name__)}).\n"
+                                      "<i>Що зробити:</i> спробуйте інше фото; якщо повторюється — напишіть «баг» з описом.",
+                                      parse_mode=ParseMode.HTML)
+    LAST_IMG[chat_id] = out  # наступна дія (напр. ×2 після «без фону») — уже над результатом
+    await bot.send_document(chat_id, InputFile(io.BytesIO(out), filename=f"orionai-{how}-{int(time.time())}.png"),
+                            caption=note, parse_mode=ParseMode.HTML, reply_markup=kb(IMG_EDIT_ROWS))
+
+
+EDIT_RE = re.compile(r"(?i)^\s*(?:🪄|зміни\w*|відредагуй\w*|перероби\w*|прибери з|додай на|заміни на фото|edit\b)")
+
+
+async def img_edit(bot, chat_id, data, instr):
+    """🪄 Змінити НАЯВНУ картинку за описом (img2img). Точне — Cloudflare (безкоштовні ключі, якщо підключено);
+    немає — чесно кажемо й малюємо нову за описом оригіналу з цією зміною."""
+    if not data:
+        return await bot.send_message(chat_id, "⚠️ <b>Немає картинки для зміни</b>\n<i>Чому:</i> бот перезапускався або картинку ще не надсилали.\n"
+                                      "<i>Що зробити:</i> надішліть фото з підписом «зміни: …» або створіть картинку.", parse_mode=ParseMode.HTML,
+                                      reply_markup=kb([[("🎨 Створити", "m:cr")]]))
+    en = await to_english(instr)
+    if media.edit_ready():
+        try:
+            async with Progress(bot, chat_id, "Змінюю картинку"):
+                out = await media.edit_image(data, en)
+            LAST_IMG[chat_id] = out
+            await send_media(bot, chat_id, [("photo", out, f"🪄 Змінено · {short_q(instr, 80)}")])
+            return await bot.send_message(chat_id, "Ще змінити?", reply_markup=kb([[("🪄 Змінити ще", "m:imgx:ed"), ("📄 Оригінал файлом", "m:imgx:file")]]))
+        except media.MediaError as e:
+            log.info("img_edit: %s", e)
+    # запасний шлях: опис оригіналу (модель із зором) + зміна → нова картинка; кажемо прямо, що це не точне редагування
+    try:
+        async with Progress(bot, chat_id, "Описую картинку"):
+            desc, _m = await _plugin_ai("Describe this image in English for an image generator (subject, composition, colors, style, background) "
+                                        f"and APPLY this change: {en}. One paragraph up to 80 words, no explanations.",
+                                        image=base64.b64encode(data).decode(), label="🪄 Зміна картинки")
+    except Exception as e:  # noqa: BLE001
+        log.info("img_edit describe: %s", e)
+        desc = ""
+    if len((desc or "").strip()) < 10:
+        return await bot.send_message(chat_id, "⚠️ <b>Не вдалося змінити картинку</b>\n<i>Чому:</i> точного редагування (Cloudflare) не підключено, "
+                                      "а модель із зором зараз не відповіла.\n<i>Що зробити:</i> спробуйте за хвилину або додайте безкоштовні "
+                                      "ключі Cloudflare (CF_API_TOKEN, CF_ACCOUNT_ID) — /limits.", parse_mode=ParseMode.HTML)
+    await bot.send_message(chat_id, "ℹ️ Точного редагування немає (не підключено безкоштовний Cloudflare), тож малюю <b>нову</b> картинку "
+                           "за описом оригіналу з вашою зміною — схожа, але не та сама.", parse_mode=ParseMode.HTML)
+    return await do_image(bot, chat_id, desc.strip()[:900])
 
 
 IMG_REWRITE = {
+    "opt": "Оптимізуй цей опис картинки для генератора зображень: чітко — головний об'єкт, дія, оточення, стиль, світло, ракурс; "
+           "прибери зайве й суперечливе, нічого не додавай від себе. Англійською, одним абзацом до 60 слів, без пояснень:\n",
     "ext": "Розшир цей опис картинки для генератора зображень: додай деталі сцени, світла, кольорів, ракурсу й стилю, "
            "збережи задум. Англійською, одним абзацом до 70 слів, без пояснень:\n",
     "alt": "Перефразуй цей опис картинки для генератора зображень інакше (інша композиція чи ракурс, той самий задум). "
@@ -6118,7 +6298,9 @@ async def image_rewrite(bot, chat_id, how):
     """✨/🔀 — ШІ переписує останній опис і одразу малює за новим (ідея з UDream, вбудована в наші «Ще раз» / «Створити»)."""
     prompt = LAST_PROMPT.get((chat_id, "image"))
     if not prompt:
-        return await bot.send_message(chat_id, "Немає попереднього опису — створіть картинку спочатку.", reply_markup=kb([[("🎨 Створити", "m:cr")]]))
+        return await bot.send_message(chat_id, "🔁 <b>Немає попереднього опису</b>\n<i>Чому:</i> бот пам'ятає опис лише останньої картинки, а після перезапуску — жодного.\n"
+                                      "<i>Що зробити:</i> намалюйте картинку: <code>!gen опис</code>.", parse_mode=ParseMode.HTML,
+                                      reply_markup=kb([[("🎨 Намалювати", "m:gen:image")]]))
     OPTS.set({"max_tokens": 300, "temperature": 0.9 if how == "alt" else 0.5})
     try:
         text, *_ = await ask_llm([], IMG_REWRITE[how] + prompt)
@@ -7541,6 +7723,7 @@ def esc_keep(lines):
 RESET_PARTS = [  # (ключ, коротка кнопка, типово позначено); подробиці — у тексті екрана
     ("settings", "🎛 Поведінка", True),
     ("buttons", "🧭 Меню й кнопки", True),
+    ("cur", "🧹 Історія поточної розмови", False),
     ("dialogs", "💬 Розмови й теки", False),
     ("tasks", "⏰ Завдання", False),
     ("notes", "📝 Нотатки", False),
@@ -7561,13 +7744,14 @@ def reset_sel(chat_id):
 
 def scr_reset(chat_id):
     sel = reset_sel(chat_id)
-    text = ("<b>🏭 Скидання до заводських налаштувань</b>\n\n"
+    text = ("<b>⚠️ Небезпечна зона · скидання й очищення</b>\n\n"
             "Позначте, що скинути або стерти. <b>Не зачіпається ніколи:</b> ключі моделей і 🧩 свої моделі, підключені хмари для копій, "
             "Canva, зв'язок із 🧭 головним ботом, учасники та їхній доступ.\n\n"
             "Перед скиданням я надішлю вам резервну копію — усе можна буде повернути.\n\n"
             "🎛 Поведінка — пам'ять, креативність, голос, сповіщення, обрана модель · 🧭 Меню й кнопки — розташування, групи, назви · "
             "📌 Закріплення — лише позначки, самі елементи лишаються · 📒 Журнал і пам'ять — журнал запитів і підсумки проєктів · "
-            "🏘 Спільноти — правила, дозволи, дописи, журнал (бот лишається в чатах).")
+            "🏘 Спільноти — правила, дозволи, дописи, журнал (бот лишається в чатах) · "
+            "🧹 Історія поточної розмови — сама розмова лишається, але ШІ починає її з чистого аркуша.")
     rows = [[(("✅ " if k in sel else "▫️ ") + label, f"m:frt:{k}")] for k, label, _ in RESET_PARTS]
     rows.append([("☑️ Усе", "m:frt:all"), ("▫️ Лише налаштування", "m:frt:min")])
     rows.append([("🏭 Скинути вибране", "m:frgo")])
@@ -7589,6 +7773,9 @@ def factory_reset(chat_id, sel):
         L.hist.pop(chat_id, None)
         done.append("кнопки й меню")
     with closing(db()) as con, con:
+        if "cur" in sel and "dialogs" not in sel and p.get("dialog"):
+            con.execute("DELETE FROM messages WHERE chat_id=? AND dialog_id=?", (chat_id, p["dialog"]))
+            done.append("історія поточної розмови")
         if "dialogs" in sel:
             con.execute("DELETE FROM messages WHERE chat_id=?", (chat_id,))
             con.execute("DELETE FROM dialogs WHERE chat_id=?", (chat_id,))
@@ -12368,20 +12555,31 @@ async def route(update: Update, ctx: ContextTypes.DEFAULT_TYPE, data, edit=True,
         if prompt and q:
             await q.answer("Генерую ще раз…")
             return await do_image(ctx.bot, chat_id, prompt)
-        screen = scr_create(chat_id)
+        t_, r_ = scr_create(chat_id)
+        screen = ("🔁 <b>Не знайшов попереднього опису</b>\n<i>Чому:</i> бот пам'ятає лише опис останньої картинки, і після перезапуску він зникає.\n"
+                  "<i>Що зробити:</i> напишіть опис заново — кнопка «🖼 Картинка» нижче або <code>!gen опис</code>.\n\n" + t_, r_)
     elif a == "imgx":
-        if arg == "file":
+        if arg == "ed":  # 🪄 змінити останню картинку за описом
+            ask_input(chat_id, "imged")
+            screen = ("🪄 <b>Що змінити на картинці?</b>\n\nНапишіть, напр.: <i>зроби небо вечірнім</i>, <i>додай на стіл чашку кави</i>, "
+                      "<i>прибери людей на фоні</i>. Решту бот намагатиметься зберегти.\n"
+                      "Або надішліть своє фото з таким підписом.", [CANCEL_ROW])
+        elif arg == "file":
             data_ = LAST_IMG.get(chat_id)
             if not data_:
-                screen = ("📄 Оригінал уже недоступний (бот перезапускався). Створіть картинку ще раз.", [[("🔁 Ще раз", "m:again:image"), ("🎨 Створити", "m:cr")]])
+                screen = (NO_IMG, [[("🔁 Спробувати ще", "m:again:image"), ("🎨 Створити", "m:cr")]])
             else:
                 if q:
                     await q.answer("Надсилаю файлом…")
                 return await ctx.bot.send_document(chat_id, InputFile(io.BytesIO(data_), filename=f"orionai-{int(time.time())}.png"),
                                                    caption="📄 Оригінал без стиснення")
+        elif arg in ("up", "bg"):
+            if q:
+                await q.answer("⬆️ Збільшую…" if arg == "up" else "✂️ Прибираю фон…")
+            return await do_img_edit(ctx.bot, chat_id, arg)
         elif arg in IMG_REWRITE:
             if q:
-                await q.answer("✨ Розширюю опис…" if arg == "ext" else "🔀 Перефразовую…")
+                await q.answer({"ext": "✨ Розширюю опис…", "alt": "🔀 Перефразовую…", "opt": "⚡ Оптимізую опис…"}[arg])
             return await image_rewrite(ctx.bot, chat_id, arg)
         else:
             screen = scr_create(chat_id)
@@ -13727,6 +13925,8 @@ async def _handle_awaited(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text):
     chat_id = update.effective_chat.id
     action, data = AWAIT.pop(chat_id)
     reply = update.message.reply_text
+    if action == "imged":
+        return await img_edit(ctx.bot, chat_id, LAST_IMG.get(chat_id), text.strip())
     if action in ("lkhub", "lkpub"):
         t = text.strip()
         if action == "lkhub":
@@ -14740,7 +14940,88 @@ async def _answer(update: Update, ctx: ContextTypes.DEFAULT_TYPE, content, histo
         await ctx.bot.send_message(chat_id, "🚫 Модель відмовилась. Спробувати іншою ШІ? Вона побачить усю розмову й продовжить з цього місця.",
                                    reply_markup=kb([[("🔁 Іншою ШІ (Авто)", f"m:jrun:{jid}:auto"), ("📒 Обрати модель…", f"m:j:{jid}")]]))
     schedule_summary(did, chat_id)
+    if outcome == "done" and prefs(chat_id).get("selfcheck") and len(text or "") > 200:
+        asyncio.get_running_loop().create_task(self_check(ctx.bot, chat_id, history_text, text, pid))
     return text
+
+
+SELFCHECK_OK = re.compile(r"^\W*(?:ок|ok|окей|гаразд|помилок немає|все правильно)\W*$", re.I)
+
+
+async def self_check(bot, chat_id, question, reply, pid):
+    """🔍 Самоперевірка відповіді (вмикається в 🎛 Поведінці): ІНША модель у фоні шукає фактичні помилки й суперечності.
+    Усе гаразд — мовчить; знайшла — коротко пише, що перевірити."""
+    try:
+        set_prio(0, "🔍 Самоперевірка")
+        OPTS.set({"max_tokens": 400, "temperature": 0.1})
+        verdict, vpid, *_ = await asyncio.wait_for(ask_llm(
+            [], "Перевір відповідь іншого ШІ на запитання. Шукай лише фактичні помилки, неправильні цифри, дати, імена, суперечності й "
+                "вигадані джерела. Якщо суттєвих помилок немає — відповідай одним словом «ОК». Інакше — до 3 коротких пунктів "
+                f"українською: що не так і як правильно.\n\nЗАПИТАННЯ: {str(question)[:1500]}\n\nВІДПОВІДЬ: {reply[:6000]}",
+            exclude=(pid,)), 90)
+    except Exception as e:  # noqa: BLE001
+        log.info("self_check: %s", e)
+        return
+    v = (verdict or "").strip()
+    if not v or SELFCHECK_OK.match(v) or v.lower().startswith("ок"):
+        return
+    await bot.send_message(chat_id, f"🔍 <b>Самоперевірка</b> · {esc(PROVIDERS.get(vpid, {}).get('title', vpid))}\n"
+                           f"Інша модель радить перевірити:\n{esc(v[:1500])}", parse_mode=ParseMode.HTML, disable_notification=True)
+
+
+FIRST_HOURS = (11, 19)
+
+
+def first_on_chats():
+    try:
+        return [int(x) for x in json.loads(kv_get("first_on") or "[]")]
+    except (ValueError, TypeError):
+        return []
+
+
+async def first_message(bot, chat_id):
+    """💬 Бот пише першим (раз на день, якщо ввімкнено й людина мовчить від учора): завдання на сьогодні або
+    коротке продовження останньої розмови. Нічого нового — не пише."""
+    did = prefs(chat_id).get("dialog")
+    msgs = last_messages(did, 6) if did else []
+    if not msgs or msgs[-1]["role"] != "assistant":
+        return False
+    convo = "\n".join(f"{'Людина' if m['role'] == 'user' else 'ШІ'}: {(m['text'] or '')[:400]}" for m in msgs)
+    OPTS.set({"max_tokens": 120, "temperature": 0.7})
+    try:
+        q, *_ = await asyncio.wait_for(ask_llm([], "Ось кінець розмови. Напиши ОДНЕ коротке (до 25 слів) доречне запитання від ШІ, яким можна "
+                                                   "м'яко продовжити цю тему завтра (уточнити, запропонувати наступний крок). Якщо продовжувати "
+                                                   "нічого — відповідай «-». Лише запитання.\n\n" + convo), 40)
+    except Exception as e:  # noqa: BLE001
+        log.info("first_message: %s", e)
+        return False
+    q = (q or "").strip().strip('"«»')
+    if len(q) < 8 or q == "-":
+        return False
+    await bot.send_message(chat_id, f"💬 <b>{esc(dialog_name(did))}</b>\n{esc(q[:300])}", parse_mode=ParseMode.HTML,
+                           reply_markup=kb([[("💬 Продовжити", f"m:d:{did}"), ("🔕 Не писати першим", "m:set:first:toggle")]]))
+    return True
+
+
+async def first_loop():
+    """Раз на годину: кому ввімкнено «💬 Бот пише першим» — не частіше разу на день, удень і коли людина мовчить понад 20 год."""
+    await asyncio.sleep(300)
+    while True:
+        await sleepgate.wait()
+        try:
+            now = datetime.now(TZ)
+            if tg_app and NODE.active and FIRST_HOURS[0] <= now.hour < FIRST_HOURS[1]:
+                for chat_id in first_on_chats():
+                    key = f"first_sent:{chat_id}:{now:%Y-%m-%d}"
+                    with closing(db()) as con:
+                        r = con.execute("SELECT MAX(ts) FROM messages WHERE chat_id=? AND role='user'", (chat_id,)).fetchone()
+                    if kv_get(key) or not r or not r[0] or time.time() - r[0] < 20 * 3600:
+                        continue
+                    kv_set(key, "1")
+                    await first_message(tg_app.bot, chat_id)
+        except Exception:  # noqa: BLE001
+            log.exception("first loop")
+        await asyncio.sleep(3600)
 
 
 async def cmd_ask(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -15078,6 +15359,9 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         mid = improve.add(update.effective_user.id, "reply", L.current(chat_id) or "", "повідомлення бота", "",
                           (r.text or r.caption or "")[:300], msg.text.lstrip()[1:].strip())
         return await msg.reply_text(f"💡 Додано в «Покращити» #{mid}")
+    bang = BANG_RE.match(msg.text or msg.caption or "")
+    if bang:  # ⚡ !gen !bg !up !help !menu
+        return await do_bang(update, ctx, bang)
     if msg.photo and (AWAIT.get(chat_id) or ("",))[0] == "avaimg":  # 📷 своя аватарка моделі
         pid = AWAIT.pop(chat_id)[1]
         try:
@@ -15220,6 +15504,15 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 set_choice(chat_id, "auto")
                 set_pref(chat_id, "model_mode", "all")
             preferred = None
+    if msg.photo and ((msg.caption and EDIT_RE.match(msg.caption)) or (AWAIT.get(chat_id) or ("",))[0] == "imged"):
+        AWAIT.pop(chat_id, None)  # 🪄 «зміни: …» до свого фото — змінюємо саме його
+        raw = bytes(await (await msg.photo[-1].get_file()).download_as_bytearray())
+        instr = re.sub(r"(?i)^\s*(?:🪄|зміни\w*|відредагуй\w*|edit)\s*[:,—-]?\s*", "", msg.caption or "").strip() or (msg.caption or "")
+        if not instr.strip():
+            LAST_IMG[chat_id] = raw
+            ask_input(chat_id, "imged")
+            return await msg.reply_text("🪄 Що змінити на цьому фото? Напишіть одним повідомленням.")
+        return await img_edit(ctx.bot, chat_id, raw, instr)
     if msg.photo:
         caption = msg.caption or "Що на цьому фото?"
         file = await msg.photo[-1].get_file()
@@ -15276,6 +15569,55 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                      f"«{short_q(dialog_name(prev), 30)}».", reply_markup=kb([[(f"↩️ Назад у «{short_q(dialog_name(prev), 22)}»", f"m:dsw:{prev}")]]))
         content = screen_note(chat_id) + content  # 🧭 пише з якогось розділу — відповідь по темі розділу
         await answer(update, ctx, content, text, preferred)
+
+
+# ⚡ Короткі команди (ідея з UDream): працюють і в чаті, і в міні-застосунку (там повідомлення йде тим самим on_message).
+BANG_RE = re.compile(r"(?is)^\s*!\s*(?P<cmd>gen|img|малюй|bg|фон|up|x2|help|допомога|menu|меню)\b\s*(?P<arg>.*)$")
+BANG_ALIAS = {"img": "gen", "малюй": "gen", "фон": "bg", "x2": "up", "допомога": "help", "меню": "menu"}
+BANG_HELP = ("⚡ <b>Короткі команди</b> — пишіть у чаті чи в застосунку:\n"
+             "<code>!gen опис</code> — намалювати картинку (напр. <code>!gen кіт на даху на світанку</code>)\n"
+             "<code>!bg</code> — прибрати фон з картинки\n"
+             "<code>!up</code> — збільшити картинку вдвічі (Upscale ×2)\n"
+             "<code>!menu</code> — головне меню\n"
+             "<code>!help</code> — цей список\n\n"
+             "<i>!bg і !up беруть фото з цього ж повідомлення (підпис до фото), з повідомлення, на яке ви відповідаєте, "
+             "або останню картинку, яку бот створив чи обробив. Усе — безкоштовно, на сервері бота.</i>")
+
+
+async def _bang_image(msg):
+    """Байти картинки для !bg/!up: фото чи файл-картинка в цьому повідомленні або в тому, на яке відповідають."""
+    for m in (msg, getattr(msg, "reply_to_message", None)):
+        if not m:
+            continue
+        try:
+            if getattr(m, "photo", None):
+                return bytes(await (await m.photo[-1].get_file()).download_as_bytearray())
+            doc = getattr(m, "document", None)
+            if doc and str(getattr(doc, "mime_type", "") or "").startswith("image/"):
+                return bytes(await (await doc.get_file()).download_as_bytearray())
+        except Exception as e:  # noqa: BLE001
+            log.info("bang image: %s", e)
+    return None
+
+
+async def do_bang(update, ctx, m):
+    msg, chat_id = update.message, update.effective_chat.id
+    cmd = BANG_ALIAS.get(m.group("cmd").lower(), m.group("cmd").lower())
+    arg = (m.group("arg") or "").strip()
+    AWAIT.pop(chat_id, None)  # команда сильніша за старе очікування тексту
+    if cmd == "menu":
+        return await open_data(update, ctx, "m:home", edit=False)
+    if cmd == "help":
+        return await msg.reply_text(BANG_HELP, parse_mode=ParseMode.HTML, reply_markup=kb([[("🎨 Намалювати", "m:gen:image"), ("☰ Меню", "m:home")]]))
+    if cmd == "gen":
+        if len(arg) < 2:
+            return await msg.reply_text("🎨 <b>Що намалювати?</b>\n<i>Чому не почав:</i> після <code>!gen</code> немає опису.\n"
+                                        "<i>Що зробити:</i> напишіть, напр., <code>!gen маяк у тумані, акварель</code>.", parse_mode=ParseMode.HTML)
+        return await do_image(ctx.bot, chat_id, arg[:900])
+    data = await _bang_image(msg)
+    if data:
+        LAST_IMG[chat_id] = data
+    return await do_img_edit(ctx.bot, chat_id, cmd, data)
 
 
 DEL_RE = re.compile(r"(?i)^\s*(🗑|🗑️|видали(ти)?|видалити|delete|del)\s*[.!]?\s*$")
@@ -16503,6 +16845,7 @@ async def main():
         BACKGROUND.add(asyncio.create_task(lifeboat_loop()))
         BACKGROUND.add(asyncio.create_task(premium_loop()))
         BACKGROUND.add(asyncio.create_task(pay_loop()))
+        BACKGROUND.add(asyncio.create_task(first_loop()))
         BACKGROUND.add(asyncio.create_task(sysn_loop()))
         ACTLOG.add(0, "система", "запуск бота", "нова база" if not DB_EXISTED else "")
         RL()  # 👑 співвласники, призначені в боті, — одразу з усіма правами

@@ -1502,7 +1502,7 @@ class Plugin(SlogansUI, MetaUI, ExtrasUI, ToolsUI, WeekStatsUI, AlertsUI, GPArch
                  "obf", "obv", "obr", "obp", "obe", "oby", "obn", "obg", "obj", "obq", "obcp", "obcpr", "obcps", "obcnoai", "obsec", "obce", "obcr", "obcd", "obca", "obcw", "obcx", "obcu", "obau", "obcm", "obdy", "mon"):
             return await self.obs_route(chat, a, x, y)
         if a in ("dg", "cgo", "cls", "cpop", "cclr", "cday", "cmk", "ctp", "cte", "ctd", "ctn", "ctx", "ctc", "ctl", "cti", "ctz",
-                 "csg", "csa", "cly", "cln", "cll", "csp", "csl", "csd", "csn", "cse", "cdt"):
+                 "csg", "csa", "cly", "cln", "cll", "csp", "csl", "csd", "csn", "cse", "cdt", "cvl", "cvt"):
             return await self.digest_route(chat, a, x, y)
         if a == "dgo":
             self._bg(self._make_digest(chat, int(x)))

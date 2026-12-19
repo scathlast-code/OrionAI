@@ -802,7 +802,7 @@ class WeatherPlugin(Plugin):
         if a in ("mo", "mt"):  # 🌅 свій час ранкового звіту або «не надсилати»
             cur = self.morning_time(chat) if self.morning_on(chat) else ""
             tm = [(("✅ " if h == cur else "") + h, self.cb("mts", h.replace(":", ""))) for h in TIMES]
-            rows = [tm[:4], tm[4:], [("⌨️ Свій час", self.cb("mti")), ("✖️ Не надсилати", self.cb("mts", "off"))], [("« Погода", self.cb())]]
+            rows = [tm[:4], tm[4:], [("⌨️ Свій час розсилки", self.cb("mti")), ("✖️ Не надсилати", self.cb("mts", "off"))], [("« Погода", self.cb())]]
             return None, ("🌅 <b>Окремий ранковий прогноз</b>\n\nПогода вже щоранку є у зведенні «🌅 Сьогодні». "
                           "Тут можна додатково отримувати окреме повідомлення лише з погодою. Зараз: "
                           + (f"<b>{cur}</b>" if cur else "<b>не надсилати</b>")

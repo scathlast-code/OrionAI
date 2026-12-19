@@ -269,7 +269,9 @@ class DigestMode:
                 + f"\nЗібрано: <b>{len(items)}</b>"
                 + (f" · останнє {time.strftime('%H:%M', time.localtime(items[-1]['at']))}" if items else ""))
         rows = [[(("⏹ Зупинити збір" if on else "▶️ Почати збір"), self.cb("cgo")), ("📋 Що зібрано", self.cb("cls"))]]
-        tb = [(f"Готуй: {t['label']}"[:40], self.cb("cmk", t["id"])) for t in self.templates()]
+        if items:  # три варіанти зведення: 1) щільний список посилань, 2) усе одним текстом без повторів, 3) готовий допис (шаблони)
+            rows.append([("🔗 1. Список посилань", self.cb("cvl")), ("📄 2. Усе одним текстом", self.cb("cvt"))])
+        tb = [(f"3. Готуй: {t['label']}"[:40], self.cb("cmk", t["id"])) for t in self.templates()]
         rows += [tb[i:i + 2] for i in range(0, len(tb), 2)]
         rows.append([("➕ Новини новинарні за добу на тему…", self.cb("cday")), ("🗑 Очистити зібране", self.cb("cclr"))])
         rows.append([("⚙️ Шаблони зведень", self.cb("ctp")), ("« Знайти й написати", self.cb("D"))])
@@ -487,6 +489,66 @@ class DigestMode:
         if t.get("clear"):
             self.clear_collected(chat, used_only=True)
 
+    @staticmethod
+    def link_of(it):
+        u = (it.get("url") or "").strip()
+        if u:
+            return u
+        m = __import__("re").search(r"https?://\S+", it.get("text") or "")
+        return m.group(0) if m else ""
+
+    def links_list(self, items):
+        """Варіант 1: щільний список посилань на всі зібрані повідомлення (повтори посилань — один раз)."""
+        seen, lines = set(), []
+        for it in items:
+            u = self.link_of(it)
+            if u and u in seen:
+                continue
+            seen.add(u)
+            head = " ".join((it.get("text") or "").split())[:70] or "без тексту"
+            src = f"{esc(it['source'][:25])}: " if it.get("source") else ""
+            lines.append(f"• {src}<a href=\"{esc(u)}\">{esc(head)}</a>" if u else f"• {src}{esc(head)}")
+        return lines
+
+    @staticmethod
+    def merged_text(items):
+        """Варіант 2: увесь отриманий текст одним, без жодних вилучень, окрім повторів (однакових абзаців)."""
+        seen, parts = set(), []
+        for it in items:
+            for para in (it.get("text") or "").split("\n"):
+                key = " ".join(para.lower().split())
+                if not key:
+                    if parts and parts[-1] != "":
+                        parts.append("")
+                    continue
+                if key in seen:
+                    continue
+                seen.add(key)
+                parts.append(para.strip())
+            if parts and parts[-1] != "":
+                parts.append("")
+        return "\n".join(parts).strip()
+
+    async def send_variant(self, chat, kind):
+        import io as _io
+        items = self.collected(chat)
+        bot = self.host.bot()
+        if kind == "cvl":
+            lines = self.links_list(items)
+            body = f"🔗 <b>Зібрано: {len(items)}</b> · посилань {sum(1 for x in lines if 'href' in x)}\n\n" + "\n".join(lines)
+            if len(body) <= 3900:
+                await bot.send_message(chat, body, parse_mode="HTML", disable_web_page_preview=True)
+                return
+            plain = "\n".join(f"{self.link_of(it)} — {' '.join((it.get('text') or '').split())[:120]}" for it in items)
+            await bot.send_document(chat, _io.BytesIO(plain.encode()), filename="links.txt", caption=f"🔗 Список посилань · {len(items)}")
+            return
+        text = self.merged_text(items)
+        if len(text) <= 3800:
+            await bot.send_message(chat, f"📄 Усе одним текстом · {len(items)} повідомлень\n\n{text}"[:4096])
+        else:  # завеликий — файлом; лонгрід чи pdf можна зробити з нього шаблоном «Готуй»
+            await bot.send_document(chat, _io.BytesIO(text.encode()), filename="collected.txt",
+                                    caption=f"📄 Усе одним текстом · {len(items)} повідомлень · {len(text)} символів — повтори прибрано, решта як є")
+
     def bundle_text(self, items):
         out = [f"Зібрані матеріали · {len(items)} · {time.strftime('%d.%m.%Y %H:%M')}", ""]
         for n, it in enumerate(items, 1):
@@ -521,6 +583,11 @@ class DigestMode:
             return ("🟢 Збір увімкнено — надсилайте" if on else "⏹ Збір зупинено"), self.digest_screen(chat)
         if a == "cls":
             return None, self.collected_screen(chat)
+        if a in ("cvl", "cvt"):
+            if not self.collected(chat):
+                return "Поки нічого не зібрано", self.digest_screen(chat)
+            await self.send_variant(chat, a)
+            return ("🔗 Список надіслано" if a == "cvl" else "📄 Текст надіслано"), self.digest_screen(chat)
         if a == "cpop":
             items = self.collected(chat)
             if items:

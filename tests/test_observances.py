@@ -557,3 +557,22 @@ def test_trad_not_narrowed_to_region():
     from plugins.newsroom.observances import ObservancesUI as O
     t = "Цього дня українські діти на Правобережжі знаходять подарунки під подушкою."
     assert O.REGION_CUT.sub("", t) == "Цього дня українські діти знаходять подарунки під подушкою."
+
+
+def test_cplan_explain_kinds_and_day_buttons(tmp_path):
+    p, _sent = news(tmp_path)
+    d1 = (dt.date.today() + dt.timedelta(days=2)).isoformat()
+    d2 = (dt.date.today() + dt.timedelta(days=4)).isoformat()
+    old = {d1: [{"title": "День супу", "author": "Лариса"}, {"title": "Огляд лісів України", "author": ""},
+                {"title": "Стаття про бджіл", "author": ""}, {"title": "Прибрати", "author": ""}, {"title": "Сміття", "author": ""}]}
+    new = {d1: [{"title": "День супу", "author": "Валентин"}, {"title": "Огляд лісів Карпат", "author": ""},
+                {"title": "Стаття про бджіл (з фото)", "author": ""}, {"title": "Новий пост", "author": ""}],
+           d2: [{"title": "Сміття", "author": ""}]}
+    ex = p.cplan_explain(old, new)
+    kinds = {(i, x) for i, _w, _d, x in ex}
+    assert ("👤", "День супу") in kinds and ("📝", "Стаття про бджіл (з фото)") in kinds
+    assert ("✏️", "Огляд лісів Карпат") in kinds and ("↔️", "Сміття") in kinds
+    assert ("➕", "Новий пост") in kinds and ("➖", "Прибрати") in kinds
+    text, rows = p.cplan_change_msg(ex)
+    assert "виконавець: Лариса → Валентин" in text and "перенесено з" in text
+    assert any(d.endswith("obdy:" + d2.replace("-", "")) for r in rows for _b, d in r)
