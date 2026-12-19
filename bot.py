@@ -6106,7 +6106,7 @@ async def to_english(text):
     OPTS.set({"max_tokens": 300, "temperature": 0.2})
     try:
         en, *_ = await asyncio.wait_for(ask_llm([], "Translate this image description into English for an image generator. "
-                                                     "Keep every detail, no explanations, one paragraph:\n" + t), 25)
+                                                     "Keep every detail, no explanations, one paragraph:\n" + t), 8)  # не сповільнюємо малювання
         en = re.sub(r"\s+", " ", (en or "").strip().strip('"«»'))
     except Exception as e:  # noqa: BLE001
         log.info("to_english: %s", e)
