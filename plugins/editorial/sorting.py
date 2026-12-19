@@ -100,8 +100,8 @@ class SortUI:
         with closing(self.db()) as con:
             return [dict(r) for r in con.execute("SELECT * FROM items WHERE kind='news' AND hidden=0 AND done=0 ORDER BY at DESC LIMIT 400")]
 
-    def fw_sort(self, rows):
-        """-> [{item, topic, title, imp, imp_name, geo, freq}] для кожної новини."""
+    def fw_sort(self, rows, freq=True):
+        """-> [{item, topic, title, imp, imp_name, geo, freq}] для кожної новини. freq=False — без запитів до бази публікацій (швидко)."""
         news = self.news_plugin()
         desk = getattr(news, "desk", None)
         topics = desk.topics() if desk else []
@@ -110,7 +110,7 @@ class SortUI:
         for r in rows:
             text = (r.get("text") or "") + " " + (r.get("reason") if r.get("reason", "").startswith("🔗") else "")
             key, title = topic_of(text, topics, matches)
-            if key and key not in cache and desk:
+            if freq and key and key not in cache and desk:
                 cache[key] = self.fw_count(desk, next(t for t in topics if t["key"] == key))
             imp, imp_name = importance(text)
             out.append({"item": r, "topic": key, "title": title, "imp": imp, "imp_name": imp_name, "geo": geography(text),
@@ -187,4 +187,5 @@ class SortUI:
         return html_cut("\n".join(lines).strip(), 4000), rows
 
     def fw_count_topic(self, topic):
-        return sum(1 for x in self.fw_sort(self.fw_news()) if x["topic"] == topic)
+        """Лише лічильник для кнопки в темі Новинарні — без частоти й без запитів до бази публікацій, щоб тема відкривалась так само швидко."""
+        return sum(1 for x in self.fw_sort(self.fw_news(), freq=False) if x["topic"] == topic)
