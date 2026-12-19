@@ -3814,6 +3814,8 @@ async def show(update: Update, text, rows, edit=True, nav=True):
     SHOW_SEQ[chat] = SHOW_SEQ.get(chat, 0) + 1
     if q and edit:
         hint = btn_hint(chat, getattr(q, "data", "") or "")
+        if hint and (hint in text or esc(hint) in text):  # уже написано на самому екрані — не повторюємо згори
+            hint = ""
         try:
             if hint:  # 💬 підказка на 6 с згори екрана, потім зникає сама
                 await q.edit_message_text(html_cut(f"💬 <i>{esc(hint)}</i>\n\n{text}", 4096), parse_mode=ParseMode.HTML, reply_markup=markup,
@@ -3925,9 +3927,7 @@ def scr_group(chat_id, gid):
 def scr_home(chat_id, open_group=None):
     """Головне меню-акордеон: категорія лишається на місці, а її кнопки з'являються прямо під нею."""
     _migrate_compact_menu(chat_id)
-    did = current_dialog(chat_id)
-    d = dialog_get(did)
-    open_tasks = len(tasks_open(chat_id=chat_id))
+    current_dialog(chat_id)
     try:
         banner = PLUGINS.banner(chat_id)
     except Exception:  # noqa: BLE001
@@ -4867,7 +4867,9 @@ def scr_box(chat_id, st):
         )
     if not total:
         text += "<i>Порожньо.</i>"
-    rows = pairs([(f"{KINDS[k][2]} {KINDS[k][1]} · {counts[k]}", f"m:bl:{st}:{k}:0") for k in KINDS])
+    # лише непорожні види, і з місцем у назві — щоб в об'єднаному «🗂 Сховищі» архів і кошик не мали однакових кнопок
+    where = "в архіві" if arch else "у кошику"
+    rows = pairs([(f"{KINDS[k][2]} {KINDS[k][1]} {where} · {counts[k]}", f"m:bl:{st}:{k}:0") for k in KINDS if counts[k]])
     if not arch and total:
         rows.append([("🧹 Очистити кошик зараз", "m:empty")])
     rows.append([("ℹ️", "help:g:storage"), HOME])

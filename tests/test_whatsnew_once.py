@@ -9,6 +9,9 @@ def test_whatsnew_once(tmp_path):
         os.environ["MANAGER_DB_PATH"] = str(tmp_path / "m.db")
         import bot as B
         orig = (B.whatsnew_items, B.bot_version)
+        old_db = B.DB_PATH
+        B.DB_PATH = str(tmp_path / "bot.db")  # своя база — не залежати від того, що лишили інші тести
+        B.init_db()
         sent = []
 
         class Bot:
@@ -32,6 +35,7 @@ def test_whatsnew_once(tmp_path):
     finally:
         try:
             B.whatsnew_items, B.bot_version = orig
+            B.DB_PATH = old_db
         except NameError:
             pass
         os.environ.clear()
