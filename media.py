@@ -103,6 +103,40 @@ async def image_cloudflare(prompt, width, height, seed=None):
         raise MediaError("cloudflare", "bad_response", r.text[:200])
 
 
+CF_EDIT_MODEL = env("CF_EDIT_MODEL", "@cf/runwayml/stable-diffusion-v1-5-img2img")
+
+
+def edit_ready():
+    """Чи є безкоштовне точне редагування наявної картинки (img2img) — Cloudflare Workers AI з тими самими ключами, що й FLUX."""
+    return bool(CF_TOKEN and CF_ACCOUNT)
+
+
+async def edit_image(data, prompt, strength=0.55):
+    """🪄 Зміна наявної картинки за описом (англійською): -> PNG bytes. Решта кадру лишається близькою до оригіналу."""
+    if not edit_ready():
+        raise MediaError("cloudflare", "unavailable", "немає ключів Cloudflare (CF_API_TOKEN, CF_ACCOUNT_ID)")
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((768, 768))
+    w, h = (max(256, im.width // 64 * 64), max(256, im.height // 64 * 64))
+    im = im.resize((w, h))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/run/{CF_EDIT_MODEL}"
+    body = {"prompt": prompt, "image_b64": base64.b64encode(buf.getvalue()).decode(), "strength": strength,
+            "num_steps": 20, "width": w, "height": h}
+    async with httpx.AsyncClient(timeout=150) as c:
+        r = await c.post(url, headers={"Authorization": f"Bearer {CF_TOKEN}"}, json=body)
+    if r.status_code >= 400:
+        raise MediaError("cloudflare", _kind(r.status_code, r.text), f"HTTP {r.status_code}: {r.text[:200]}")
+    if r.headers.get("content-type", "").startswith("image/"):
+        return r.content
+    try:
+        return base64.b64decode(r.json()["result"]["image"])
+    except (ValueError, KeyError, TypeError):
+        raise MediaError("cloudflare", "bad_response", r.text[:200])
+
+
 CANVA_IMAGE = None  # canva.py підставляє сюди async-функцію (prompt) -> bytes
 
 
