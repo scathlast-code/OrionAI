@@ -500,8 +500,19 @@ class DeskUI:
         tb = [(x["title"], self.cb("Dm", x["key"])) for x in t if "_" not in x["key"]]
         rows += [tb[i:i + 2] for i in range(0, len(tb), 2)]
         rows += [[("🧾 Зведення", self.cb("dg")), ("🔔 Моніторинг слів", self.cb("Tg"))],
+                 [("📨 Переслане редакцією", "m:pl:red:fw")],
                  [("« Новинарня", self.cb())]]
         return text, rows
+
+    def fw_for_topic(self, key):
+        """Скільки переслала редакція з теми (0 — кнопку не показуємо)."""
+        if key in MODES:
+            return 0
+        try:
+            red = self.host.extra.get("plugin", lambda pid: None)("red")
+            return red.fw_count_topic(key.split("_", 1)[0]) if red else 0
+        except Exception:  # noqa: BLE001
+            return 0
 
     def D_mode(self, key):
         title, desc = MODES.get(key, (None, None))
@@ -512,6 +523,9 @@ class DeskUI:
         rows = [[(t["title"], self.cb("Dm", t["key"]))] for t in children]
         # спершу лише знайти; про що писати (одну чи кілька знахідок разом) і якого розміру — обираєте вже у списку знайденого
         rows.append([("🔎 Знайти", self.cb("Dfind", key)), ("⏰ За розкладом", self.cb("sch", key))])
+        fw = self.fw_for_topic(key)
+        if fw:  # 📨 те, що редакція переслала саме з цієї теми
+            rows.append([(f"📨 Переслане редакцією · {fw}", f"m:pl:red:fw:{key.split('_', 1)[0]}")])
         rows.append([("« Знайти й написати", self.cb("D"))])
         return f"{esc(title)}\n<i>{esc(desc)}</i>", rows
 

@@ -15,6 +15,8 @@ from contextlib import closing
 
 from plugins import Plugin as Base, esc
 
+from .sorting import SortUI
+
 log = logging.getLogger("orion.plugins.editorial")
 
 SCHEMA = """
@@ -84,7 +86,7 @@ TOP_HELP = ("🔝 <b>Найпопулярніші дописи для звіту
             "(порожньо — місяць цього звіту). По 5–10 дописів на мережу. Бот лише розставить готове під кожну мережу.")
 
 
-class Plugin(GreetUI, Base):
+class Plugin(SortUI, GreetUI, Base):
     id = "red"
     icon = "🗞"
     title = "Редакція"
@@ -521,7 +523,7 @@ class Plugin(GreetUI, Base):
                 + f"{KINDS['task']}: {c['task']}\n📰 Новини з чатів: {c['news']}\n{TALK}: {c['decision'] + c['talk']}" + (f"\n◽ Без відповідального: {nobody}" if nobody else ""))
         drafts = self.drafts_new()
         rows = [[(f"{KINDS['task']} · {c['task']}", self.cb("l", "task")), (f"📰 Новини · {c['news'] + drafts}", self.cb("l", "news"))],
-                [(f"{TALK} · {c['decision'] + c['talk']}", self.cb("l", "talk"))],
+                [(f"{TALK} · {c['decision'] + c['talk']}", self.cb("l", "talk")), (f"📨 Переслане · {c['news']}", self.cb("fw"))],
                 [("💬 Редакційні чати", self.cb("ch")), ("👥 Люди", self.cb("pp"))],
                 [("🎉 Привітання", self.cb("gr"))],
                 [("📋 Контент-план", "m:pl:news:obcp"), ("📊 Звіт", self.cb("rep"))],
@@ -1363,6 +1365,12 @@ class Plugin(GreetUI, Base):
         a = args[0] if args else ""
         x = args[1] if len(args) > 1 else None
         y = args[2] if len(args) > 2 else None
+        if a == "fw":  # 📨 Переслане редакцією: fw / fw:<тема|-> / fw:<тема>:<групування>[:en]
+            topic = "" if x in (None, "-") else x
+            if len(args) > 3 and args[3] == "en":
+                n = await self.fw_enrich()
+                return (f"🔗 Дочитано посилань: {n}" if n else "Голих посилань без заголовка немає"), self.fw_screen(chat, topic, y or "imp")
+            return None, self.fw_screen(chat, topic, y or "imp")
         if a == "l":
             return None, self.list_screen(chat, x or "task", y or 0, args[3] if len(args) > 3 else None)
         if a == "gr" and x == "m" and y:  # усі дії привітань — під «gr», щоб їх закривав/обмежував один пункт доступу

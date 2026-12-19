@@ -100,6 +100,12 @@ def feed_bot_class(base, feed_getter, is_private_id):
 
         async def send_message(self, chat_id, text, *a, **k):
             self._quiet(chat_id, k)
+            try:  # ❔ коротке «не знайшов / не зміг» — з поясненням «чому» і «що зробити»
+                import failnote
+                if isinstance(text, str):
+                    text = failnote.enrich(text, html=bool(k.get("parse_mode")))
+            except Exception:  # noqa: BLE001 — пояснення не повинно заважати надсиланню
+                pass
             m = await super().send_message(chat_id, text, *a, **k)
             _note_sent(m)
             self._feed(chat_id, text if k.get("parse_mode") else _esc(text), k.get("reply_markup"))

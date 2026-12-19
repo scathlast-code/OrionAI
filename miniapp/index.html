@@ -559,7 +559,7 @@ function renderMenu(res){
   main.appendChild(ed);
   const body=document.createElement('div');main.appendChild(body);
   const secs=editTabs?[{title:'Розмова з ШІ',items:[{key:'chat',label:'💬 Розмова',data:'chat',hint:'Чат із ШІ прямо в застосунку'},
-    {key:'feed',label:'🔔 Події',data:'feed',hint:'Що бот надіслав сам: результати, нагадування'}]}].concat(res.sections||[]):(res.sections||[]);
+    {key:'feed',label:'🔔 Події',data:'feed',hint:'Що бот надіслав сам: результати, нагадування'}]}].concat((res.tab_extra||[]).length?[{title:'Швидкі вкладки',items:res.tab_extra}]:[]).concat(res.sections||[]):(res.sections||[]);
   const draw=()=>{body.innerHTML='';const f=s.value.trim().toLowerCase();let n=0;
     for(const sec of secs){const its=sec.items.filter(i=>!f||i.label.toLowerCase().includes(f)||sec.title.toLowerCase().includes(f));if(!its.length)continue;
       const h=document.createElement('div');h.className='sec';h.textContent=sec.title;body.appendChild(h);
