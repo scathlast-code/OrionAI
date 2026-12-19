@@ -78,3 +78,22 @@ def test_pipeline_with_ffmpeg(tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)],
                            capture_output=True, text=True).stdout
     assert "video" in probe and "audio" in probe
+
+
+def test_photo_only_text_changes(tmp_path):
+    from PIL import Image, ImageDraw, ImageChops
+    src = tmp_path / "p.png"
+    im = Image.new("RGB", (400, 200), "teal")
+    ImageDraw.Draw(im).rectangle((0, 0, 60, 60), fill="orange")  # «решта фото» — має лишитися як була
+    ImageDraw.Draw(im).text((150, 160), "SALE TODAY", fill="white")
+    im.save(src)
+
+    async def ask(prompt, image=None, **k):
+        if image:
+            return json.dumps({"frames": [{"i": 1, "items": [{"box": [350, 780, 700, 880], "text": "SALE TODAY"}]}]}), "m"
+        return "1. РОЗПРОДАЖ СЬОГОДНІ", "m"
+    out, pairs = asyncio.run(VT.translate_photo(ask, src, "українською", tmp_path))
+    res = Image.open(out).convert("RGB")
+    assert res.size == (400, 200) and pairs == [("SALE TODAY", "РОЗПРОДАЖ СЬОГОДНІ")]
+    assert ImageChops.difference(res.crop((0, 0, 100, 100)), im.crop((0, 0, 100, 100))).getbbox() is None
+    assert ImageChops.difference(res.crop((130, 150, 290, 180)), im.crop((130, 150, 290, 180))).getbbox()

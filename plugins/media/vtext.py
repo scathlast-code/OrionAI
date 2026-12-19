@@ -322,6 +322,54 @@ async def translate_video(ask, path, dur, lang_name, work, progress=None):
     return out, pairs, dropped
 
 
+# ---------------------------------------------------------------- фото
+PHOTO_PROMPT = ("Знайди на фото написи, нанесені поверх зображення: підписи, заголовки, вшиті субтитри, текст на плашках і банерах. "
+                "Природний текст у самій сцені (вивіски, татуювання, упаковка, номерні знаки), логотипи й вотермарки — пропусти. "
+                "Координати від 0 до 1000: [x0, y0, x1, y1]. "
+                'Відповідь — лише JSON: {"frames":[{"i":1,"items":[{"box":[x0,y0,x1,y1],"text":"дослівно"}]}]}. Без написів — "items":[].')
+
+
+def paint(im, trs):
+    """Pillow: розмиває місця старих написів і ставить переклади; решта фото — без змін. trs: [{box, text}]."""
+    from PIL import ImageFilter
+    im = im.convert("RGB")
+    vw, vh = im.size
+    for tr in trs:
+        x0, y0, x1, y1 = tr["box"]
+        pad = 0.01
+        x, y = int(max(0, (x0 - pad) * vw)), int(max(0, (y0 - pad) * vh))
+        w, h = int(min(vw - x, (x1 - x0 + 2 * pad) * vw)), int(min(vh - y, (y1 - y0 + 2 * pad) * vh))
+        if w < 4 or h < 4:
+            continue
+        patch = im.crop((x, y, x + w, y + h)).filter(ImageFilter.GaussianBlur(max(2, min(w, h) // 4)))
+        im.paste(patch, (x, y))
+        p = plate(tr["text"], w, h)
+        im.paste(p, (x, y), p)
+    return im
+
+
+async def translate_photo(ask, path, lang_name, work):
+    """Фото → (шлях до перекладеного фото, [(оригінал, переклад)]). Розмір і решта фото — як були."""
+    from PIL import Image
+    if not ask:
+        raise RuntimeError("немає моделі ШІ, щоб прочитати й перекласти написи")
+    with Image.open(path) as src:
+        im = src.convert("RGB")
+    buf = io.BytesIO()
+    small = im.copy()
+    small.thumbnail((1600, 1600))
+    small.save(buf, "JPEG", quality=88)
+    txt, _m = await asyncio.wait_for(ask(PHOTO_PROMPT, image=base64.b64encode(buf.getvalue()).decode(), label="🈯 Написи на фото"), 180)
+    items = parse_boxes(txt, 1)[1]
+    if not items:
+        raise RuntimeError("на фото не знайшлося нанесених написів для перекладу (модель їх не побачила)")
+    tr = await translate(ask, [t for _b, t in items], lang_name)
+    pairs = [(t, tr.get(t, t)) for _b, t in items]
+    out = Path(work) / "translated.png"
+    paint(im, [{"box": b, "text": tr.get(t, t)} for b, t in items]).save(out)
+    return out, pairs
+
+
 # ---------------------------------------------------------------- екрани (мікс до Монтажу)
 VT_LANGS = {"uk": ("🇺🇦 Українська", "українською"), "en": ("🇬🇧 Англійська", "англійською"), "pl": ("🇵🇱 Польська", "польською"),
             "de": ("🇩🇪 Німецька", "німецькою"), "fr": ("🇫🇷 Французька", "французькою"), "es": ("🇪🇸 Іспанська", "іспанською")}
@@ -335,9 +383,14 @@ class VTextUI:
         lang = s.setdefault("vt", "uk")
         rows = [[(("✅ " if k == lang else "▫️ ") + v[0], self.cb("mt", "vtl", k)) for k, v in list(VT_LANGS.items())[i:i + 3]]
                 for i in range(0, len(VT_LANGS), 3)]
-        rows += [[("🈯 Перекласти написи в останньому відео", self.cb("mt", "vtgo"))], [("« Монтаж", self.cb("mt"))]]
-        return ("🈯 <b>Переклад написів у відео</b>\n\nБот прочитає вшиті субтитри, заголовки й підписи в кадрі, перекладе їх і поставить "
-                "переклад на місце оригіналу в той самий час (старий напис розмивається). Звук не змінюється — озвучити можна "
+        kinds = {f["kind"] for f in s["files"]}
+        if "video" in kinds:
+            rows.append([("🈯 Перекласти написи в останньому відео", self.cb("mt", "vtgo"))])
+        if "photo" in kinds:
+            rows.append([("🖼 Перекласти написи на останньому фото", self.cb("mt", "vtp"))])
+        rows.append([("« Монтаж", self.cb("mt"))])
+        return ("🈯 <b>Переклад написів у відео й на фото</b>\n\nБот прочитає вшиті субтитри, заголовки й підписи в кадрі, перекладе їх і поставить "
+                "переклад на місце оригіналу в той самий час (старий напис розмивається). Природний текст у кадрі (вивіски, татуювання) не чіпає, решта кадру лишається як була. На фото — так само. Звук не змінюється — озвучити можна "
                 "окремо через «🗣 Озвучка іншою мовою». Мова перекладу:"), rows
 
     def vt_warn(self, dur, has_video):
@@ -351,6 +404,12 @@ class VTextUI:
         if x == "vtl" and y in VT_LANGS:
             s["vt"] = y
             return None, self.vt_screen(chat)
+        if x == "vtp":
+            pics = [i for i, f in enumerate(s["files"]) if f["kind"] == "photo"]
+            if not pics:
+                return "Спершу надішліть фото", self.vt_screen(chat)
+            self.mt_run(chat, self.mt_vphoto(chat, pics[-1], s.get("vt", "uk")), "Переклад написів на фото")
+            return "🖼 Перекладаю…", self.mt_screen(chat, "🖼 Читаю й перекладаю написи — фото прийде окремим повідомленням (і файлом без стиснення).")
         if x in ("vtgo", "vty"):
             if not vids:
                 return "Спершу надішліть відео", self.vt_screen(chat)
@@ -389,3 +448,17 @@ class VTextUI:
         listing = "\n".join(f"• {esc(a[:80])} → <b>{esc(b[:80])}</b>" for a, b in dict.fromkeys(pairs))
         await progress("✅ Готово")
         await bot.send_message(chat, f"🈯 <b>Що замінено</b>\n{listing}"[:3900], parse_mode="HTML")
+
+    async def mt_vphoto(self, chat, idx, lang):
+        import tempfile
+        from plugins import esc
+        f = self.mt_state(chat)["files"][idx]
+        work = Path(tempfile.mkdtemp(prefix="vtp_"))
+        out, pairs = await translate_photo(getattr(self.host, "ask_ai", None), f["path"], VT_LANGS[lang][1], work)
+        bot = self.host.bot()
+        cap = f"🖼 Написи {VT_LANGS[lang][1]} · «{f['name']}» · замін: {len(pairs)}"
+        await self.mt_send(chat, out, "photo", cap)
+        with open(out, "rb") as fh:
+            await bot.send_document(chat, fh, filename="translated.png", caption="📄 Те саме фото файлом — без стиснення Telegram")
+        listing = "\n".join(f"• {esc(a[:80])} → <b>{esc(b[:80])}</b>" for a, b in dict.fromkeys(pairs))
+        await bot.send_message(chat, f"🖼 <b>Що замінено</b>\n{listing}"[:3900], parse_mode="HTML")
