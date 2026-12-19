@@ -37,6 +37,8 @@ from .metadata import REPORT_ONLY, clean, report, suffix
 from .bigsend import BIG_LIMIT, Big, Progress
 from .studio import StudioUI
 from .maker import DubUI, MakerUI, MontageUI, TranscribeUI
+from .ytlang_ui import YtLangUI
+from .vtext import VTextUI
 from .captions_ui import CaptionUI
 from .vidpanel import VidPanelUI
 from .avatars import AvatarUI
@@ -183,7 +185,7 @@ class _Jobs(dict):
         except Exception:  # noqa: BLE001
             pass
 
-class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
+class Plugin(YtLangUI, AvatarUI, VidPanelUI, VTextUI, DubUI, TranscribeUI, MontageUI, MakerUI, CaptionUI, StudioUI, Base):
     id = "med"
     icon = "⬇️"
     title = "Завантажити"
@@ -1268,6 +1270,7 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if pl:
             rows.insert(0, [(f"📌 Збережені посилання · {len(pl)}", self.cb("pend"))])
         rows += [[(f"⭐ Якість за замовчуванням: {self.dq_label(chat)}", self.cb("dq"))],
+                 [("🎙 Озвучка й субтитри YouTube: питати " + dict(self.YL_ASK)[self.yl_ask_pref(chat)], self.cb("ylp"))],
 
                  [("🗂 Архів скачаного: автори · теми · місця", self.cb("arc"))],
                  [("🍪 Входи на сайти (cookies)", self.cb("ck")), ("🛠 Інструменти", self.cb("tools"))],
@@ -1760,6 +1763,15 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                 elif what == "rec":
                     self._bg(chat, self.recognize(chat, sub))
                 return "⬇️ Починаю", (self.live_screen(chat) if self.in_app() else None)
+        if a == "ylp":  # 🎙 налаштування: коли питати
+            cur = [k for k, _ in self.YL_ASK]
+            self.set_pref(chat, "yl", cur[(cur.index(self.yl_ask_pref(chat)) + 1) % len(cur)])
+            return f"🎙 Питати: {dict(self.YL_ASK)[self.yl_ask_pref(chat)]}", self.home(chat)
+        if a == "yl":  # 🎙 озвучка й субтитри YouTube
+            job = self.job_by(chat, x)
+            if not job:
+                return self.revive(chat, x)
+            return await self.yl_route(chat, job, y, args[3] if len(args) > 3 else "")
         if a in ("fau", "fab", "fvf", "fvs"):
             job = self.job_by(chat, x)
             if not job:
@@ -2030,6 +2042,8 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         if not job:
             return "Меню застаріло", self.home(chat)
         o = job.options
+        if key in ("yla", "yls"):  # 🎙 мова, введена назвою
+            return self.yl_text(chat, job, key, text)
         try:
             if key == "au":
                 if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{2,8})?", text):
@@ -2943,17 +2957,30 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
         dq = self.pref(chat, "q", "ask")
         if dq not in ("ask", "a") and dq.isdigit():
             job.options.height = int(dq)  # ⭐ особиста якість за замовчуванням — і для інших сайтів
-        if len(job.items) == 1 and job.items[0].engine == "yt":  # одне відео: меню форматів із розмірами
-            if dq == "ask":
-                await self.show_formats(chat, job, status)
-            else:  # ⭐ без меню — одразу обрана якість
-                kw = {"mode": "audio"} if dq == "a" else {"mode": "video", "height": int(dq)}
-                for k, v in dict(kw, cuts=()).items():
-                    setattr(job.options, k, v)
-                status = await self._status(chat, status, f"⬇️ {esc(src)} · ⭐ {self.dq_label(chat)} (змінити: /media → Якість)",
-                                            [[("⏹ Зупинити", self.cb("stop"))]])
-                await self.download(chat, job, [1], status=status)
+        if len(job.items) == 1 and job.items[0].engine == "yt":
+            if M.is_youtube(job.url) and self.yl_wanted(chat, job):  # 🎙 спершу озвучка й субтитри (можна пропустити)
+                await self.yl_show(chat, job, status)
+                return
+            await self.after_lang(chat, job, status)
             return
+        await self.after_probe_rest(chat, job, status)
+
+    async def after_lang(self, chat, job, status):
+        """Одне відео YouTube після кроку «Озвучка й субтитри»: меню форматів або одразу ⭐ якість за замовчуванням."""
+        src = job.__dict__.get("src") or M.site_name(job.url)
+        dq = self.pref(chat, "q", "ask")
+        if dq == "ask":  # меню форматів із розмірами
+            await self.show_formats(chat, job, status)
+            return
+        kw = {"mode": "audio"} if dq == "a" else {"mode": "video", "height": int(dq)}  # ⭐ без меню — одразу обрана якість
+        for k, v in dict(kw, cuts=()).items():
+            setattr(job.options, k, v)
+        status = await self._status(chat, status, f"⬇️ {esc(src)} · ⭐ {self.dq_label(chat)} (змінити: /media → Якість)",
+                                    [[("⏹ Зупинити", self.cb("stop"))]])
+        await self.download(chat, job, [1], status=status)
+
+    async def after_probe_rest(self, chat, job, status):
+        src = job.__dict__.get("src") or M.site_name(job.url)
         if len(job.items) > QUICK_MAX:
             t, rows = self.job_screen(chat)
             await self._status(chat, status, f"📋 {esc(src)} · {len(job.items)} елементів — виберіть, що завантажити.\n\n" + t, rows)
@@ -4279,6 +4306,9 @@ class Plugin(AvatarUI, VidPanelUI, DubUI, TranscribeUI, MontageUI, MakerUI, Capt
                         shown.add(desc)
                     if opts.subs != "off" and item.engine == "yt" and not tracks:
                         failed.append(f"{n} · субтитрів мовою «{opts.subs}» немає")
+                    elif getattr(opts, "sub_keys", "") and item.engine == "yt" and not tracks:
+                        failed.append(f"{n} · YouTube не віддав обрані субтитри (могли прибрати або недоступні з сервера) — "
+                                      "оберіть мову ще раз і «🧠 зробити свої»")
                     if path is None and not desc:
                         failed.append(f"{n} · лише текст, а його вимкнено")
                 except SkipItem:
