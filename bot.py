@@ -15570,15 +15570,16 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 # ⚡ Короткі команди (ідея з UDream): працюють і в чаті, і в міні-застосунку (там повідомлення йде тим самим on_message).
-BANG_RE = re.compile(r"(?is)^\s*!\s*(?P<cmd>gen|img|малюй|bg|фон|up|x2|help|допомога|menu|меню)\b\s*(?P<arg>.*)$")
-BANG_ALIAS = {"img": "gen", "малюй": "gen", "фон": "bg", "x2": "up", "допомога": "help", "меню": "menu"}
+BANG_RE = re.compile(r"(?is)^\s*!\s*(?P<cmd>gen|img|малюй|bg|фон|up|x2|edit|змінити|зміни|help|допомога|menu|меню)(?!\w)\s*(?P<arg>.*)$")
+BANG_ALIAS = {"img": "gen", "малюй": "gen", "фон": "bg", "x2": "up", "змінити": "edit", "зміни": "edit", "допомога": "help", "меню": "menu"}
 BANG_HELP = ("⚡ <b>Короткі команди</b> — пишіть у чаті чи в застосунку:\n"
              "<code>!gen опис</code> — намалювати картинку (напр. <code>!gen кіт на даху на світанку</code>)\n"
              "<code>!bg</code> — прибрати фон з картинки\n"
              "<code>!up</code> — збільшити картинку вдвічі (Upscale ×2)\n"
+             "<code>!edit що змінити</code> — змінити картинку за описом (напр. <code>!edit зроби небо вечірнім</code>)\n"
              "<code>!menu</code> — головне меню\n"
              "<code>!help</code> — цей список\n\n"
-             "<i>!bg і !up беруть фото з цього ж повідомлення (підпис до фото), з повідомлення, на яке ви відповідаєте, "
+             "<i>!bg, !up і !edit беруть фото з цього ж повідомлення (підпис до фото), з повідомлення, на яке ви відповідаєте, "
              "або останню картинку, яку бот створив чи обробив. Усе — безкоштовно, на сервері бота.</i>")
 
 
@@ -15615,6 +15616,13 @@ async def do_bang(update, ctx, m):
     data = await _bang_image(msg)
     if data:
         LAST_IMG[chat_id] = data
+    if cmd == "edit":  # 🪄 змінити картинку за описом (той самий шлях, що й кнопка «🪄 Змінити цю»)
+        if len(arg) < 2:
+            ask_input(chat_id, "imged")
+            return await msg.reply_text("🪄 <b>Що змінити на картинці?</b>\n<i>Чому не почав:</i> після <code>!edit</code> немає опису.\n"
+                                        "<i>Що зробити:</i> напишіть наступним повідомленням, напр. <i>зроби небо вечірнім</i>.",
+                                        parse_mode=ParseMode.HTML, reply_markup=kb([CANCEL_ROW]))
+        return await img_edit(ctx.bot, chat_id, data or LAST_IMG.get(chat_id), arg[:900])
     return await do_img_edit(ctx.bot, chat_id, cmd, data)
 
 
