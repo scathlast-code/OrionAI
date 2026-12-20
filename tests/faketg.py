@@ -71,6 +71,10 @@ class FakeTG:
             return m
         if method == "getFile":
             return {"file_id": p["file_id"], "file_unique_id": "u", "file_path": f"files/{p['file_id']}"}
+        if method == "getUpdates":  # бот міг увімкнути опитування (зміна режиму отримання) — нових оновлень немає
+            return []
+        if method == "getWebhookInfo":
+            return {"url": "", "has_custom_certificate": False, "pending_update_count": 0}
         if method == "deleteMessage":
             self.sent.append((chat, method, p))
             return True
