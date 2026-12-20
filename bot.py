@@ -6600,7 +6600,7 @@ RATE_KINDS = ("rate_minute", "rate_day", "rate_month", "rate")
 
 BK = Backups(DB_PATH, kv_get, kv_set, env("PUBLIC_URL", ""), name="bot", project_root=os.path.dirname(os.path.abspath(__file__)),
              secret_kv=[("canva_tokens", None), ("services_cfg", "acc")], secret_cols=[("custom_providers", "api_key")])
-BK.extra_dbs = lambda: BK.scan_extras(only=lambda f: f != "manager.db" or not env("MANAGER_TOKEN"))  # усе з теки даних: плагіни, UTM, статистика, держпосади…
+BK.extra_dbs = lambda: BK.scan_extras(only=lambda f: f != "manager.db" or not env("MANAGER_TOKEN") or dbclone.enabled())  # усе з теки даних: плагіни, UTM, статистика, держпосади… і база менеджера (🔁 перенесення між хостингами)
 
 
 # ---------------------------------------------------------------- 🔗 сервіси: таск-менеджери й блокноти
@@ -7906,6 +7906,7 @@ def scr_devbk_item(chat_id, key, i):
 
 # ---------------------------------------------------------------- 🛟 нічого не губиться під час оновлень (lifeboat.py)
 import lifeboat  # noqa: E402
+import dbclone  # noqa: E402
 import appfeed  # noqa: E402
 import notify  # noqa: E402
 import collect as collect_mod  # noqa: E402
@@ -8335,16 +8336,20 @@ async def lifeboat_make(bot, reason="щоденна", force=False):
     if force or fp != kv_get("lifeboat_hash"):
         # 🛟 повна: дані, увесь код і документи бота (GitHub), Railway без секретів, правила й черга від Claude (docs/)
         name, data = await asyncio.to_thread(BK.make_format, "zip", "full")
-        if len(data) > 49 * 1024 * 1024:
+        limit = dbclone.SAFE_SIZE if dbclone.enabled() else 49 * 1024 * 1024  # 🔁 інший хостинг має змогти її скачати (≤ 20 МБ)
+        scope = "full"
+        if len(data) > limit:
             name, data = await asyncio.to_thread(BK.make_format, "zip", "data")
+            scope = "data"
         name = "lifeboat-" + name
         if len(data) > 49 * 1024 * 1024:
             return f"копія завелика для Telegram ({len(data) // 1048576} МБ)"
         cap = (f"🛟 Рятувальна копія ({reason}) · {stamp} · {len(data) // 1024} КБ\n"
-               "Усе: дані, код бота з GitHub, налаштування Railway (без ключів), правила й черга робіт.\n"
-               "Приходить тихо й лише коли щось змінилось. Не відкріплюйте: якщо після оновлення бот прокинеться "
-               "з порожніми даними, він сам відновиться з неї.")
-        for uid in dict.fromkeys(admin_ids()):
+               + ("Усе: дані, код бота з GitHub, налаштування Railway (без ключів), правила й черга робіт.\n" if scope == "full" else
+                  "Усі дані й бази бота (код — у GitHub; повна копія з кодом не вмістилась би в 20 МБ для автовідновлення).\n")
+               + "Приходить тихо й лише коли щось змінилось. Не відкріплюйте: якщо після оновлення чи переїзду на інший "
+               "хостинг бот прокинеться з порожніми чи старішими даними, він сам відновиться з неї.")
+        for uid in dict.fromkeys([owner_id()] + list(admin_ids())):  # власнику — першим: з його чату відновлюється інший хостинг
             if uid in sent or (uid != owner_id() and not notify.wanted(uid, "backup")):
                 continue
             try:
@@ -8352,6 +8357,8 @@ async def lifeboat_make(bot, reason="щоденна", force=False):
                 sent.add(uid)
             except Exception as exc:  # noqa: BLE001
                 log.info("рятувальна копія для %s: %s", uid, exc)
+        if owner_id() not in sent:
+            return "не вдалося надіслати копію власнику"
         kv_set("lifeboat_hash", fp)
         kv_set("lifeboat_t", str(time.time()))
         kv_set("lifeboat_size", str(len(data)))
@@ -8375,15 +8382,27 @@ async def lifeboat_make(bot, reason="щоденна", force=False):
     return ""
 
 
-async def lifeboat_restore(bot):
-    """База порожня після запуску — шукаємо закріплену рятувальну копію в чаті власника й відновлюємося з неї."""
+async def _pinned_lifeboat(bot):
+    """Закріплена рятувальна копія в чаті власника: (повідомлення, документ) або (None, None)."""
+    chat = await bot.get_chat(owner_id())
+    pm = chat.pinned_message
+    doc = getattr(pm, "document", None)
+    if not doc or "backup" not in (doc.file_name or ""):
+        return None, None
+    return pm, doc
+
+
+async def lifeboat_restore(bot, local_empty=True):
+    """Шукаємо закріплену рятувальну копію в чаті власника й відновлюємося з неї: коли база порожня після запуску,
+    або (🔁 кілька хостингів по черзі) коли копія новіша й зроблена іншою копією бота."""
     if not owner_id():
         return None
     try:
-        chat = await bot.get_chat(owner_id())
-        pm = chat.pinned_message
-        doc = getattr(pm, "document", None)
-        if not doc or "backup" not in (doc.file_name or ""):
+        pm, doc = await _pinned_lifeboat(bot)
+        if not doc:
+            return None
+        pinned_ts = pm.date.timestamp() if pm.date else 0
+        if not dbclone.should_restore(local_empty, pm.message_id, pinned_ts, kv_get("lifeboat_msg"), kv_get("lifeboat_t")):
             return None
         if (doc.file_size or 0) > 20 * 1024 * 1024:
             await bot.send_message(owner_id(), "🛟 Дані після оновлення порожні, а рятувальна копія більша за 20 МБ — Telegram не дає боту "
@@ -8391,8 +8410,13 @@ async def lifeboat_restore(bot):
             return None
         blob = bytes(await (await bot.get_file(doc.file_id)).download_as_bytearray())
         await asyncio.to_thread(BK.restore, blob)
+        kv_set("lifeboat_msg", str(pm.message_id))  # тепер ця копія — «наша»: при старті не вивантажуємо її вдруге
+        kv_set("lifeboat_t", str(pinned_ts or time.time()))
+        kv_set("lifeboat_hash", await asyncio.to_thread(BK.fingerprint))
         when = pm.date.astimezone(TZ).strftime("%d.%m %H:%M") if pm.date else "?"
-        await bot.send_message(owner_id(), f"🛟 Після оновлення дані були порожні — я відновив усе з рятувальної копії від {when}.\n"
+        head = ("Після оновлення дані були порожні" if local_empty else
+                "🔁 На іншому хостингу дані новіші (бот працював там пізніше)")
+        await bot.send_message(owner_id(), f"🛟 {head} — я відновив усе з рятувальної копії від {when}.\n"
                                "Розмови, налаштування, доступи, мітки, статистика повернулися. Підключення до сервісів, "
                                "які зберігались лише в базі (входи в Canva, хмари), можливо, треба буде повторити.")
         ACTLOG.add(0, "система", "відновлення з рятувальної копії", when)
@@ -8400,6 +8424,22 @@ async def lifeboat_restore(bot):
     except Exception as exc:  # noqa: BLE001
         log.warning("рятувальна копія: не вдалося відновитися: %s", exc)
         return None
+
+
+async def lifeboat_handoff(bot, reason):
+    """🔁 Свіжа копія для наступного хостингу: лише якщо дані змінились або закріплена копія — не наша."""
+    if not (owner_id() and dbclone.enabled()) or (NODE.enabled and not NODE.active):
+        return ""
+    try:
+        pm, doc = await _pinned_lifeboat(bot)
+    except Exception as exc:  # noqa: BLE001
+        log.info("🔁 закріплена копія недоступна: %s", exc)
+        pm = None
+    fp = await asyncio.to_thread(BK.fingerprint)
+    size = getattr(getattr(pm, "document", None), "file_size", 0) if pm else 0
+    if not dbclone.should_upload(fp, kv_get("lifeboat_hash"), getattr(pm, "message_id", None), kv_get("lifeboat_msg"), size):
+        return ""
+    return await lifeboat_make(bot, reason, force=True)
 
 
 async def premium_loop():
@@ -16818,9 +16858,24 @@ async def main():
             log.info("кластер: «%s» %s", NODE.name, "активний" if NODE.active else "у резерві")
         with closing(db()) as _con:  # 🛟 спершу відновлюємо дані, потім приймаємо повідомлення —
             empty = lifeboat.db_is_empty(_con)  # інакше люди з доступом на хвилину бачать «це приватний бот»
+        when = None
         if not DB_EXISTED or empty:
             when = await lifeboat_restore(tg_app.bot)
             log.info("🛟 рятувальна копія: %s", f"відновлено дані від {when}" if when else "не знадобилась або недоступна")
+        elif dbclone.enabled():  # 🔁 бот міг працювати на іншому хостингу пізніше — його дані новіші
+            when = await lifeboat_restore(tg_app.bot, local_empty=False)
+            if when:
+                log.info("🔁 підхоплено новіші дані з іншого хостингу (копія від %s)", when)
+        if dbclone.enabled() and not when:  # 🔁 наш стан — у спільну копію, щоб наступний хостинг його підхопив
+            async def _handoff_start():
+                await asyncio.sleep(5)
+                try:
+                    err = await lifeboat_handoff(tg_app.bot, "запуск")
+                    if err:
+                        log.warning("🔁 копія під час запуску: %s", err)
+                except Exception:  # noqa: BLE001
+                    log.warning("🔁 копія під час запуску не вдалася", exc_info=True)
+            BACKGROUND.add(asyncio.create_task(_handoff_start()))
         await apply_receiving()
         if not NODE.get("wake_default_v1"):  # 😴 будильник за замовчуванням — кожні 2 год (06.12; змінюється в «⏰ Будильник»)
             if not NODE.get("wake"):
@@ -16895,6 +16950,12 @@ async def main():
     finally:
         RSTATE.save()  # 🛟 зупинка (оновлення) — зберегти стан у пам'яті
         ACTLOG.add(0, "система", "зупинка бота")
+        if tg_app and dbclone.enabled():  # 🔁 SIGTERM: свіжа копія — наступний хостинг стартує з неї
+            try:
+                err = await asyncio.wait_for(lifeboat_handoff(tg_app.bot, "зупинка"), float(env("DB_CLONE_STOP_SECONDS", "20")))
+                log.info("🔁 копія під час зупинки: %s", err or "готово (або дані не змінились)")
+            except Exception:  # noqa: BLE001
+                log.warning("🔁 копія під час зупинки не встигла", exc_info=True)
         if tg_app:
             if tg_app.updater and tg_app.updater.running:
                 await tg_app.updater.stop()
